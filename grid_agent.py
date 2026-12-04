@@ -5658,7 +5658,11 @@ SLASH_SUBCOMMANDS = {
     "/gcal": ["setup", "calendars", "events", "create", "search"],
     "/gsheet": ["list", "read", "new", "stats", "plot"],
     "/jobs": ["list", "new", "show", "edit", "toggle", "delete"],
-    "/life": [],
+    "/life": [
+        "status", "show", "help", "log", "goals", "goal",
+        "commitments", "commitment", "pause", "resume", "identity",
+        "awake", "wake", "tick",
+    ],
     "/memory": ["status", "clear"],
     "/rea": ["status", "list", "authorize", "revoke", "help"],
     "/pb": ["start", "stop", "install", "sync"],
@@ -5667,6 +5671,12 @@ SLASH_SUBCOMMANDS = {
 }
 
 _PROMPT_SESSION = None
+
+
+SLASH_SUBSUBCOMMANDS = {
+    ("/life", "goal"): ["add", "done"],
+    ("/life", "commitment"): ["add", "done"],
+}
 
 
 def _plain_prompt(prompt: str) -> str:
@@ -5700,6 +5710,17 @@ def _make_slash_completer():
             if " " in text:
                 cmd, arg = text.split(" ", 1)
                 if " " in arg:
+                    parent, subarg = arg.split(" ", 1)
+                    if " " in subarg:
+                        return
+                    for sub in SLASH_SUBSUBCOMMANDS.get((cmd, parent), []):
+                        if sub.startswith(subarg):
+                            yield Completion(
+                                sub,
+                                start_position=-len(subarg),
+                                display=sub,
+                                display_meta=f"{cmd} {parent}",
+                            )
                     return
                 for sub in SLASH_SUBCOMMANDS.get(cmd, []):
                     if sub.startswith(arg):

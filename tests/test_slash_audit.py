@@ -48,5 +48,27 @@ class SlashAuditTests(unittest.TestCase):
         self.assertEqual(len(self.pb.rows[1][1]), 8000)
 
 
+class SlashCompletionTests(unittest.TestCase):
+    class Document:
+        def __init__(self, text):
+            self.text_before_cursor = text
+
+    def completions(self, text):
+        completer = grid_agent._make_slash_completer()
+        return [c.text for c in completer.get_completions(self.Document(text), None)]
+
+    def test_life_subcommands_complete(self):
+        items = self.completions("/life st")
+        self.assertIn("status", items)
+        self.assertIn("log", self.completions("/life l"))
+        self.assertIn("identity", self.completions("/life i"))
+
+    def test_life_nested_subcommands_complete(self):
+        self.assertIn("add", self.completions("/life goal a"))
+        self.assertIn("done", self.completions("/life goal d"))
+        self.assertIn("add", self.completions("/life commitment a"))
+        self.assertIn("done", self.completions("/life commitment d"))
+
+
 if __name__ == "__main__":
     unittest.main()
