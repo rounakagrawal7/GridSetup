@@ -54,6 +54,29 @@ class PermissionPolicyTests(unittest.TestCase):
         self.assertFalse(policy.allow("run_command")[0])
         self.assertEqual(calls, ["run_command"])
 
+    def test_life_mode_allows_normal_work(self):
+        policy = PermissionPolicy({"mode": "life"})
+        self.assertTrue(policy.allow("run_command", 'dir "C:\\repo"')[0])
+        self.assertTrue(policy.allow("run_code", "print('hello')")[0])
+        self.assertTrue(policy.allow("email_send", "a@example.com")[0])
+        self.assertTrue(policy.allow("write_file", "notes.txt")[0])
+        self.assertTrue(policy.allow("micro", "status")[0])
+
+    def test_life_mode_asks_for_deletion_and_shutdown(self):
+        calls = []
+        policy = PermissionPolicy(
+            {"mode": "life"},
+            approval_callback=lambda name, arg, risk: calls.append(name) or False,
+        )
+        self.assertFalse(policy.allow("delete_file", "important.txt")[0])
+        self.assertFalse(policy.allow("run_command", "del important.txt")[0])
+        self.assertFalse(policy.allow("run_command", "Remove-Item -Recurse data")[0])
+        self.assertFalse(policy.allow("run_command", "shutdown /s")[0])
+        self.assertFalse(policy.allow("run_code", "import shutil; shutil.rmtree('x')")[0])
+        self.assertIn("delete_file", calls)
+        self.assertIn("run_command", calls)
+        self.assertIn("run_code", calls)
+
     def test_read_only_mode_blocks_external(self):
         policy = PermissionPolicy({"mode": "read_only"})
         allowed, reason = policy.allow("email_send")

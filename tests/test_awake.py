@@ -27,6 +27,7 @@ class FakeLife:
         self.events = []
         self.work = []
         self.completed = []
+        self.diary = []
 
     def identity(self):
         return {
@@ -82,6 +83,10 @@ class FakeLife:
     def pause_goal(self, goal_id, reason=""):
         self.paused = (goal_id, reason)
         self.goal = None
+
+    def add_diary(self, title, body, kind="experience", goal_id=""):
+        self.diary.append((title, body, kind, goal_id))
+        return f"Diary entry added: {title}"
 
 
 class FakeOrchestrator:
@@ -268,6 +273,8 @@ class AwakeTests(unittest.TestCase):
         self.assertIn("Autopilot stopped", result)
         self.assertEqual(life.completed, ["g-test"])
         self.assertEqual(len(life.work), 1)
+        self.assertEqual(len(life.diary), 1)
+        self.assertIn("Test goal", life.diary[0][0])
 
     def test_autopilot_stops_on_cancel(self):
         life = FakeLife()
@@ -456,6 +463,7 @@ class AwakeTests(unittest.TestCase):
         self.assertEqual(len(life.work), 3)
         self.assertEqual(life.paused[0], "g-test")
         self.assertIn("incomplete", life.paused[1].lower())
+        self.assertEqual(len(life.diary), 1)
 
     def test_idle_chat_does_not_call_tools(self):
         life = FakeLife(goal=False)

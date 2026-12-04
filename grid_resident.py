@@ -373,7 +373,7 @@ def run_resident(
     tools=None,
 ) -> int:
     """Run the headless life loop until a handoff or shutdown."""
-    from grid_awake import ResidentAutopilot
+    from grid_awake import ResidentAutopilot, life_permissions
 
     Tools = tools or _resolve_tools()
     if Tools.life is None:
@@ -410,7 +410,7 @@ def run_resident(
     except Exception:
         pass
 
-    permissions = (config or {}).get("permissions") or {}
+    permissions = life_permissions((config or {}).get("permissions") or {})
     runner = ResidentAutopilot(
         Tools.life,
         orchestrator,

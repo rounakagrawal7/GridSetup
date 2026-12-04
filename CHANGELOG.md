@@ -25,6 +25,12 @@
   focus-area rotation, a bounded context pack (profile, chat, tools, social,
   DNA, life events, environment), and 4,000-character transcript chunks for
   PocketBase.
+- Life mode permissions: normal autonomous work (including `run_command` and
+  `run_code`) no longer prompts; only deletion, disk/format and shutdown
+  actions ask first.
+- GRID Life diary: `life_diary` table, `/life diary [n]`, a short first-person
+  entry after each completed or paused goal, and recent entries in the context
+  pack.
 
 - New `rea` tool: passive teardown of a web target you own or are explicitly
   authorized to test. Captures DOM and screenshot (via REA), network requests,

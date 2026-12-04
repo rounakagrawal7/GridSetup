@@ -45,6 +45,19 @@ class LifeEngineTests(unittest.TestCase):
         self.db.close()
         self.tmp.cleanup()
 
+    def test_diary_roundtrip(self):
+        self.assertEqual(self.life.diary_text(5).splitlines()[-1], "(empty)")
+        result = self.life.add_diary(
+            "Morning notes",
+            "I reviewed memory atoms and noticed the system is stable.",
+            goal_id="g-test",
+        )
+        self.assertIn("Diary entry added", result)
+        text = self.life.diary_text(5)
+        self.assertIn("GRID Life - diary", text)
+        self.assertIn("Morning notes", text)
+        self.assertIn("noticed the system", text)
+
     def test_identity_is_seeded(self):
         identity = self.life.identity()
         self.assertEqual(identity["name"], "GRID")

@@ -59,6 +59,34 @@ RISK_LABELS = {
     "confirm": "unclassified; confirm first",
 }
 
+DESTRUCTIVE_COMMAND_RE = re.compile(
+    r"(?i)\b(?:del|erase|rd|rmdir|rm|remove-item|clear-disk|format|"
+    r"diskpart|shutdown|restart-computer|stop-computer|reg\s+delete|"
+    r"taskkill|stop-process)\b"
+)
+
+DESTRUCTIVE_CODE_RE = re.compile(
+    r"(?i)(?:os\.(?:remove|unlink|rmdir)|shutil\.rmtree|"
+    r"\.unlink\s*\(|send2trash|remove-item|clear-disk|format-volume)"
+)
+
+DESTRUCTIVE_TOOLS = {"delete_file", "delete_skill"}
+
+
+def is_destructive_action(tool_name: str, tool_input: str = "") -> bool:
+    """True when a tool call would delete data or shut the machine down."""
+    name = (tool_name or "").strip().lower()
+    text = str(tool_input or "")
+    if name in DESTRUCTIVE_TOOLS:
+        return True
+    if name == "run_command":
+        return bool(DESTRUCTIVE_COMMAND_RE.search(text))
+    if name == "run_code":
+        return bool(DESTRUCTIVE_CODE_RE.search(text))
+    if name == "process_manager":
+        return bool(re.search(r"(?i)\b(?:kill|taskkill|stop-process)\b", text))
+    return False
+
 
 def classify_tool(tool_name: str) -> str:
     """Return the risk class for a tool. Unknown tools are conservative."""
@@ -102,12 +130,15 @@ def social_is_read_only(tool_input: str) -> bool:
 
 
 class PermissionPolicy:
-    """Ask/auto/read-only policy with per-session approvals.
+    """Ask/auto/read-only/life policy with per-session approvals.
 
     config:
-        mode: "ask" | "auto" | "read_only"
+        mode: "ask" | "auto" | "read_only" | "life"
         auto_approve: [tool names]
         deny: [tool names]
+
+    life mode allows normal autonomous work and only stops for deletion,
+    disk/format and shutdown actions.
     """
 
     def __init__(
@@ -117,7 +148,7 @@ class PermissionPolicy:
     ):
         config = config or {}
         self.mode = str(config.get("mode", "ask")).strip().lower()
-        if self.mode not in ("ask", "auto", "read_only"):
+        if self.mode not in ("ask", "auto", "read_only", "life"):
             self.mode = "ask"
         self.auto_approve = {
             str(name).strip().lower()
@@ -149,6 +180,8 @@ class PermissionPolicy:
             risk = "read"
         if risk == "read":
             return True, "read-only"
+        if self.mode == "life" and not is_destructive_action(name, tool_input):
+            return True, f"life mode allows {risk}"
         if self.mode == "read_only":
             return False, f"{risk} blocked in read-only mode"
         if self.mode == "auto" and risk in ("local_write", "external", "hardware"):

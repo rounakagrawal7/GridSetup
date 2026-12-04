@@ -259,19 +259,21 @@ If the model says it has no tools, make sure Ollama is running and the model sup
 
 ### GRID Life
 
-GRID v3 adds a persistent local life layer: identity, goals, commitments, a heartbeat, an iLog, and messages that wait for you. It stores everything in the same DuckDB as the rest of GRID. External actions are permissioned and denied by default.
+GRID v3 adds a persistent local life layer: identity, goals, commitments, a heartbeat, an iLog, a diary, and messages that wait for you. It stores everything in the same DuckDB as the rest of GRID. In life mode, normal work runs without permission prompts; only deletion, disk/format and shutdown actions ask first.
 
 | Command | Action |
 |---|---|
 | `/life` | Start autopilot (stays awake) |
 | `/life <task>` | Start autopilot on a task |
-| **Enter** | Let GRID choose its own next goal |
+| `/life diary [n]` | Read GRID's own diary entries |
 | **Esc twice** | Return to manual |
 | `/life pause` / `/life resume` | Stop or resume autonomous work |
 
 `/life` starts the conversation itself: it greets you in the current persona, says what it is about to work on, reports each cycle, and asks only when it is blocked by something only you know. Optional and schema/tool questions are handled internally. It also checks in every few cycles. **Esc twice** is the only thing you need to return to manual chat.
 
 A `/life <task>` goal is **one-shot**: after one successful cycle it is marked done only when the final answer is usable (the model ends with `GOAL_STATUS: DONE`). Raw tool output, stale error summaries, or a malformed tool input never counts as success; GRID keeps the goal active and retries, then pauses it after three incomplete attempts. An `ASK_USER` answer also keeps the goal active and is used on the next attempt. Autopilot skips the one-shot tool auto-detector, so instruction text in the prompt cannot be misread as a command; tools come only from the model's own `TOOL_CALL`. GRID **stays awake**, avoids recent goal titles, rotates focus areas (user context, system health, tools, social, DNA, skills), and chooses the next goal itself. It only returns to manual when you press **Esc twice**. For a long-running goal, add it explicitly with `/life goal add ongoing <title>`.
+
+After each completed or paused goal, GRID writes a short first-person diary entry about what it did and what it wants to remember. Read it with `/life diary [n]`. Recent entries are also part of its context pack, so it can build on its own experience.
 
 Each cycle gets a bounded context pack: your profile, recent chat, the tool catalog, Moltbook history, the latest DNA room messages, recent life events and the current environment. It is local-only and is omitted for cloud backends unless `life.allow_cloud_context` is `true`.
 
@@ -943,7 +945,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **216 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **219 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

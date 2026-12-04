@@ -5680,7 +5680,7 @@ SLASH_SUBCOMMANDS = {
     "/life": [
         "status", "show", "help", "log", "goals", "goal",
         "commitments", "commitment", "pause", "resume", "identity",
-        "awake", "wake", "tick",
+        "diary", "awake", "wake", "tick",
     ],
     "/memory": ["status", "clear"],
     "/rea": ["status", "list", "authorize", "revoke", "help"],
@@ -6474,12 +6474,12 @@ def main(argv=None):
                 default="Review my agenda and prepare a useful brief",
             ).strip()
         try:
-            from grid_awake import AutopilotRunner
+            from grid_awake import AutopilotRunner, life_permissions
             runner = AutopilotRunner(
                 Tools.life,
                 orchestrator,
                 console,
-                permissions=(load_config().get("permissions") or {}),
+                permissions=life_permissions(load_config().get("permissions") or {}),
                 tools=Tools,
             )
             message = runner.run(focus)
@@ -6890,7 +6890,7 @@ def main(argv=None):
                         admin = {
                             "help", "status", "show", "log", "goals", "goal",
                             "commitments", "commitment", "pause", "resume",
-                            "identity", "wake", "tick", "awake",
+                            "identity", "diary", "wake", "tick", "awake",
                         }
                         if not body or first not in admin:
                             if Tools.life.needs_persona():
@@ -6914,7 +6914,7 @@ def main(argv=None):
                             audit = ""
                             try:
                                 from rich.console import Console as RichConsole
-                                from grid_awake import AutopilotRunner
+                                from grid_awake import AutopilotRunner, life_permissions
                                 transcript = RichConsole(
                                     record=True,
                                     width=getattr(console, "width", 120) or 120,
@@ -6923,7 +6923,7 @@ def main(argv=None):
                                     Tools.life,
                                     orchestrator,
                                     transcript,
-                                    permissions=(load_config().get("permissions") or {}),
+                                    permissions=life_permissions(load_config().get("permissions") or {}),
                                     tools=Tools,
                                 )
                                 message = runner.run(focus or None)
@@ -6973,9 +6973,9 @@ def main(argv=None):
                                     "GRID autopilot\n"
                                     "  /life                  start autopilot (stays awake)\n"
                                     "  /life <task>           start autopilot on a task\n"
-                                    "  Enter                  let GRID choose its own next goal\n"
                                     "  Esc twice              return to manual\n"
                                     "  /life pause|resume     stop or resume autonomous work\n"
+                                    "  /life diary [n]        read GRID's diary entries\n"
                                     "  Resident mode is installed by .\\install_autostart.ps1"
                                 )
                                 console.print(
@@ -6984,7 +6984,7 @@ def main(argv=None):
                             elif sub == "awake":
                                 focus = arg.strip()
                                 from rich.console import Console as RichConsole
-                                from grid_awake import AwakeRunner
+                                from grid_awake import AwakeRunner, life_permissions
                                 transcript = RichConsole(
                                     record=True,
                                     width=getattr(console, "width", 120) or 120,
@@ -6993,7 +6993,7 @@ def main(argv=None):
                                     Tools.life,
                                     orchestrator,
                                     transcript,
-                                    permissions=(load_config().get("permissions") or {}),
+                                    permissions=life_permissions(load_config().get("permissions") or {}),
                                     tools=Tools,
                                 )
                                 message = runner.run(focus or None)
@@ -7028,6 +7028,11 @@ def main(argv=None):
                                 limit = int(arg) if arg.isdigit() else 20
                                 audit = Tools.life.log_text(limit)
                                 console.print(f"  [{M}]{audit}[/]\n")
+                            elif sub == "diary":
+                                limit = int(arg) if arg.isdigit() else 10
+                                audit = Tools.life.diary_text(limit)
+                                console.print(audit, markup=False)
+                                console.print()
                             elif sub == "goals":
                                 audit = Tools.life.goals_text()
                                 console.print(f"  [{M}]{audit}[/]\n")
@@ -7071,7 +7076,7 @@ def main(argv=None):
                                 audit = Tools.life.identity_text()
                                 console.print(f"  [{M}]{audit}[/]\n")
                             else:
-                                audit = "Usage: /life [status|help|awake|wake|tick|log|goals|goal|commitments|commitment|pause|resume|identity]"
+                                audit = "Usage: /life [status|help|awake|wake|tick|log|diary|goals|goal|commitments|commitment|pause|resume|identity]"
                                 console.print(f"  [{M_DIM}]{audit}[/]\n")
                         except Exception as e:
                             audit = f"GRID Life error: {e}"

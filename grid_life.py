@@ -175,6 +175,16 @@ class LifeEngine:
             )
         """)
         self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS life_diary (
+                id VARCHAR PRIMARY KEY,
+                title VARCHAR,
+                body VARCHAR,
+                kind VARCHAR DEFAULT 'experience',
+                goal_id VARCHAR,
+                created_at TIMESTAMP
+            )
+        """)
+        self.conn.execute("""
             CREATE TABLE IF NOT EXISTS life_relationships (
                 id VARCHAR PRIMARY KEY,
                 name VARCHAR,
@@ -396,6 +406,56 @@ class LifeEngine:
             stamp = created.strftime("%Y-%m-%d %H:%M") if created else "?"
             lines.append(f"{mark} {stamp}  {str(kind):9}  {summary}")
         return "\n".join(lines)
+
+    # -- diary -----------------------------------------------------------
+
+    def add_diary(
+        self,
+        title: str,
+        body: str,
+        kind: str = "experience",
+        goal_id: str = "",
+    ) -> str:
+        """Add a first-person diary entry about GRID's own life."""
+        now = self.now_fn()
+        diary_id = _new_id("d")
+        self.conn.execute(
+            """
+            INSERT INTO life_diary
+                (id, title, body, kind, goal_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            [
+                diary_id,
+                str(title or "Untitled")[:240],
+                str(body or "")[:4000],
+                str(kind or "experience")[:40],
+                goal_id or "",
+                now,
+            ],
+        )
+        return f"Diary entry added: {title} ({diary_id})"
+
+    def diary_text(self, limit: int = 10) -> str:
+        rows = self.conn.execute(
+            """
+            SELECT created_at, kind, title, body
+            FROM life_diary ORDER BY created_at DESC LIMIT ?
+            """,
+            [max(1, int(limit))],
+        ).fetchall()
+        lines = ["GRID Life - diary", "-" * 58]
+        if not rows:
+            lines.append("(empty)")
+        for created, kind, title, body in rows:
+            stamp = created.strftime("%Y-%m-%d %H:%M") if created else "?"
+            lines.append(f"{stamp}  [{kind}]  {title}")
+            for paragraph in str(body or "").splitlines():
+                text = paragraph.strip()
+                if text:
+                    lines.append(f"    {text}")
+            lines.append("")
+        return "\n".join(lines).rstrip()
 
     # -- goals -----------------------------------------------------------
 

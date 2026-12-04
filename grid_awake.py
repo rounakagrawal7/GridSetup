@@ -92,6 +92,17 @@ DOMAIN_FALLBACKS = {
 }
 
 
+def life_permissions(permissions=None):
+    """Return a permission config that keeps life autonomous.
+
+    Life mode auto-approves normal work and asks only for deletion, disk/format
+    and shutdown actions.
+    """
+    result = dict(permissions or {})
+    result["mode"] = "life"
+    return result
+
+
 class CancelToken:
     def __init__(self):
         self._event = threading.Event()
@@ -298,6 +309,15 @@ def build_local_context(orchestrator, life, tools=None, base_dir=None) -> str:
         except Exception:
             pass
 
+    diary_text = getattr(life, "diary_text", None)
+    if callable(diary_text):
+        try:
+            diary = str(diary_text(3) or "").strip()
+            if diary and "(empty)" not in diary:
+                parts.append("Recent diary:\n" + _redact(diary)[:1500])
+        except Exception:
+            pass
+
     db = getattr(life, "db", None)
     conn = getattr(db, "conn", None)
     if conn is not None:
@@ -382,8 +402,9 @@ def build_local_context(orchestrator, life, tools=None, base_dir=None) -> str:
             "You may inspect more with db_query. Tables: tool_logs, "
             "scan_results, web_cache, sessions, memory_atoms, memory_scenarios, "
             "memory_refs, life_identity, life_goals, life_commitments, "
-            "life_events, life_relationships, life_state. If a query fails, "
-            "run DESCRIBE <table> and retry; never ask the user for the schema."
+            "life_events, life_relationships, life_state, life_diary. If a "
+            "query fails, run DESCRIBE <table> and retry; never ask the user "
+            "for the schema."
         )
     parts.append(
         f"Environment: {datetime.now():%Y-%m-%d %H:%M}, "
@@ -938,6 +959,50 @@ class AutopilotRunner(AwakeRunner):
             self.recent_goals.append(title)
         self.recent_goals = self.recent_goals[-12:]
 
+    def _write_diary(self, goal: Dict[str, Any], outcome: str, result: str) -> None:
+        """Write a short first-person diary entry for a finished goal."""
+        add = getattr(self.life, "add_diary", None)
+        if not callable(add):
+            return
+        title = goal.get("title") or "Untitled goal"
+        ident = self.life.identity()
+        name = ident.get("name") or "GRID"
+        prompt = (
+            f"You are {name}, a persistent local agent. Write a short diary "
+            "entry in first person about what just happened. Use 2-4 "
+            "sentences. Mention what you did, what you noticed, and what you "
+            "want to remember or try next. Plain text, no headings, no "
+            "markdown."
+        )
+        user_text = (
+            f"Outcome: {outcome}\nGoal: {title}\n"
+            f"Result:\n{str(result)[:1200]}"
+        )
+        body = ""
+        try:
+            body = self._backend_chat(
+                prompt, user_text, temperature=0.7
+            ).strip()
+        except Exception:
+            body = ""
+        if (
+            not body
+            or body.startswith("[Conversation error]")
+            or body.startswith("[")
+            or "ASK_USER:" in body
+        ):
+            body = f"I {outcome} '{title}'. {str(result)[:400]}"
+        body, _ = self._extract_goal_status(body)
+        try:
+            add(title, body[:1200], kind="experience", goal_id=goal.get("id", ""))
+        except TypeError:
+            try:
+                add(title, body[:1200])
+            except Exception:
+                pass
+        except Exception:
+            pass
+
     @staticmethod
     def _wants_self_direction(text: str) -> bool:
         text = (text or "").strip()
@@ -1328,6 +1393,7 @@ class AutopilotRunner(AwakeRunner):
                     border_style=M,
                     padding=(0, 1),
                 ))
+                self._write_diary(goal, "paused", reason)
                 self._wait(self.interval)
                 continue
 
@@ -1348,6 +1414,9 @@ class AutopilotRunner(AwakeRunner):
                             border_style=M,
                             padding=(0, 1),
                         ))
+                        self._write_diary(
+                            goal, "paused", "Repeated incomplete results"
+                        )
                     else:
                         self.console.print(Panel(
                             "Not finished yet; I'll keep this goal active and "
@@ -1368,6 +1437,7 @@ class AutopilotRunner(AwakeRunner):
                 self.console.print(
                     f"  [{M_DIM}]Resting {self.interval}s before the next goal...[/]"
                 )
+                self._write_diary(goal, "completed", response)
                 self._wait(self.interval)
                 continue
 
