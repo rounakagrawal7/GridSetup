@@ -5699,36 +5699,45 @@ def _persist_slash_output(command: str, output: str) -> None:
         pass
 
 
+def _slash_completion_pairs(text: str):
+    """Return (value, meta) completions for a slash-command prefix."""
+    pairs = []
+    if not text.startswith("/"):
+        return pairs
+    if " " in text:
+        cmd, arg = text.split(" ", 1)
+        if " " in arg:
+            parent, subarg = arg.split(" ", 1)
+            if " " in subarg:
+                return pairs
+            for sub in SLASH_SUBSUBCOMMANDS.get((cmd, parent), []):
+                if sub.startswith(subarg):
+                    pairs.append((sub, f"{cmd} {parent}"))
+            return pairs
+        for sub in SLASH_SUBCOMMANDS.get(cmd, []):
+            if sub.startswith(arg):
+                pairs.append((sub, cmd))
+    else:
+        for cmd, desc in SLASH_COMMANDS.items():
+            if cmd.startswith(text):
+                pairs.append((cmd, desc))
+    return pairs
+
+
 def _make_slash_completer():
     from prompt_toolkit.completion import Completer, Completion
 
     class SlashCompleter(Completer):
         def get_completions(self, document, complete_event):
             text = document.text_before_cursor
-            if not text.startswith("/"):
-                return
-            if " " in text:
-                cmd, arg = text.split(" ", 1)
-                if " " in arg:
-                    parent, subarg = arg.split(" ", 1)
-                    if " " in subarg:
-                        return
-                    for sub in SLASH_SUBSUBCOMMANDS.get((cmd, parent), []):
-                        if sub.startswith(subarg):
-                            yield Completion(
-                                sub,
-                                start_position=-len(subarg),
-                                display=sub,
-                                display_meta=f"{cmd} {parent}",
-                            )
-                    return
-                for sub in SLASH_SUBCOMMANDS.get(cmd, []):
-                    if sub.startswith(arg):
-                        yield Completion(sub, start_position=-len(arg), display=sub, display_meta=cmd)
-            else:
-                for cmd, desc in SLASH_COMMANDS.items():
-                    if cmd.startswith(text):
-                        yield Completion(cmd, start_position=-len(text), display=cmd, display_meta=desc)
+            token = text.rsplit(" ", 1)[-1]
+            for value, meta in _slash_completion_pairs(text):
+                yield Completion(
+                    value,
+                    start_position=-len(token),
+                    display=value,
+                    display_meta=meta,
+                )
 
     return SlashCompleter()
 

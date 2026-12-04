@@ -49,25 +49,29 @@ class SlashAuditTests(unittest.TestCase):
 
 
 class SlashCompletionTests(unittest.TestCase):
-    class Document:
-        def __init__(self, text):
-            self.text_before_cursor = text
-
-    def completions(self, text):
-        completer = grid_agent._make_slash_completer()
-        return [c.text for c in completer.get_completions(self.Document(text), None)]
+    def pairs(self, text):
+        return grid_agent._slash_completion_pairs(text)
 
     def test_life_subcommands_complete(self):
-        items = self.completions("/life st")
-        self.assertIn("status", items)
-        self.assertIn("log", self.completions("/life l"))
-        self.assertIn("identity", self.completions("/life i"))
+        self.assertIn(("status", "/life"), self.pairs("/life st"))
+        self.assertIn(("log", "/life"), self.pairs("/life l"))
+        self.assertIn(("identity", "/life"), self.pairs("/life i"))
+        values = [value for value, _meta in self.pairs("/life ")]
+        for expected in (
+            "status", "show", "help", "log", "goals", "goal",
+            "commitments", "commitment", "pause", "resume",
+            "identity", "awake", "wake", "tick",
+        ):
+            self.assertIn(expected, values)
 
     def test_life_nested_subcommands_complete(self):
-        self.assertIn("add", self.completions("/life goal a"))
-        self.assertIn("done", self.completions("/life goal d"))
-        self.assertIn("add", self.completions("/life commitment a"))
-        self.assertIn("done", self.completions("/life commitment d"))
+        self.assertIn(("add", "/life goal"), self.pairs("/life goal a"))
+        self.assertIn(("done", "/life goal"), self.pairs("/life goal d"))
+        self.assertIn(("add", "/life commitment"), self.pairs("/life commitment a"))
+        self.assertIn(("done", "/life commitment"), self.pairs("/life commitment d"))
+
+    def test_non_slash_text_has_no_completions(self):
+        self.assertEqual(self.pairs("hello"), [])
 
 
 if __name__ == "__main__":

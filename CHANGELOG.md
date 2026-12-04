@@ -7,7 +7,7 @@
   and shareable. The pair is skipped when PocketBase is unavailable, capped at
   8,000 characters, and covered by 4 tests.
 - Terminal Tab completion now lists the `/life` admin subcommands and the
-  nested `goal`/`commitment` `add`/`done` actions (2 tests).
+  nested `goal`/`commitment` `add`/`done` actions (3 tests).
 
 - New `rea` tool: passive teardown of a web target you own or are explicitly
   authorized to test. Captures DOM and screenshot (via REA), network requests,
