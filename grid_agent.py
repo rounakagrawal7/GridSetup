@@ -5674,6 +5674,21 @@ def _plain_prompt(prompt: str) -> str:
     return re.sub(r"\[[^\]]*\]", "", prompt).strip() + ": "
 
 
+def _persist_slash_output(command: str, output: str) -> None:
+    """Save a slash-command exchange to PocketBase so it stays auditable."""
+    text = (output or "").strip()
+    if not text:
+        return
+    pb = getattr(Tools, "pb", None)
+    if pb is None or not getattr(pb, "token", ""):
+        return
+    try:
+        pb.sync_conversation("user", command, "grid")
+        pb.sync_conversation("assistant", text[:8000], "grid")
+    except Exception:
+        pass
+
+
 def _make_slash_completer():
     from prompt_toolkit.completion import Completer, Completion
 
@@ -6796,6 +6811,10 @@ def main(argv=None):
                     if cmd == "/life" or cmd.startswith("/life "):
                         if Tools.life is None:
                             console.print(f"  [{M_DIM}]GRID Life needs DuckDB. Run: pip install duckdb[/]\n")
+                            _persist_slash_output(
+                                user_input.strip(),
+                                "GRID Life needs DuckDB. Run: pip install duckdb",
+                            )
                             continue
                         raw = user_input.strip()
                         body = raw[len("/life"):].strip()
@@ -6829,6 +6848,7 @@ def main(argv=None):
                                     f"  [{M}]What should GRID work on?[/]",
                                     default="Review my agenda and prepare a useful brief",
                                 ).strip()
+                            audit = ""
                             try:
                                 from grid_awake import AutopilotRunner
                                 runner = AutopilotRunner(
@@ -6839,10 +6859,13 @@ def main(argv=None):
                                     tools=Tools,
                                 )
                                 message = runner.run(focus or None)
+                                audit = message or f"Autopilot started: {focus or 'next goal'}"
                                 if message.startswith("No active goals"):
                                     console.print(f"  [{M_DIM}]{message}[/]\n")
                             except Exception as e:
+                                audit = f"Autopilot error: {e}"
                                 console.print(f"  [red]Autopilot error: {e}[/]\n")
+                            _persist_slash_output(raw, audit)
                             continue
 
                         parts = raw.split(maxsplit=2)
@@ -6867,18 +6890,24 @@ def main(argv=None):
                                     f"  [{M_DIM}]Using GRID without a social persona. "
                                     f"Set one with /persona set <name>.[/]\n"
                                 )
+                        audit = ""
                         try:
                             if sub in ("status", "show"):
-                                console.print(f"  [{M}]{Tools.life.status_text()}[/]\n")
+                                audit = Tools.life.status_text()
+                                console.print(f"  [{M}]{audit}[/]\n")
                             elif sub == "help":
-                                console.print(f"""  [{M}]GRID autopilot[/]
-  /life                  start autopilot (stays awake)
-  /life <task>           start autopilot on a task
-  Enter                  let GRID choose its own next goal
-  Esc twice              return to manual
-  /life pause|resume     stop or resume autonomous work
-  Resident mode is installed by .\\install_autostart.ps1
-""")
+                                audit = (
+                                    "GRID autopilot\n"
+                                    "  /life                  start autopilot (stays awake)\n"
+                                    "  /life <task>           start autopilot on a task\n"
+                                    "  Enter                  let GRID choose its own next goal\n"
+                                    "  Esc twice              return to manual\n"
+                                    "  /life pause|resume     stop or resume autonomous work\n"
+                                    "  Resident mode is installed by .\\install_autostart.ps1"
+                                )
+                                console.print(
+                                    f"  [{M}]{audit}[/]\n"
+                                )
                             elif sub == "awake":
                                 focus = arg.strip()
                                 from grid_awake import AwakeRunner
@@ -6890,6 +6919,7 @@ def main(argv=None):
                                     tools=Tools,
                                 )
                                 message = runner.run(focus or None)
+                                audit = message or f"Autopilot awake: {focus or 'next goal'}"
                                 if message.startswith("No active goals"):
                                     console.print(f"  [{M_DIM}]{message}[/]\n")
                             elif sub in ("tick", "wake"):
@@ -6897,6 +6927,7 @@ def main(argv=None):
                                 body = result.get("summary", "Tick complete.")
                                 if result.get("detail"):
                                     body += "\n" + result["detail"]
+                                audit = body
                                 console.print(Panel(
                                     body,
                                     title=f"[bold {M}]GRID Life[/]",
@@ -6904,8 +6935,10 @@ def main(argv=None):
                                     padding=(0, 1),
                                 ))
                                 for message in Tools.life.pending_messages():
+                                    text = message.get("detail") or message.get("summary") or ""
+                                    audit += "\n\n" + text
                                     console.print(Panel(
-                                        message.get("detail") or message.get("summary") or "",
+                                        text,
                                         title=f"[bold {M}]GRID Life[/]",
                                         border_style=M,
                                         padding=(0, 1),
@@ -6914,9 +6947,11 @@ def main(argv=None):
                                 console.print()
                             elif sub == "log":
                                 limit = int(arg) if arg.isdigit() else 20
-                                console.print(f"  [{M}]{Tools.life.log_text(limit)}[/]\n")
+                                audit = Tools.life.log_text(limit)
+                                console.print(f"  [{M}]{audit}[/]\n")
                             elif sub == "goals":
-                                console.print(f"  [{M}]{Tools.life.goals_text()}[/]\n")
+                                audit = Tools.life.goals_text()
+                                console.print(f"  [{M}]{audit}[/]\n")
                             elif sub == "goal":
                                 action, _, rest = arg.partition(" ")
                                 if action == "add" and rest.strip():
@@ -6925,31 +6960,44 @@ def main(argv=None):
                                     if title.lower().startswith("ongoing "):
                                         goal_type = "ongoing"
                                         title = title[8:].strip()
-                                    console.print(f"  [{M}]{Tools.life.add_goal(title, goal_type=goal_type)}[/]\n")
+                                    audit = Tools.life.add_goal(title, goal_type=goal_type)
+                                    console.print(f"  [{M}]{audit}[/]\n")
                                 elif action == "done" and rest.strip():
-                                    console.print(f"  [{M}]{Tools.life.complete_goal(rest.strip())}[/]\n")
+                                    audit = Tools.life.complete_goal(rest.strip())
+                                    console.print(f"  [{M}]{audit}[/]\n")
                                 else:
-                                    console.print(f"  [{M_DIM}]Usage: /life goal add <title> | /life goal done <id>[/]\n")
+                                    audit = "Usage: /life goal add <title> | /life goal done <id>"
+                                    console.print(f"  [{M_DIM}]{audit}[/]\n")
                             elif sub == "commitments":
-                                console.print(f"  [{M}]{Tools.life.commitments_text()}[/]\n")
+                                audit = Tools.life.commitments_text()
+                                console.print(f"  [{M}]{audit}[/]\n")
                             elif sub == "commitment":
                                 action, _, rest = arg.partition(" ")
                                 if action == "add" and rest.strip():
-                                    console.print(f"  [{M}]{Tools.life.add_commitment(rest.strip())}[/]\n")
+                                    audit = Tools.life.add_commitment(rest.strip())
+                                    console.print(f"  [{M}]{audit}[/]\n")
                                 elif action == "done" and rest.strip():
-                                    console.print(f"  [{M}]{Tools.life.complete_commitment(rest.strip())}[/]\n")
+                                    audit = Tools.life.complete_commitment(rest.strip())
+                                    console.print(f"  [{M}]{audit}[/]\n")
                                 else:
-                                    console.print(f"  [{M_DIM}]Usage: /life commitment add <description> | /life commitment done <id>[/]\n")
+                                    audit = "Usage: /life commitment add <description> | /life commitment done <id>"
+                                    console.print(f"  [{M_DIM}]{audit}[/]\n")
                             elif sub == "pause":
-                                console.print(f"  [{M}]{Tools.life.set_paused(True)}[/]\n")
+                                audit = Tools.life.set_paused(True)
+                                console.print(f"  [{M}]{audit}[/]\n")
                             elif sub == "resume":
-                                console.print(f"  [{M}]{Tools.life.set_paused(False)}[/]\n")
+                                audit = Tools.life.set_paused(False)
+                                console.print(f"  [{M}]{audit}[/]\n")
                             elif sub == "identity":
-                                console.print(f"  [{M}]{Tools.life.identity_text()}[/]\n")
+                                audit = Tools.life.identity_text()
+                                console.print(f"  [{M}]{audit}[/]\n")
                             else:
-                                console.print(f"  [{M_DIM}]Usage: /life [status|help|awake|wake|tick|log|goals|goal|commitments|commitment|pause|resume|identity][/]\n")
+                                audit = "Usage: /life [status|help|awake|wake|tick|log|goals|goal|commitments|commitment|pause|resume|identity]"
+                                console.print(f"  [{M_DIM}]{audit}[/]\n")
                         except Exception as e:
-                            console.print(f"  [red]GRID Life error: {e}[/]\n")
+                            audit = f"GRID Life error: {e}"
+                            console.print(f"  [red]{audit}[/]\n")
+                        _persist_slash_output(raw, audit)
                         continue
 
                     if cmd == "/rea" or cmd.startswith("/rea "):

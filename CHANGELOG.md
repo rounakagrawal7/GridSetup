@@ -2,6 +2,11 @@
 
 ## v3.2 - authorized reverse-engineering (in progress)
 
+- Terminal `/life` output is now mirrored to PocketBase `conversations` as a
+  user/assistant pair, so status, log, goals and identity actions are auditable
+  and shareable. The pair is skipped when PocketBase is unavailable, capped at
+  8,000 characters, and covered by 4 tests.
+
 - New `rea` tool: passive teardown of a web target you own or are explicitly
   authorized to test. Captures DOM and screenshot (via REA), network requests,
   API endpoint strings, third-party origins, stack fingerprints, security
