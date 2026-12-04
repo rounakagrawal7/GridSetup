@@ -4094,6 +4094,16 @@ Comment Data:
     SCHEMA = ""
 
     @staticmethod
+    def _is_prompt_leak(value: str) -> bool:
+        """Reject tool inputs that copied wake-prompt instructions."""
+        try:
+            from grid_awake import PROMPT_LEAK_MARKERS
+        except Exception:
+            return False
+        lowered = (value or "").lower()
+        return any(marker in lowered for marker in PROMPT_LEAK_MARKERS)
+
+    @staticmethod
     def parse_tool_call(text: str) -> Optional[Tuple[str, str]]:
         patterns = [
             r"TOOL_CALL:\s*([\w.-]+)\s*INPUT:\s*(.+)",
@@ -4105,7 +4115,10 @@ Comment Data:
         for pat in patterns:
             m = re.search(pat, text, re.IGNORECASE | re.DOTALL)
             if m:
-                return m.group(1).strip(), m.group(2).strip()
+                value = m.group(2).strip()
+                if Tools._is_prompt_leak(value):
+                    return None
+                return m.group(1).strip(), value
         # Some models put the argument on the TOOL_CALL line:
         #   TOOL_CALL: social history
         #   INPUT: (ignored)
@@ -4121,7 +4134,10 @@ Comment Data:
                         r"(?:INPUT|Input):\s*(.+)", remainder, re.DOTALL
                     )
                     fallback_input = input_match.group(1).strip() if input_match else ""
-                    return name, inline or fallback_input or "(ignored)"
+                    value = inline or fallback_input or "(ignored)"
+                    if Tools._is_prompt_leak(value):
+                        return None
+                    return name, value
         return None
 
     @staticmethod
@@ -5684,7 +5700,7 @@ def _plain_prompt(prompt: str) -> str:
     return re.sub(r"\[[^\]]*\]", "", prompt).strip() + ": "
 
 
-def _persist_slash_output(command: str, output: str) -> None:
+def _persist_slash_output(command: str, output: str, limit: int = 8000) -> None:
     """Save a slash-command exchange to PocketBase so it stays auditable."""
     text = (output or "").strip()
     if not text:
@@ -5694,7 +5710,7 @@ def _persist_slash_output(command: str, output: str) -> None:
         return
     try:
         pb.sync_conversation("user", command, "grid")
-        pb.sync_conversation("assistant", text[:8000], "grid")
+        pb.sync_conversation("assistant", text[:limit], "grid")
     except Exception:
         pass
 
@@ -6873,29 +6889,34 @@ def main(argv=None):
                                         f"Set one with /persona set <name>.[/]\n"
                                     )
                             focus = body
-                            if not focus and not Tools.life.focus_goal():
-                                focus = Prompt.ask(
-                                    f"  [{M}]What should GRID work on?[/]",
-                                    default="Review my agenda and prepare a useful brief",
-                                ).strip()
                             audit = ""
                             try:
+                                from rich.console import Console as RichConsole
                                 from grid_awake import AutopilotRunner
+                                transcript = RichConsole(
+                                    record=True,
+                                    width=getattr(console, "width", 120) or 120,
+                                )
                                 runner = AutopilotRunner(
                                     Tools.life,
                                     orchestrator,
-                                    console,
+                                    transcript,
                                     permissions=(load_config().get("permissions") or {}),
                                     tools=Tools,
                                 )
                                 message = runner.run(focus or None)
-                                audit = message or f"Autopilot started: {focus or 'next goal'}"
+                                audit = transcript.export_text(clear=False).strip()
+                                audit = (
+                                    audit
+                                    or message
+                                    or f"Autopilot started: {focus or 'next goal'}"
+                                )
                                 if message.startswith("No active goals"):
                                     console.print(f"  [{M_DIM}]{message}[/]\n")
                             except Exception as e:
                                 audit = f"Autopilot error: {e}"
                                 console.print(f"  [red]Autopilot error: {e}[/]\n")
-                            _persist_slash_output(raw, audit)
+                            _persist_slash_output(raw, audit, limit=60000)
                             continue
 
                         parts = raw.split(maxsplit=2)
@@ -6940,16 +6961,22 @@ def main(argv=None):
                                 )
                             elif sub == "awake":
                                 focus = arg.strip()
+                                from rich.console import Console as RichConsole
                                 from grid_awake import AwakeRunner
+                                transcript = RichConsole(
+                                    record=True,
+                                    width=getattr(console, "width", 120) or 120,
+                                )
                                 runner = AwakeRunner(
                                     Tools.life,
                                     orchestrator,
-                                    console,
+                                    transcript,
                                     permissions=(load_config().get("permissions") or {}),
                                     tools=Tools,
                                 )
                                 message = runner.run(focus or None)
-                                audit = message or f"Autopilot awake: {focus or 'next goal'}"
+                                audit = transcript.export_text(clear=False).strip()
+                                audit = audit or message or f"Autopilot awake: {focus or 'next goal'}"
                                 if message.startswith("No active goals"):
                                     console.print(f"  [{M_DIM}]{message}[/]\n")
                             elif sub in ("tick", "wake"):

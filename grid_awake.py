@@ -29,6 +29,28 @@ SELF_DIRECT_RE = re.compile(
     re.IGNORECASE,
 )
 
+GOAL_STATUS_RE = re.compile(
+    r"^\s*GOAL_STATUS:\s*(DONE|CONTINUE)\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+RAW_RESULT_PREFIXES = (
+    "search results:",
+    "results:",
+    "tool:",
+    "tool_call:",
+    "using tool:",
+    "error:",
+    "[autopilot error]",
+    "[blocked]",
+)
+
+PROMPT_LEAK_MARKERS = (
+    "skill_search and skill_load",
+    "use skill_read for",
+    "configured mcp tools are available",
+)
+
 
 class CancelToken:
     def __init__(self):
@@ -254,7 +276,13 @@ def build_awake_prompt(life, objective: str, notes=None, context: str = "") -> s
         "external, file-writing, hardware or dangerous actions; do not claim "
         "you performed an action that was blocked. Keep the final answer short "
         "and report what you actually did. If you are blocked, say exactly "
-        "what you need."
+        "what you need.\n\n"
+        "When you call a tool, INPUT must be a concrete query, path or value "
+        "for that tool, never a sentence copied from these instructions.\n\n"
+        "If you are not asking the user, end with exactly one status line:\n"
+        "GOAL_STATUS: DONE\n"
+        "Use DONE only when the final answer actually satisfies the goal. If "
+        "you need another cycle, end with GOAL_STATUS: CONTINUE instead.\n"
     )
 
 
@@ -490,6 +518,8 @@ class AutopilotRunner(AwakeRunner):
         self.checkin_cycles = max(0, int(cfg.get("autopilot_checkin_cycles", 3)))
         self.idle_interval = max(15, int(cfg.get("autopilot_idle_seconds", 60)))
         self.self_direct = bool(cfg.get("autopilot_self_direct", True))
+        self.ask_when_idle = bool(cfg.get("autopilot_ask_when_idle", False))
+        self.checkin_prompts = bool(cfg.get("autopilot_checkin_prompts", False))
         self.max_self_goals = max(0, int(cfg.get("max_self_goals_per_day", 24)))
         self.followups: list[str] = []
         self.watcher = None
@@ -500,6 +530,9 @@ class AutopilotRunner(AwakeRunner):
         self.deliver_messages = True
         self._seen_messages = set()
         self.startup_grace_until = 0.0
+        self.last_goal_status = ""
+        self.last_bad_tool = False
+        self.goal_attempts: dict[str, int] = {}
 
     # -- user interaction -----------------------------------------------
 
@@ -659,6 +692,36 @@ class AutopilotRunner(AwakeRunner):
         return ""
 
     @staticmethod
+    def _extract_goal_status(reply: str):
+        """Return (clean_reply, status) with the GOAL_STATUS marker removed."""
+        text = reply or ""
+        matches = GOAL_STATUS_RE.findall(text)
+        if not matches:
+            return text.strip(), ""
+        status = matches[-1].strip().lower()
+        return GOAL_STATUS_RE.sub("", text).strip(), status
+
+    @staticmethod
+    def _result_is_weak(reply: str) -> bool:
+        """True when the reply is empty or looks like raw tool output."""
+        text = (reply or "").strip()
+        if not text:
+            return True
+        upper = text.upper()
+        if "TOOL_CALL:" in upper or "<|TOOL_CALL|>" in upper:
+            return True
+        return text.lower().startswith(RAW_RESULT_PREFIXES)
+
+    @staticmethod
+    def _has_prompt_leak(step_logs) -> bool:
+        """True when a tool input copied the wake prompt instead of a query."""
+        for step in step_logs or []:
+            plain = re.sub(r"\[[^\]]*\]", "", str(step)).lower()
+            if any(marker in plain for marker in PROMPT_LEAK_MARKERS):
+                return True
+        return False
+
+    @staticmethod
     def _wants_self_direction(text: str) -> bool:
         text = (text or "").strip()
         if re.match(r"^(which|what|who|did|have|has|do|does|why|how)\b", text, re.I):
@@ -710,6 +773,8 @@ class AutopilotRunner(AwakeRunner):
             self.life, objective, notes=self.followups, context=context
         )
         step_logs = []
+        self.last_goal_status = ""
+        self.last_bad_tool = False
         self.console.print(f"  [{M_DIM}]Thinking...[/]")
         try:
             response = self.orchestrator.process(prompt, stream=True, step_logs=step_logs)
@@ -719,11 +784,12 @@ class AutopilotRunner(AwakeRunner):
         except Exception as exc:
             response = f"[Autopilot error] {exc}"
 
-        display = response
+        self.last_bad_tool = self._has_prompt_leak(step_logs)
+        display, self.last_goal_status = self._extract_goal_status(response)
         question = ""
-        if "ASK_USER:" in response:
-            before, after = response.split("ASK_USER:", 1)
-            display = before.strip() or response
+        if "ASK_USER:" in display:
+            before, after = display.split("ASK_USER:", 1)
+            display = before.strip() or display
             question = after.strip().splitlines()[0].strip() if after.strip() else ""
 
         for step in step_logs:
@@ -753,10 +819,10 @@ class AutopilotRunner(AwakeRunner):
         else:
             self.life.record_work(
                 f"Autopilot: {objective[:120]}",
-                response[:3000],
+                display[:3000],
                 goal.get("id", ""),
             )
-        return response
+        return display
 
     # -- idle / self-direction -------------------------------------------
 
@@ -809,6 +875,23 @@ class AutopilotRunner(AwakeRunner):
         from rich.markup import escape
         from rich.panel import Panel
 
+        if not self.ask_when_idle:
+            if self.startup_grace_until and time.time() < self.startup_grace_until:
+                remaining = max(1, int(self.startup_grace_until - time.time()))
+                self.console.print(
+                    f"  [{M_DIM}]Startup grace: waiting {remaining}s before "
+                    "choosing a goal.[/]"
+                )
+                self._wait(remaining)
+                self.startup_grace_until = 0.0
+                return
+            if self._self_direct():
+                return
+            self.console.print(
+                f"  [{M_DIM}]No goal chosen yet; I'll try again shortly.[/]"
+            )
+            self._wait(self.idle_interval)
+            return
 
         question = (
             "Anything else on your mind, or should I pick my next goal?"
@@ -925,9 +1008,21 @@ class AutopilotRunner(AwakeRunner):
             if self._should_stop():
                 break
 
-            failed = response.startswith("[Autopilot error]") or response.startswith("[Blocked]")
+            failed = (
+                response.startswith("[Autopilot error]")
+                or response.startswith("[Blocked]")
+                or self.last_bad_tool
+            )
             if failed:
-                self.life.pause_goal(goal["id"], response[:500])
+                reason = (
+                    "Malformed tool input copied from the prompt"
+                    if self.last_bad_tool
+                    else response[:500]
+                )
+                pause = getattr(self.life, "pause_goal", None)
+                if callable(pause):
+                    pause(goal["id"], reason)
+                self.goal_attempts.pop(goal["id"], None)
                 self.console.print(Panel(
                     "Goal paused. I'm staying awake; tell me what to change.",
                     border_style=M,
@@ -937,6 +1032,31 @@ class AutopilotRunner(AwakeRunner):
                 continue
 
             if goal.get("goal_type", "once") == "once":
+                if self.last_goal_status == "continue" or self._result_is_weak(response):
+                    attempts = self.goal_attempts.get(goal["id"], 0) + 1
+                    self.goal_attempts[goal["id"]] = attempts
+                    if attempts >= 3:
+                        pause = getattr(self.life, "pause_goal", None)
+                        if callable(pause):
+                            pause(goal["id"], "Repeated incomplete results")
+                        self.goal_attempts.pop(goal["id"], None)
+                        self.console.print(Panel(
+                            "That goal is not producing a usable result, so I "
+                            "paused it. I'm staying awake and will choose the "
+                            "next thing.",
+                            border_style=M,
+                            padding=(0, 1),
+                        ))
+                    else:
+                        self.console.print(Panel(
+                            "Not finished yet; I'll keep this goal active and "
+                            "try again.",
+                            border_style=M,
+                            padding=(0, 1),
+                        ))
+                        self._wait(self.interval)
+                    continue
+                self.goal_attempts.pop(goal["id"], None)
                 self.life.complete_goal(goal["id"])
                 self.console.print(Panel(
                     f"Goal complete: {escape(goal['title'])}\nI'm staying awake.",
@@ -959,11 +1079,19 @@ class AutopilotRunner(AwakeRunner):
                     "message", "Autopilot check-in", question, goal.get("id", "")
                 )
                 self.life.mark_delivered(event["id"])
-                answer = self._ask_user(question, title="GRID check-in")
-                if answer:
-                    self.followups.append(answer)
-                if self._should_stop():
-                    break
+                if self.checkin_prompts:
+                    answer = self._ask_user(question, title="GRID check-in")
+                    if answer:
+                        self.followups.append(answer)
+                    if self._should_stop():
+                        break
+                else:
+                    self.console.print(Panel(
+                        escape(question),
+                        title=f"[bold {M}]GRID check-in[/]",
+                        border_style=M,
+                        padding=(0, 1),
+                    ))
 
             self.console.print(f"  [{M_DIM}]Resting {self.interval}s...[/]")
             self._wait(self.interval)

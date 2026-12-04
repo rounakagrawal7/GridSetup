@@ -78,6 +78,10 @@ class FakeLife:
     def record_work(self, *args):
         self.work.append(args)
 
+    def pause_goal(self, goal_id, reason=""):
+        self.paused = (goal_id, reason)
+        self.goal = None
+
 
 class FakeOrchestrator:
     def __init__(self, response="done", cancel=False, memory=None, backend=None):
@@ -213,6 +217,82 @@ class AwakeTests(unittest.TestCase):
         result = runner.run()
         self.assertIn("Autopilot stopped", result)
         self.assertIn("cancelled", [event[0] for event in life.events])
+
+    def test_idle_self_directs_without_prompt(self):
+        life = FakeLife(goal=False)
+        orchestrator = FakeOrchestrator()
+        orchestrator.backend = FakeBackend("GOAL: Tidy my notes")
+        runner = AutopilotRunner(
+            life, orchestrator, FakeConsole(), {"mode": "read_only"}
+        )
+
+        def fail_prompt(*args, **kwargs):
+            raise AssertionError("autopilot must not prompt when idle")
+
+        runner._ask_user = fail_prompt
+        runner._idle()
+        self.assertIsNotNone(life.goal)
+        self.assertEqual(life.goal["title"], "Tidy my notes")
+
+    def test_goal_status_marker_is_parsed_and_removed(self):
+        runner = AutopilotRunner(
+            FakeLife(), FakeOrchestrator(), FakeConsole(), {"mode": "read_only"}
+        )
+        text, status = runner._extract_goal_status(
+            "Here is the brief.\nGOAL_STATUS: DONE"
+        )
+        self.assertEqual(text, "Here is the brief.")
+        self.assertEqual(status, "done")
+        text, status = runner._extract_goal_status(
+            "Still checking.\nGOAL_STATUS: CONTINUE"
+        )
+        self.assertEqual(text, "Still checking.")
+        self.assertEqual(status, "continue")
+        text, status = runner._extract_goal_status("No marker here.")
+        self.assertEqual(text, "No marker here.")
+        self.assertEqual(status, "")
+
+    def test_raw_tool_output_and_prompt_leak_are_rejected(self):
+        runner = AutopilotRunner(
+            FakeLife(), FakeOrchestrator(), FakeConsole(), {"mode": "read_only"}
+        )
+        self.assertTrue(runner._result_is_weak("Search results:\n1. MCP Market"))
+        self.assertTrue(runner._result_is_weak("   "))
+        self.assertTrue(runner._result_is_weak("TOOL_CALL: web_search\nINPUT: agenda"))
+        self.assertFalse(runner._result_is_weak("Here is your brief: agenda reviewed."))
+        self.assertTrue(runner._has_prompt_leak([
+            "Tool: web_search Input: and load procedural skills with "
+            "skill_search and skill_load"
+        ]))
+        self.assertFalse(runner._has_prompt_leak(["Tool: web_search Input: weather Kathmandu"]))
+
+    def test_autopilot_writes_to_recording_console(self):
+        from rich.console import Console
+
+        life = FakeLife()
+        recording = Console(record=True, width=100)
+        runner = AutopilotRunner(
+            life, FakeOrchestrator(response="done"), recording, {"mode": "read_only"}
+        )
+        runner._idle = lambda: (runner.token.cancel(), "")[1]
+        runner.run()
+        text = recording.export_text(clear=False)
+        self.assertIn("GRID autopilot", text)
+        self.assertIn("Goal complete", text)
+
+    def test_weak_result_pauses_goal_after_three_attempts(self):
+        life = FakeLife()
+        orchestrator = FakeOrchestrator(response="Search results:\n1. MCP Market")
+        runner = AutopilotRunner(
+            life, orchestrator, FakeConsole(), {"mode": "read_only"}
+        )
+        runner._wait = lambda seconds: None
+        runner._idle = lambda: (runner.token.cancel(), "")[1]
+        runner.run()
+        self.assertEqual(life.completed, [])
+        self.assertEqual(len(life.work), 3)
+        self.assertEqual(life.paused[0], "g-test")
+        self.assertIn("incomplete", life.paused[1].lower())
 
     def test_idle_chat_does_not_call_tools(self):
         life = FakeLife(goal=False)

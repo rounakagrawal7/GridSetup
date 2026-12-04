@@ -78,6 +78,14 @@ class AutoDetectTests(unittest.TestCase):
             ("social", "social history"),
         )
 
+    def test_parse_tool_call_rejects_prompt_leak(self):
+        self.assertIsNone(
+            Tools.parse_tool_call(
+                "TOOL_CALL: web_search\nINPUT: and load procedural skills "
+                "with skill_search and skill_load; use skill_read for"
+            )
+        )
+
     def test_strip_markdown_for_plain_clients(self):
         clean = strip_markdown(
             "**Projects & Setup:**\n"

@@ -8,6 +8,15 @@
   8,000 characters, and covered by 4 tests.
 - Terminal Tab completion now lists the `/life` admin subcommands and the
   nested `goal`/`commitment` `add`/`done` actions (3 tests).
+- Autopilot no longer blocks when the agenda is empty: it chooses its own next
+  goal (set `life.autopilot_ask_when_idle` to `true` to be asked). A once goal
+  is not completed from raw tool output or a tool input that copied the prompt;
+  it retries and pauses after three incomplete attempts. The awake prompt now
+  asks for `GOAL_STATUS: DONE|CONTINUE`, and prompt-leak tool inputs are
+  rejected before execution. Ongoing-goal check-ins print without blocking
+  unless `life.autopilot_checkin_prompts` is `true`.
+- The full foreground autopilot transcript is saved to PocketBase when the run
+  stops (60,000-character cap), including `/life awake`.
 
 - New `rea` tool: passive teardown of a web target you own or are explicitly
   authorized to test. Captures DOM and screenshot (via REA), network requests,

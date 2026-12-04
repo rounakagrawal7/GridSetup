@@ -271,18 +271,18 @@ GRID v3 adds a persistent local life layer: identity, goals, commitments, a hear
 
 `/life` starts the conversation itself: it greets you in the current persona, says what it is about to work on, reports each cycle, and asks a follow-up when it needs a decision. It also checks in every few cycles. **Esc twice** is the only thing you need to return to manual chat.
 
-A `/life <task>` goal is **one-shot**: after one successful cycle it is marked done, but GRID **stays awake** and asks what to do next. It only returns to manual when you press **Esc twice**. For a long-running goal, add it explicitly with `/life goal add ongoing <title>`.
+A `/life <task>` goal is **one-shot**: after one successful cycle it is marked done only when the final answer is usable (the model ends with `GOAL_STATUS: DONE`). Raw tool output or a malformed tool input never counts as success; GRID keeps the goal active and retries, then pauses it after three incomplete attempts. GRID **stays awake** and chooses the next goal itself. It only returns to manual when you press **Esc twice**. For a long-running goal, add it explicitly with `/life goal add ongoing <title>`.
 
 Defaults live in `config.json` under `life`: a 30-minute heartbeat, quiet hours 22:00–08:00, a 09:00 brief, and an **unlimited** daily action budget (`max_actions_per_day: 0`). Set a positive number if you want a throttle; reaching it makes GRID rest, never stop. Proactive messages still have their own `max_messages_per_day` cap. The standalone `python grid_life.py status|tick|log` works when GRID is closed.
 
-An explicit `/life pause` still wins. Advanced subcommands (`status`, `log`, `goals`, `identity`, `pause`, `resume`) exist for debugging but are not part of normal use. Autopilot uses `autopilot_interval_seconds` (20s) and `autopilot_checkin_cycles` (3) from `config.json`. Pressing **Enter** instead of typing lets GRID choose its own next goal. Each `/life` command and its output is also saved to PocketBase `conversations` as a user/assistant pair for audit (capped at 8,000 characters).
+An explicit `/life pause` still wins. Advanced subcommands (`status`, `log`, `goals`, `identity`, `pause`, `resume`) exist for debugging but are not part of normal use. Autopilot uses `autopilot_interval_seconds` (20s) and `autopilot_checkin_cycles` (3) from `config.json`. When the agenda is empty GRID chooses its own next goal; set `autopilot_ask_when_idle` to `true` if you want a prompt instead. Ongoing-goal check-ins are printed without blocking by default; set `autopilot_checkin_prompts` to `true` to answer them. Each `/life` command and its output is saved to PocketBase `conversations` as a user/assistant pair for audit; status/log/admin commands save immediately, and the full autopilot transcript is saved when the run stops (capped at 60,000 characters).
 
 GRID Life uses the same identity as `/persona`. If you set `/persona set TinaGrid`, then:
 - `/life` starts as TinaGrid and knows `Moltbook as TinaGrid`;
 - its prompt includes the persona, the persistent Moltbook history, and the full 82-tool registry;
 - `/persona clear` resets the life identity to `GRID` and asks again on the next `/life`.
 
-If no persona is set, `/life` asks for a name first. It also asks what to work on if there are no active goals.
+If no persona is set, `/life` asks for a name first. With no active goals it chooses its own next goal; give it a focus with `/life <task>`.
 
 ### Autopilot
 
@@ -941,7 +941,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **201 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **208 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

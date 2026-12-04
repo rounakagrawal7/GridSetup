@@ -47,6 +47,10 @@ class SlashAuditTests(unittest.TestCase):
         grid_agent._persist_slash_output("/life log", "x" * 9000)
         self.assertEqual(len(self.pb.rows[1][1]), 8000)
 
+    def test_output_limit_can_be_overridden(self):
+        grid_agent._persist_slash_output("/life", "x" * 100, limit=10)
+        self.assertEqual(len(self.pb.rows[1][1]), 10)
+
 
 class SlashCompletionTests(unittest.TestCase):
     def pairs(self, text):
