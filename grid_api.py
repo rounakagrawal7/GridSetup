@@ -1385,7 +1385,7 @@ class GridAPIServer:
             return (
                 f"{life.status_text()}\n\n"
                 "Desktop: /life status|help|log|diary|goals|goal|commitments|"
-                "commitment|pause|resume|identity|tick. Live autopilot loops "
+                "commitment|pause|resume|identity. Live autopilot loops "
                 "stay in the terminal."
             )
         parts = body.split(maxsplit=2)
@@ -1406,7 +1406,6 @@ class GridAPIServer:
                 "  /life commitment add <text> | /life commitment done <id>\n"
                 "  /life pause|resume stop or resume autonomous work\n"
                 "  /life identity     persona and identity\n"
-                "  /life tick         run one autonomous cycle\n"
                 "Live autopilot loops are interactive and stay in the terminal."
             )
         if sub == "log":
@@ -1444,18 +1443,9 @@ class GridAPIServer:
             return life.set_paused(False)
         if sub == "identity":
             return life.identity_text()
-        if sub in ("tick", "wake"):
-            result = life.tick(manual=True)
-            text = result.get("summary", "Tick complete.")
-            if result.get("detail"):
-                text += "\n" + result["detail"]
-            for message in life.pending_messages():
-                text += "\n\n" + (message.get("detail") or message.get("summary") or "")
-                life.mark_delivered(message["id"])
-            return text
         return (
             "Usage: /life [status|help|log|diary|goals|goal|commitments|"
-            "commitment|pause|resume|identity|tick]"
+            "commitment|pause|resume|identity]"
         )
 
     def _cmd_plan(self, _args: str) -> str:

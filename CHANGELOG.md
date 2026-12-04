@@ -31,8 +31,8 @@
 - GRID Life diary: `life_diary` table, `/life diary [n]`, a short first-person
   entry after each completed or paused goal, and recent entries in the context
   pack.
-- Removed `/life awake`; `/life` is the single autopilot. `/life tick` and
-  `/life wake` remain for one manual cycle.
+- Removed `/life awake`, `/life tick` and `/life wake`; `/life` is the single
+  autopilot.
 
 - New `rea` tool: passive teardown of a web target you own or are explicitly
   authorized to test. Captures DOM and screenshot (via REA), network requests,

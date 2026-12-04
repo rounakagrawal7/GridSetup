@@ -5680,7 +5680,7 @@ SLASH_SUBCOMMANDS = {
     "/life": [
         "status", "show", "help", "log", "goals", "goal",
         "commitments", "commitment", "pause", "resume", "identity",
-        "diary", "wake", "tick",
+        "diary",
     ],
     "/memory": ["status", "clear"],
     "/rea": ["status", "list", "authorize", "revoke", "help"],
@@ -6890,7 +6890,7 @@ def main(argv=None):
                         admin = {
                             "help", "status", "show", "log", "goals", "goal",
                             "commitments", "commitment", "pause", "resume",
-                            "identity", "diary", "wake", "tick",
+                            "identity", "diary",
                         }
                         if not body or first not in admin:
                             if Tools.life.needs_persona():
@@ -6981,29 +6981,6 @@ def main(argv=None):
                                 console.print(
                                     f"  [{M}]{audit}[/]\n"
                                 )
-                            elif sub in ("tick", "wake"):
-                                result = Tools.life.tick(manual=True)
-                                body = result.get("summary", "Tick complete.")
-                                if result.get("detail"):
-                                    body += "\n" + result["detail"]
-                                audit = body
-                                console.print(Panel(
-                                    body,
-                                    title=f"[bold {M}]GRID Life[/]",
-                                    border_style=M,
-                                    padding=(0, 1),
-                                ))
-                                for message in Tools.life.pending_messages():
-                                    text = message.get("detail") or message.get("summary") or ""
-                                    audit += "\n\n" + text
-                                    console.print(Panel(
-                                        text,
-                                        title=f"[bold {M}]GRID Life[/]",
-                                        border_style=M,
-                                        padding=(0, 1),
-                                    ))
-                                    Tools.life.mark_delivered(message["id"])
-                                console.print()
                             elif sub == "log":
                                 limit = int(arg) if arg.isdigit() else 20
                                 audit = Tools.life.log_text(limit)
@@ -7056,7 +7033,7 @@ def main(argv=None):
                                 audit = Tools.life.identity_text()
                                 console.print(f"  [{M}]{audit}[/]\n")
                             else:
-                                audit = "Usage: /life [status|help|wake|tick|log|diary|goals|goal|commitments|commitment|pause|resume|identity]"
+                                audit = "Usage: /life [status|help|log|diary|goals|goal|commitments|commitment|pause|resume|identity]"
                                 console.print(f"  [{M_DIM}]{audit}[/]\n")
                         except Exception as e:
                             audit = f"GRID Life error: {e}"
