@@ -5703,8 +5703,17 @@ def _plain_prompt(prompt: str) -> str:
     return re.sub(r"\[[^\]]*\]", "", prompt).strip() + ": "
 
 
-def _persist_slash_output(command: str, output: str, limit: int = 8000) -> None:
-    """Save a slash-command exchange to PocketBase so it stays auditable."""
+def _persist_slash_output(
+    command: str,
+    output: str,
+    chunk_size: int = 4000,
+    max_chars: int = 60000,
+) -> None:
+    """Save a slash-command exchange to PocketBase in safe-sized chunks.
+
+    PocketBase rejects text fields over roughly 5,000 characters, so long
+    autopilot transcripts are split instead of being silently dropped.
+    """
     text = (output or "").strip()
     if not text:
         return
@@ -5713,7 +5722,17 @@ def _persist_slash_output(command: str, output: str, limit: int = 8000) -> None:
         return
     try:
         pb.sync_conversation("user", command, "grid")
-        pb.sync_conversation("assistant", text[:limit], "grid")
+        size = max(1, int(chunk_size))
+        text = text[: max(1, int(max_chars))]
+        chunks = [text[i:i + size] for i in range(0, len(text), size)]
+        if len(chunks) > 1:
+            total = len(chunks)
+            chunks = [
+                f"[part {index}/{total}]\n{chunk}"
+                for index, chunk in enumerate(chunks, 1)
+            ]
+        for chunk in chunks:
+            pb.sync_conversation("assistant", chunk, "grid")
     except Exception:
         pass
 
@@ -6919,7 +6938,7 @@ def main(argv=None):
                             except Exception as e:
                                 audit = f"Autopilot error: {e}"
                                 console.print(f"  [red]Autopilot error: {e}[/]\n")
-                            _persist_slash_output(raw, audit, limit=60000)
+                            _persist_slash_output(raw, audit)
                             continue
 
                         parts = raw.split(maxsplit=2)

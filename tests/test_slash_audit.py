@@ -43,13 +43,21 @@ class SlashAuditTests(unittest.TestCase):
         grid_agent._persist_slash_output("/life log", "logged")
         self.assertEqual(grid_agent.Tools.pb.rows, [])
 
-    def test_output_is_truncated(self):
-        grid_agent._persist_slash_output("/life log", "x" * 9000)
-        self.assertEqual(len(self.pb.rows[1][1]), 8000)
+    def test_long_output_is_chunked_not_dropped(self):
+        grid_agent._persist_slash_output("/life", "x" * 9000)
+        rows = self.pb.rows
+        self.assertEqual(rows[0], ("user", "/life", "grid"))
+        assistants = [content for role, content, _sid in rows if role == "assistant"]
+        self.assertGreater(len(assistants), 1)
+        self.assertIn("x" * 4000, "\n".join(assistants))
+        self.assertTrue(all(len(content) <= 4200 for content in assistants))
 
-    def test_output_limit_can_be_overridden(self):
-        grid_agent._persist_slash_output("/life", "x" * 100, limit=10)
-        self.assertEqual(len(self.pb.rows[1][1]), 10)
+    def test_output_chunk_size_can_be_overridden(self):
+        grid_agent._persist_slash_output("/life", "x" * 100, chunk_size=10)
+        assistants = [
+            content for role, content, _sid in self.pb.rows if role == "assistant"
+        ]
+        self.assertEqual(len(assistants), 10)
 
 
 class SlashCompletionTests(unittest.TestCase):

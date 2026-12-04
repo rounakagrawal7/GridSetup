@@ -5,6 +5,7 @@ from grid_awake import (
     AutopilotRunner,
     AwakeRunner,
     CancelToken,
+    DOMAIN_FALLBACKS,
     DoubleEscapeWatcher,
     build_local_context,
 )
@@ -196,9 +197,68 @@ class AwakeTests(unittest.TestCase):
         context = build_local_context(orchestrator, FakeLife())
         self.assertIn("omitted", context)
 
+    def test_local_context_includes_profile_tools_social_and_dna(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        class Recaller:
+            def profile_facts(self):
+                return "Name: Rounak"
+
+        class Tools:
+            registry = {
+                "web_search": {"desc": "Search the web"},
+                "db_query": {"desc": "Run SQL"},
+            }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "social_history.json").write_text(
+                json.dumps([
+                    {
+                        "timestamp": "2026-12-05T01:00:00",
+                        "action": "comment",
+                        "details": "Replied to a post",
+                    }
+                ]),
+                encoding="utf-8",
+            )
+            room = base / "refs" / "dna" / "rooms" / "dna-test"
+            room.mkdir(parents=True)
+            (room / "room.json").write_text(
+                json.dumps({
+                    "id": "dna-test",
+                    "title": "GRID x OpenCode",
+                    "status": "adopted",
+                    "generation": 2,
+                    "message_count": 3,
+                }),
+                encoding="utf-8",
+            )
+            (room / "messages.jsonl").write_text(
+                json.dumps({
+                    "sender": "grid",
+                    "content": "Verification passed.",
+                }) + "\n",
+                encoding="utf-8",
+            )
+            orchestrator = FakeOrchestrator()
+            orchestrator.recaller = Recaller()
+            life = FakeLife()
+            life.persona = "TinaGrid"
+            context = build_local_context(
+                orchestrator, life, tools=Tools, base_dir=base
+            )
+        self.assertIn("Rounak", context)
+        self.assertIn("web_search", context)
+        self.assertIn("Social (Moltbook as TinaGrid)", context)
+        self.assertIn("DNA room 'GRID x OpenCode'", context)
+        self.assertLessEqual(len(context), 9000)
+
     def test_autopilot_completes_one_shot_goal_and_stays_awake(self):
         life = FakeLife()
-        orchestrator = FakeOrchestrator(response="done")
+        orchestrator = FakeOrchestrator(response="done\nGOAL_STATUS: DONE")
         runner = AutopilotRunner(
             life, orchestrator, FakeConsole(), {"mode": "read_only"}
         )
@@ -263,6 +323,98 @@ class AwakeTests(unittest.TestCase):
         self.assertEqual(text, "No marker here.")
         self.assertEqual(status, "")
 
+    def test_ask_user_keeps_goal_active_and_uses_answer(self):
+        life = FakeLife()
+        orchestrator = FakeOrchestrator(
+            response="Working.\nASK_USER: Which folder contains the reports?"
+        )
+        runner = AutopilotRunner(
+            life, orchestrator, FakeConsole(), {"mode": "read_only"}
+        )
+        runner.token = CancelToken()
+        asked = []
+        runner._ask_user = lambda q, title="": asked.append(q) or "Documents"
+        runner._work_once(life.goal)
+        self.assertEqual(runner.last_goal_status, "continue")
+        self.assertTrue(runner.last_asked)
+        self.assertEqual(runner.followups, ["Documents"])
+        self.assertIn("Which folder", asked[0])
+
+    def test_optional_question_is_not_asked(self):
+        life = FakeLife()
+        orchestrator = FakeOrchestrator(
+            response="Review done.\nASK_USER: Would you like me to go deeper?"
+        )
+        runner = AutopilotRunner(
+            life, orchestrator, FakeConsole(), {"mode": "read_only"}
+        )
+        runner.token = CancelToken()
+
+        def fail_prompt(*args, **kwargs):
+            raise AssertionError("optional question must not prompt")
+
+        runner._ask_user = fail_prompt
+        runner._work_once(life.goal)
+        self.assertEqual(runner.last_goal_status, "continue")
+        self.assertFalse(runner.last_asked)
+        self.assertTrue(any("optional" in d.lower() for d in runner.directives))
+
+    def test_schema_question_is_not_asked(self):
+        life = FakeLife()
+        orchestrator = FakeOrchestrator(
+            response="ASK_USER: Can you provide the schema for tool_logs?"
+        )
+        runner = AutopilotRunner(
+            life, orchestrator, FakeConsole(), {"mode": "read_only"}
+        )
+        runner.token = CancelToken()
+        runner._ask_user = lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("schema question must not prompt")
+        )
+        runner._work_once(life.goal)
+        self.assertEqual(runner.last_goal_status, "continue")
+        self.assertFalse(runner.last_asked)
+        self.assertTrue(any("DESCRIBE" in d for d in runner.directives))
+
+    def test_permission_question_is_asked(self):
+        life = FakeLife()
+        orchestrator = FakeOrchestrator(
+            response="ASK_USER: Can I delete the temporary files?"
+        )
+        runner = AutopilotRunner(
+            life, orchestrator, FakeConsole(), {"mode": "read_only"}
+        )
+        runner.token = CancelToken()
+        asked = []
+        runner._ask_user = lambda q, title="": asked.append(q) or "yes"
+        runner._work_once(life.goal)
+        self.assertTrue(runner.last_asked)
+        self.assertEqual(asked, ["Can I delete the temporary files?"])
+
+    def test_missing_status_does_not_complete(self):
+        life = FakeLife()
+        orchestrator = FakeOrchestrator(response="A vague answer.")
+        runner = AutopilotRunner(
+            life, orchestrator, FakeConsole(), {"mode": "read_only"}
+        )
+        runner._wait = lambda seconds: None
+        runner._idle = lambda: (runner.token.cancel(), "")[1]
+        runner.run()
+        self.assertEqual(life.completed, [])
+        self.assertEqual(life.paused[0], "g-test")
+
+    def test_goal_chooser_avoids_recent_titles(self):
+        life = FakeLife(goal=False)
+        orchestrator = FakeOrchestrator()
+        orchestrator.backend = FakeBackend("GOAL: Review notes")
+        runner = AutopilotRunner(
+            life, orchestrator, FakeConsole(), {"mode": "read_only"}
+        )
+        runner.recent_goals = ["Review notes"]
+        self.assertTrue(runner._propose_goal())
+        self.assertNotEqual(life.goal["title"], "Review notes")
+        self.assertIn(life.goal["title"], DOMAIN_FALLBACKS.values())
+
     def test_raw_tool_output_and_prompt_leak_are_rejected(self):
         runner = AutopilotRunner(
             FakeLife(), FakeOrchestrator(), FakeConsole(), {"mode": "read_only"}
@@ -283,7 +435,7 @@ class AwakeTests(unittest.TestCase):
         life = FakeLife()
         recording = Console(record=True, width=100)
         runner = AutopilotRunner(
-            life, FakeOrchestrator(response="done"), recording, {"mode": "read_only"}
+            life, FakeOrchestrator(response="done\nGOAL_STATUS: DONE"), recording, {"mode": "read_only"}
         )
         runner._idle = lambda: (runner.token.cancel(), "")[1]
         runner.run()
@@ -355,7 +507,7 @@ class AwakeTests(unittest.TestCase):
             life, orchestrator, FakeConsole(), {"mode": "read_only"}
         )
         self.assertTrue(runner._propose_goal(fallback=True))
-        self.assertIn("Review recent memory", life.goal["title"])
+        self.assertIn(life.goal["title"], DOMAIN_FALLBACKS.values())
 
     def test_budget_rest_is_not_an_exit(self):
         life = FakeLife()

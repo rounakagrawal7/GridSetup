@@ -7,10 +7,13 @@ foreground: background/tray delivery is the next slice.
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 import threading
 import time
+from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 from grid_permissions import PermissionPolicy
@@ -50,6 +53,43 @@ PROMPT_LEAK_MARKERS = (
     "use skill_read for",
     "configured mcp tools are available",
 )
+
+OPTIONAL_QUESTION_RE = re.compile(
+    r"\b(?:would you like(?: me to)?|do you want(?: me to)?|want me to|"
+    r"would you prefer|are you ok with)\b",
+    re.IGNORECASE,
+)
+
+SELF_HELP_RE = re.compile(
+    r"\b(?:schema|table|column|tool\s+syntax|tool\s+name|input\s+format|"
+    r"which\s+tool|how\s+to\s+use)\b",
+    re.IGNORECASE,
+)
+
+STALE_RESULT_MARKERS = (
+    "failed because",
+    "query failed",
+    "could not complete",
+    "unable to complete",
+)
+
+GOAL_DOMAINS = (
+    "user context",
+    "system health",
+    "tools",
+    "social",
+    "DNA room",
+    "skills",
+)
+
+DOMAIN_FALLBACKS = {
+    "user context": "Summarize what I know about the user and note one useful follow-up",
+    "system health": "Check local disk, memory and running services for anything unusual",
+    "tools": "Test one underused tool and record what it returned",
+    "social": "Review recent Moltbook activity and note anything worth acting on",
+    "DNA room": "Read the latest DNA room messages and summarize what changed",
+    "skills": "Review the installed skills and identify one gap",
+}
 
 
 class CancelToken:
@@ -119,8 +159,89 @@ def _redact(value: Any) -> str:
     return _SECRET_RE.sub(r"\1=[redacted]", str(value))
 
 
-def build_local_context(orchestrator, life) -> str:
-    """Summarize local chats, memory and DB activity for the awake prompt."""
+def _read_json(path: Path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return default
+
+
+def _tool_catalog(tools, limit: int = 2400) -> str:
+    registry = getattr(tools, "registry", None)
+    if not registry:
+        return ""
+    lines = []
+    used = 0
+    for name, info in registry.items():
+        desc = str((info or {}).get("desc") or "").replace("\n", " ").strip()
+        line = f"  - {name}: {desc[:90]}"
+        if used + len(line) > limit:
+            break
+        lines.append(line)
+        used += len(line) + 1
+    return ("Tool catalog (call by name):\n" + "\n".join(lines)) if lines else ""
+
+
+def _social_block(base_dir: Path, persona: str = "") -> str:
+    history = _read_json(base_dir / "social_history.json", [])
+    stats = _read_json(base_dir / "social_stats.json", [])
+    lines = []
+    if isinstance(history, list) and history:
+        for item in history[-3:]:
+            if not isinstance(item, dict):
+                continue
+            stamp = str(item.get("timestamp") or "?")[:19]
+            action = str(item.get("action") or "?").strip()
+            detail = str(item.get("details") or "").replace("\n", " ")[:120]
+            lines.append(f"  - {stamp} {action}: {detail}")
+    if isinstance(stats, list) and stats and isinstance(stats[-1], dict):
+        last = stats[-1]
+        lines.append(
+            "  Latest stats: "
+            f"karma {last.get('karma', '?')}, "
+            f"followers {last.get('followers', '?')}, "
+            f"posts {last.get('posts', '?')}, "
+            f"comments {last.get('comments', '?')}"
+        )
+    if not lines:
+        return ""
+    head = f"Social (Moltbook as {persona or 'unknown'}):"
+    return head + "\n" + "\n".join(lines)
+
+
+def _dna_block(base_dir: Path) -> str:
+    rooms = sorted(
+        (base_dir / "refs" / "dna" / "rooms").glob("*/room.json"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    if not rooms:
+        return ""
+    room = _read_json(rooms[0], {})
+    if not isinstance(room, dict):
+        return ""
+    messages_path = rooms[0].parent / "messages.jsonl"
+    recent = []
+    try:
+        lines = messages_path.read_text(encoding="utf-8").splitlines()[-3:]
+        for line in lines:
+            item = json.loads(line)
+            sender = str(item.get("sender") or "?")
+            content = str(item.get("content") or "").replace("\n", " ")[:140]
+            recent.append(f"  - {sender}: {content}")
+    except Exception:
+        pass
+    head = (
+        f"DNA room '{room.get('title') or room.get('id')}' "
+        f"(status {room.get('status', '?')}, generation {room.get('generation', '?')}, "
+        f"{room.get('message_count', 0)} messages)"
+    )
+    return head + ("\nRecent messages:\n" + "\n".join(recent) if recent else "")
+
+
+def build_local_context(orchestrator, life, tools=None, base_dir=None) -> str:
+    """Summarize local chats, memory, tools, social and DNA for the wake prompt."""
+    base = Path(base_dir) if base_dir else Path(__file__).resolve().parent
     cfg = getattr(life, "cfg", {}) or {}
     if not cfg.get("include_local_context", True):
         return ""
@@ -145,6 +266,37 @@ def build_local_context(orchestrator, life) -> str:
                 lines.append(f"  {label}: {content[:300]}")
         if lines:
             parts.append("Recent conversation:\n" + "\n".join(lines))
+
+    recaller = getattr(orchestrator, "recaller", None)
+    profile_fn = getattr(recaller, "profile_facts", None)
+    if callable(profile_fn):
+        try:
+            profile = str(profile_fn() or "").strip()
+            if profile:
+                parts.append("User profile:\n" + _redact(profile)[:1200])
+        except Exception:
+            pass
+
+    catalog = _tool_catalog(tools)
+    if catalog:
+        parts.append(catalog)
+
+    social = _social_block(base, getattr(life, "persona", "") or "")
+    if social:
+        parts.append(social)
+
+    dna = _dna_block(base)
+    if dna:
+        parts.append(dna)
+
+    log_text = getattr(life, "log_text", None)
+    if callable(log_text):
+        try:
+            log = str(log_text(6) or "").strip()
+            if log:
+                parts.append("Recent life events:\n" + _redact(log)[:1200])
+        except Exception:
+            pass
 
     db = getattr(life, "db", None)
     conn = getattr(db, "conn", None)
@@ -230,12 +382,23 @@ def build_local_context(orchestrator, life) -> str:
             "You may inspect more with db_query. Tables: tool_logs, "
             "scan_results, web_cache, sessions, memory_atoms, memory_scenarios, "
             "memory_refs, life_identity, life_goals, life_commitments, "
-            "life_events, life_relationships, life_state."
+            "life_events, life_relationships, life_state. If a query fails, "
+            "run DESCRIBE <table> and retry; never ask the user for the schema."
         )
-    return "\n\n".join(parts)
+    parts.append(
+        f"Environment: {datetime.now():%Y-%m-%d %H:%M}, "
+        f"backend {backend_type or 'unknown'}."
+    )
+    return "\n\n".join(parts)[:9000]
 
 
-def build_awake_prompt(life, objective: str, notes=None, context: str = "") -> str:
+def build_awake_prompt(
+    life,
+    objective: str,
+    notes=None,
+    context: str = "",
+    directives=None,
+) -> str:
     ident = life.identity()
     name = ident.get("name") or "GRID"
     persona = getattr(life, "persona", "") or ""
@@ -249,6 +412,11 @@ def build_awake_prompt(life, objective: str, notes=None, context: str = "") -> s
     if notes:
         note_block = "\nUser follow-ups:\n" + "\n".join(
             f"- {note}" for note in list(notes)[-5:]
+        ) + "\n"
+    directive_block = ""
+    if directives:
+        directive_block = "\nHarness directives:\n" + "\n".join(
+            f"- {item}" for item in list(directives)[-3:]
         ) + "\n"
     context_block = ""
     if context:
@@ -265,18 +433,26 @@ def build_awake_prompt(life, objective: str, notes=None, context: str = "") -> s
         "and mcp_call.\n\n"
         f"Goal:\n{objective}\n"
         f"{note_block}\n"
+        f"{directive_block}\n"
         f"{context_block}\n"
-        "If you need a decision, missing information, or the user's input, "
-        "end your answer with exactly one line:\n"
+        "Ask the user only when you are blocked by information only the user "
+        "has: their preference, their authorization, or an external fact you "
+        "cannot look up. Never ask for database schemas, tool syntax, file "
+        "paths, or other details you can inspect yourself. If a query fails, "
+        "inspect the schema with DESCRIBE/SHOW or read the tool help and "
+        "retry. Never end with an optional offer such as 'Would you like me "
+        "to...'; choose a sensible default and continue. The harness will "
+        "also ask before sensitive, external, file-writing, hardware or "
+        "dangerous actions; do not claim you performed an action that was "
+        "blocked.\n\n"
+        "When you genuinely need the user, end your answer with exactly one "
+        "line:\n"
         "ASK_USER: <one clear question>\n"
-        "The harness will ask them and carry the answer into the next cycle. "
-        "After tools finish, answer the goal directly in the user's requested "
-        "format; do not paste raw tool output. If this is a one-shot task, "
-        "finish it in this cycle. The harness will also ask before sensitive, "
-        "external, file-writing, hardware or dangerous actions; do not claim "
-        "you performed an action that was blocked. Keep the final answer short "
-        "and report what you actually did. If you are blocked, say exactly "
-        "what you need.\n\n"
+        "The answer is carried into the next cycle and the goal remains "
+        "active. After tools finish, answer the goal directly; do not paste "
+        "raw tool output. If this is a one-shot task, finish it in this "
+        "cycle. Keep the final answer short and report what you actually "
+        "did.\n\n"
         "When you call a tool, INPUT must be a concrete query, path or value "
         "for that tool, never a sentence copied from these instructions.\n\n"
         "If you are not asking the user, end with exactly one status line:\n"
@@ -335,11 +511,24 @@ def build_chat_prompt(life, user_text: str, context: str = "", notes=None) -> st
     )
 
 
-def build_self_goal_prompt(life, context: str = "") -> str:
+def build_self_goal_prompt(life, context: str = "", avoid=None, domain: str = "") -> str:
     """Ask the model to choose one small next action for itself."""
     ident = life.identity()
     name = ident.get("name") or "GRID"
     context_block = f"\nRecent life context:\n{context}\n" if context else ""
+    domain_block = (
+        f"\nFocus area for this goal: {domain}. Choose one small concrete "
+        "action in that area.\n"
+        if domain
+        else ""
+    )
+    avoid_block = ""
+    if avoid:
+        avoid_block = (
+            "\nDo not choose any of these recently used goals:\n"
+            + "\n".join(f"- {title}" for title in list(avoid)[-10:])
+            + "\nChoose something different.\n"
+        )
     return (
         f"You are {name}, a persistent agent with your own clock and agenda. "
         "You have no active goal right now. Choose ONE small, concrete, safe, "
@@ -347,10 +536,13 @@ def build_self_goal_prompt(life, context: str = "") -> str:
         "can finish in a few minutes.\n\n"
         f"{life.identity_text()}\n"
         f"{context_block}\n"
+        f"{domain_block}\n"
+        f"{avoid_block}\n"
         "Do not choose anything destructive, expensive, external, or that "
-        "needs the human's permission. Prefer reviewing memory, tidying your "
-        "notes, preparing a brief, checking something local, or learning a "
-        "skill you will use later.\n"
+        "needs the human's permission. Prefer a small action in the focus "
+        "area: user context, system health, tools, social, DNA room, or "
+        "skills. Do not default to reviewing memory unless the focus area is "
+        "user context.\n"
         "Reply with exactly one line:\n"
         "GOAL: <short goal title>\n"
         "or, if resting is the right choice:\n"
@@ -444,7 +636,9 @@ class AwakeRunner:
                 f"  [{M_DIM}]Esc watcher unavailable; Ctrl+C still stops the run.[/]"
             )
 
-        context = build_local_context(self.orchestrator, self.life)
+        context = build_local_context(
+            self.orchestrator, self.life, tools=self._tools()
+        )
         prompt = build_awake_prompt(self.life, objective, context=context)
 
         step_logs = []
@@ -534,7 +728,11 @@ class AutopilotRunner(AwakeRunner):
         self.startup_grace_until = 0.0
         self.last_goal_status = ""
         self.last_bad_tool = False
+        self.last_asked = False
         self.goal_attempts: dict[str, int] = {}
+        self.recent_goals: list[str] = []
+        self.domain_index = 0
+        self.directives: list[str] = []
 
     # -- user interaction -----------------------------------------------
 
@@ -712,6 +910,9 @@ class AutopilotRunner(AwakeRunner):
         upper = text.upper()
         if "TOOL_CALL:" in upper or "<|TOOL_CALL|>" in upper:
             return True
+        lowered = text.lower()
+        if any(marker in lowered for marker in STALE_RESULT_MARKERS):
+            return True
         return text.lower().startswith(RAW_RESULT_PREFIXES)
 
     @staticmethod
@@ -722,6 +923,20 @@ class AutopilotRunner(AwakeRunner):
             if any(marker in plain for marker in PROMPT_LEAK_MARKERS):
                 return True
         return False
+
+    def _add_directive(self, text: str) -> None:
+        text = (text or "").strip()
+        if not text:
+            return
+        if text not in self.directives:
+            self.directives.append(text)
+        self.directives = self.directives[-5:]
+
+    def _remember_goal(self, goal: Dict[str, Any]) -> None:
+        title = (goal or {}).get("title") or ""
+        if title and title not in self.recent_goals:
+            self.recent_goals.append(title)
+        self.recent_goals = self.recent_goals[-12:]
 
     @staticmethod
     def _wants_self_direction(text: str) -> bool:
@@ -770,13 +985,20 @@ class AutopilotRunner(AwakeRunner):
         objective = goal.get("title") or "Continue the current goal."
         if goal.get("description"):
             objective += "\n" + goal["description"]
-        context = build_local_context(self.orchestrator, self.life)
+        context = build_local_context(
+            self.orchestrator, self.life, tools=self._tools()
+        )
         prompt = build_awake_prompt(
-            self.life, objective, notes=self.followups, context=context
+            self.life,
+            objective,
+            notes=self.followups,
+            context=context,
+            directives=self.directives,
         )
         step_logs = []
         self.last_goal_status = ""
         self.last_bad_tool = False
+        self.last_asked = False
         self.console.print(f"  [{M_DIM}]Thinking...[/]")
         try:
             response = self.orchestrator.process(
@@ -793,8 +1015,28 @@ class AutopilotRunner(AwakeRunner):
         question = ""
         if "ASK_USER:" in display:
             before, after = display.split("ASK_USER:", 1)
-            display = before.strip() or display
+            display = before.strip()
             question = after.strip().splitlines()[0].strip() if after.strip() else ""
+            # Asking must not end the goal. A self-help or optional question is
+            # not a reason to interrupt the user, so direct the next cycle to
+            # decide or inspect the tool/schema itself.
+            self.last_goal_status = "continue"
+            if question and SELF_HELP_RE.search(question):
+                self._add_directive(
+                    "Inspect the schema or tool help yourself (DESCRIBE/SHOW or "
+                    "the tool description) and retry; do not ask for it."
+                )
+                question = ""
+            elif question and OPTIONAL_QUESTION_RE.search(question):
+                self._add_directive(
+                    "Do not ask optional questions. Choose a sensible default "
+                    "and continue; report the choice."
+                )
+                question = ""
+            elif not question:
+                self._add_directive(
+                    "Continue the goal yourself; no user answer is available."
+                )
 
         for step in step_logs:
             self.console.print(step)
@@ -806,6 +1048,7 @@ class AutopilotRunner(AwakeRunner):
                 padding=(0, 1),
             ))
         if question and not self._should_stop():
+            self.last_asked = True
             event = self.life.record_event(
                 "message", "Follow-up question", question, goal.get("id", "")
             )
@@ -813,6 +1056,15 @@ class AutopilotRunner(AwakeRunner):
             answer = self._ask_user(question)
             if answer:
                 self.followups.append(answer)
+                self._add_directive(
+                    "The user answered. Use the answer and finish the current "
+                    "goal in this cycle."
+                )
+            else:
+                self._add_directive(
+                    "The user did not answer. Choose a reasonable default and "
+                    "continue the goal yourself."
+                )
         if self._should_stop():
             self.life.record_event(
                 "cancelled",
@@ -844,22 +1096,63 @@ class AutopilotRunner(AwakeRunner):
             return False
         return self._propose_goal()
 
+    @staticmethod
+    def _normalize_goal(title: str) -> str:
+        return re.sub(r"\W+", " ", (title or "").lower()).strip()
+
+    def _recent_goal_titles(self) -> list[str]:
+        titles = list(self.recent_goals)
+        lister = getattr(self.life, "list_goals", None)
+        if callable(lister):
+            for status in ("done", "paused"):
+                try:
+                    for goal in lister(status):
+                        title = (goal or {}).get("title") or ""
+                        if title and title not in titles:
+                            titles.append(title)
+                except Exception:
+                    pass
+        return titles[-12:]
+
     def _propose_goal(self, fallback: bool = False) -> bool:
         from rich.markup import escape
         from rich.panel import Panel
 
-
-        context = build_local_context(self.orchestrator, self.life)
-        prompt = build_self_goal_prompt(self.life, context=context)
+        context = build_local_context(
+            self.orchestrator, self.life, tools=self._tools()
+        )
+        recent = self._recent_goal_titles()
+        domain = GOAL_DOMAINS[self.domain_index % len(GOAL_DOMAINS)]
+        self.domain_index += 1
+        prompt = build_self_goal_prompt(
+            self.life, context=context, avoid=recent, domain=domain
+        )
         self.console.print(f"  [{M_DIM}]Choosing what to do...[/]")
         reply = self._backend_chat(
             prompt, "What is your next small goal?", temperature=0.8
         )
         title = self._extract_goal(reply)
+        recent_keys = {self._normalize_goal(item) for item in recent}
+        if title and self._normalize_goal(title) in recent_keys:
+            retry_prompt = (
+                prompt
+                + "\nYour previous choice repeated a recent goal. Choose a "
+                "different concrete goal in the focus area."
+            )
+            reply = self._backend_chat(
+                retry_prompt, "What is your next small goal?", temperature=0.9
+            )
+            title = self._extract_goal(reply)
         if not title:
             if not fallback:
                 return False
-            title = "Review recent memory and summarize what matters"
+            title = DOMAIN_FALLBACKS.get(
+                domain, "Review recent memory and summarize what matters"
+            )
+        if self._normalize_goal(title) in recent_keys:
+            title = DOMAIN_FALLBACKS.get(
+                domain, "Review recent memory and summarize what matters"
+            )
         add = getattr(self.life, "add_goal", None)
         if not callable(add):
             return False
@@ -867,6 +1160,7 @@ class AutopilotRunner(AwakeRunner):
             add(title, priority=2, goal_type="once", created_by="self")
         except TypeError:
             add(title, priority=2, goal_type="once")
+        self._remember_goal({"title": title})
         self.console.print(Panel(
             f"I gave myself a goal: {escape(title)}",
             title=f"[bold {M}]GRID[/]",
@@ -1027,6 +1321,7 @@ class AutopilotRunner(AwakeRunner):
                 if callable(pause):
                     pause(goal["id"], reason)
                 self.goal_attempts.pop(goal["id"], None)
+                self._remember_goal(goal)
                 self.console.print(Panel(
                     f"Goal paused: {escape(reason[:300])}\n"
                     "I'm staying awake; tell me what to change.",
@@ -1037,7 +1332,7 @@ class AutopilotRunner(AwakeRunner):
                 continue
 
             if goal.get("goal_type", "once") == "once":
-                if self.last_goal_status == "continue" or self._result_is_weak(response):
+                if self.last_goal_status != "done" or self._result_is_weak(response):
                     attempts = self.goal_attempts.get(goal["id"], 0) + 1
                     self.goal_attempts[goal["id"]] = attempts
                     if attempts >= 3:
@@ -1045,6 +1340,7 @@ class AutopilotRunner(AwakeRunner):
                         if callable(pause):
                             pause(goal["id"], "Repeated incomplete results")
                         self.goal_attempts.pop(goal["id"], None)
+                        self._remember_goal(goal)
                         self.console.print(Panel(
                             "That goal is not producing a usable result, so I "
                             "paused it. I'm staying awake and will choose the "
@@ -1062,6 +1358,7 @@ class AutopilotRunner(AwakeRunner):
                         self._wait(self.interval)
                     continue
                 self.goal_attempts.pop(goal["id"], None)
+                self._remember_goal(goal)
                 self.life.complete_goal(goal["id"])
                 self.console.print(Panel(
                     f"Goal complete: {escape(goal['title'])}\nI'm staying awake.",

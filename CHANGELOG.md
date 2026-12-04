@@ -19,6 +19,12 @@
   `life.autopilot_checkin_prompts` is `true`.
 - The full foreground autopilot transcript is saved to PocketBase when the run
   stops (60,000-character cap), including `/life awake`.
+- Life autopilot v2: strict ask policy (`ASK_USER` keeps the goal active;
+  optional and schema/tool questions are handled internally), strict
+  `GOAL_STATUS: DONE` completion with stale/raw rejection, recent-goal dedup and
+  focus-area rotation, a bounded context pack (profile, chat, tools, social,
+  DNA, life events, environment), and 4,000-character transcript chunks for
+  PocketBase.
 
 - New `rea` tool: passive teardown of a web target you own or are explicitly
   authorized to test. Captures DOM and screenshot (via REA), network requests,
