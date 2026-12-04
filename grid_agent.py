@@ -5680,7 +5680,7 @@ SLASH_SUBCOMMANDS = {
     "/life": [
         "status", "show", "help", "log", "goals", "goal",
         "commitments", "commitment", "pause", "resume", "identity",
-        "diary", "awake", "wake", "tick",
+        "diary", "wake", "tick",
     ],
     "/memory": ["status", "clear"],
     "/rea": ["status", "list", "authorize", "revoke", "help"],
@@ -6890,7 +6890,7 @@ def main(argv=None):
                         admin = {
                             "help", "status", "show", "log", "goals", "goal",
                             "commitments", "commitment", "pause", "resume",
-                            "identity", "diary", "wake", "tick", "awake",
+                            "identity", "diary", "wake", "tick",
                         }
                         if not body or first not in admin:
                             if Tools.life.needs_persona():
@@ -6981,26 +6981,6 @@ def main(argv=None):
                                 console.print(
                                     f"  [{M}]{audit}[/]\n"
                                 )
-                            elif sub == "awake":
-                                focus = arg.strip()
-                                from rich.console import Console as RichConsole
-                                from grid_awake import AwakeRunner, life_permissions
-                                transcript = RichConsole(
-                                    record=True,
-                                    width=getattr(console, "width", 120) or 120,
-                                )
-                                runner = AwakeRunner(
-                                    Tools.life,
-                                    orchestrator,
-                                    transcript,
-                                    permissions=life_permissions(load_config().get("permissions") or {}),
-                                    tools=Tools,
-                                )
-                                message = runner.run(focus or None)
-                                audit = transcript.export_text(clear=False).strip()
-                                audit = audit or message or f"Autopilot awake: {focus or 'next goal'}"
-                                if message.startswith("No active goals"):
-                                    console.print(f"  [{M_DIM}]{message}[/]\n")
                             elif sub in ("tick", "wake"):
                                 result = Tools.life.tick(manual=True)
                                 body = result.get("summary", "Tick complete.")
@@ -7076,7 +7056,7 @@ def main(argv=None):
                                 audit = Tools.life.identity_text()
                                 console.print(f"  [{M}]{audit}[/]\n")
                             else:
-                                audit = "Usage: /life [status|help|awake|wake|tick|log|diary|goals|goal|commitments|commitment|pause|resume|identity]"
+                                audit = "Usage: /life [status|help|wake|tick|log|diary|goals|goal|commitments|commitment|pause|resume|identity]"
                                 console.print(f"  [{M_DIM}]{audit}[/]\n")
                         except Exception as e:
                             audit = f"GRID Life error: {e}"

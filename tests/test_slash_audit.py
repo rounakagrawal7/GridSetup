@@ -70,11 +70,12 @@ class SlashCompletionTests(unittest.TestCase):
         self.assertIn(("identity", "/life"), self.pairs("/life i"))
         values = [value for value, _meta in self.pairs("/life ")]
         for expected in (
-            "status", "show", "help", "log", "goals", "goal",
+            "status", "show", "help", "log", "diary", "goals", "goal",
             "commitments", "commitment", "pause", "resume",
-            "identity", "awake", "wake", "tick",
+            "identity", "wake", "tick",
         ):
             self.assertIn(expected, values)
+        self.assertNotIn("awake", values)
 
     def test_life_nested_subcommands_complete(self):
         self.assertIn(("add", "/life goal"), self.pairs("/life goal a"))

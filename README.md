@@ -583,7 +583,7 @@ Type `/` in the composer for the command palette. Examples:
 - **Enter** executes no-arg subcommands immediately (`/social auto`, `/ctf list`, `/rea list`).
 - Arg subcommands complete with a trailing space (`/social post `, `/ctf submit `).
 - Tool subcommand metadata comes from `grid_subcommands.py` via `GET /api/v1/tools`.
-- Interactive-only items such as `/jobs new` and `/life awake` are marked “terminal”.
+- Interactive-only items such as `/jobs new` and `/life diary` are marked "terminal".
 
 #### Server-driven UI (A2UI subset)
 

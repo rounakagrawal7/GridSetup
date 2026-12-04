@@ -197,7 +197,7 @@ private val SLASH_COMMANDS = listOf(
             SlashSubcommand("resume", "Resume autonomous work"),
             SlashSubcommand("identity", "Show persona and identity"),
             SlashSubcommand("tick", "Run one autonomous cycle"),
-            SlashSubcommand("awake", "Awake run (terminal): [task]", "awake "),
+            SlashSubcommand("diary", "GRID's diary entries: [n]", "diary "),
         ),
     ),
     SlashCommand("/plan", "Toggle planner mode"),

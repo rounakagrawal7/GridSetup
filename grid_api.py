@@ -1384,8 +1384,9 @@ class GridAPIServer:
         if not body:
             return (
                 f"{life.status_text()}\n\n"
-                "Desktop: /life status|help|log|goals|goal|commitments|commitment|"
-                "pause|resume|identity|tick. Live autopilot loops stay in the terminal."
+                "Desktop: /life status|help|log|diary|goals|goal|commitments|"
+                "commitment|pause|resume|identity|tick. Live autopilot loops "
+                "stay in the terminal."
             )
         parts = body.split(maxsplit=2)
         sub = parts[0].lower()
@@ -1398,6 +1399,7 @@ class GridAPIServer:
                 "  /life              status\n"
                 "  /life status       current state\n"
                 "  /life log [n]      recent activity\n"
+                "  /life diary [n]    GRID's own diary entries\n"
                 "  /life goals        active goals\n"
                 "  /life goal add <title> | /life goal done <id>\n"
                 "  /life commitments  open commitments\n"
@@ -1410,6 +1412,9 @@ class GridAPIServer:
         if sub == "log":
             limit = int(arg) if arg.isdigit() else 20
             return life.log_text(limit)
+        if sub == "diary":
+            limit = int(arg) if arg.isdigit() else 10
+            return life.diary_text(limit)
         if sub == "goals":
             return life.goals_text()
         if sub == "goal":
@@ -1448,14 +1453,9 @@ class GridAPIServer:
                 text += "\n\n" + (message.get("detail") or message.get("summary") or "")
                 life.mark_delivered(message["id"])
             return text
-        if sub == "awake":
-            return (
-                "Awake runs are interactive. Use /life tick for one autonomous "
-                "cycle, or run /life awake <task> in the terminal client."
-            )
         return (
-            "Usage: /life [status|help|log|goals|goal|commitments|commitment|"
-            "pause|resume|identity|tick]"
+            "Usage: /life [status|help|log|diary|goals|goal|commitments|"
+            "commitment|pause|resume|identity|tick]"
         )
 
     def _cmd_plan(self, _args: str) -> str:

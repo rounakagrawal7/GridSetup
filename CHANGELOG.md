@@ -18,7 +18,7 @@
   web search. Ongoing-goal check-ins print without blocking unless
   `life.autopilot_checkin_prompts` is `true`.
 - The full foreground autopilot transcript is saved to PocketBase when the run
-  stops (60,000-character cap), including `/life awake`.
+  stops (60,000-character cap).
 - Life autopilot v2: strict ask policy (`ASK_USER` keeps the goal active;
   optional and schema/tool questions are handled internally), strict
   `GOAL_STATUS: DONE` completion with stale/raw rejection, recent-goal dedup and
@@ -31,6 +31,8 @@
 - GRID Life diary: `life_diary` table, `/life diary [n]`, a short first-person
   entry after each completed or paused goal, and recent entries in the context
   pack.
+- Removed `/life awake`; `/life` is the single autopilot. `/life tick` and
+  `/life wake` remain for one manual cycle.
 
 - New `rea` tool: passive teardown of a web target you own or are explicitly
   authorized to test. Captures DOM and screenshot (via REA), network requests,

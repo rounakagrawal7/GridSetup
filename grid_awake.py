@@ -632,7 +632,7 @@ class AwakeRunner:
         if not focus and not goal:
             return (
                 "No active goals. Add one with /life goal add <title>, "
-                "or run /awake <what to do>."
+                "or run /life <task>."
             )
 
         summary = (focus or goal.get("title") or "awake run").strip()
