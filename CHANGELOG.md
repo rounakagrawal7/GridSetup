@@ -13,8 +13,10 @@
   is not completed from raw tool output or a tool input that copied the prompt;
   it retries and pauses after three incomplete attempts. The awake prompt now
   asks for `GOAL_STATUS: DONE|CONTINUE`, and prompt-leak tool inputs are
-  rejected before execution. Ongoing-goal check-ins print without blocking
-  unless `life.autopilot_checkin_prompts` is `true`.
+  rejected before execution. Autopilot also skips the one-shot tool
+  auto-detector, so instruction text in the wake prompt cannot be misread as a
+  web search. Ongoing-goal check-ins print without blocking unless
+  `life.autopilot_checkin_prompts` is `true`.
 - The full foreground autopilot transcript is saved to PocketBase when the run
   stops (60,000-character cap), including `/life awake`.
 

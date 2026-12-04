@@ -91,10 +91,11 @@ class FakeOrchestrator:
         self.backend = backend
         self.prompts = []
 
-    def process(self, prompt, stream=True, step_logs=None):
+    def process(self, prompt, stream=True, step_logs=None, auto_detect=True):
         from grid_agent import Tools
 
         self.prompts.append(prompt)
+        self.auto_detect = auto_detect
         if step_logs is not None:
             step_logs.append("Step 1: system_info")
         if self.cancel and Tools.cancel_token is not None:
@@ -217,6 +218,16 @@ class AwakeTests(unittest.TestCase):
         result = runner.run()
         self.assertIn("Autopilot stopped", result)
         self.assertIn("cancelled", [event[0] for event in life.events])
+
+    def test_autopilot_disables_auto_detect(self):
+        life = FakeLife()
+        orchestrator = FakeOrchestrator(response="Here is the brief.")
+        runner = AutopilotRunner(
+            life, orchestrator, FakeConsole(), {"mode": "read_only"}
+        )
+        runner.token = CancelToken()
+        runner._work_once(life.goal)
+        self.assertFalse(orchestrator.auto_detect)
 
     def test_idle_self_directs_without_prompt(self):
         life = FakeLife(goal=False)

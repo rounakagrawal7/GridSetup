@@ -5079,7 +5079,8 @@ class GridOrchestrator:
         remaining = "\n".join(rest).strip()
         return remaining if remaining else "(table rendered above)"
 
-    def process(self, user_input: str, stream: bool = True, step_logs: list = None) -> str:
+    def process(self, user_input: str, stream: bool = True, step_logs: list = None,
+                auto_detect: bool = True) -> str:
         messages = self._build_messages(user_input)
 
         if getattr(Tools, "recaller", None):
@@ -5157,23 +5158,25 @@ class GridOrchestrator:
             except Exception:
                 pass
 
-        # First: try auto-detect from user input directly (always one-shot)
-        auto_call = self._auto_detect_tool(user_input, "")
-        if auto_call:
-            tool_name, tool_input = auto_call
-            if step_logs is not None:
-                step_logs.append(f"[bold {M}]Tool:[/] {tool_name}    [{M_DIM}]Input: {tool_input[:80]}[/]")
-            result = Tools.safe_execute(tool_name, tool_input)
-            body = self._render_pipe_table(result)
-            if self._wants_synthesis(user_input):
-                summary = self._synthesize_tool_result(user_input, tool_name, result)
-                if summary:
-                    if step_logs is not None:
-                        return summary
-                    return f"[Tool: {tool_name}]\n{summary}"
-            if step_logs is not None:
-                return body
-            return f"[Tool: {tool_name}]\n{body}"
+        # First: try auto-detect from user input directly (always one-shot).
+        # Autopilot prompts contain instruction text, so they disable this.
+        if auto_detect:
+            auto_call = self._auto_detect_tool(user_input, "")
+            if auto_call:
+                tool_name, tool_input = auto_call
+                if step_logs is not None:
+                    step_logs.append(f"[bold {M}]Tool:[/] {tool_name}    [{M_DIM}]Input: {tool_input[:80]}[/]")
+                result = Tools.safe_execute(tool_name, tool_input)
+                body = self._render_pipe_table(result)
+                if self._wants_synthesis(user_input):
+                    summary = self._synthesize_tool_result(user_input, tool_name, result)
+                    if summary:
+                        if step_logs is not None:
+                            return summary
+                        return f"[Tool: {tool_name}]\n{summary}"
+                if step_logs is not None:
+                    return body
+                return f"[Tool: {tool_name}]\n{body}"
 
         # If no auto-detect, use LLM with multi-turn chain
         tool_chain = []

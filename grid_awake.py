@@ -452,7 +452,9 @@ class AwakeRunner:
         response = ""
         try:
             self.console.print(f"  [{M_DIM}]Thinking...[/]")
-            response = self.orchestrator.process(prompt, stream=True, step_logs=step_logs)
+            response = self.orchestrator.process(
+                prompt, stream=True, step_logs=step_logs, auto_detect=False
+            )
         except KeyboardInterrupt:
             self.token.cancel()
             response = "[Cancelled by user]"
@@ -777,7 +779,9 @@ class AutopilotRunner(AwakeRunner):
         self.last_bad_tool = False
         self.console.print(f"  [{M_DIM}]Thinking...[/]")
         try:
-            response = self.orchestrator.process(prompt, stream=True, step_logs=step_logs)
+            response = self.orchestrator.process(
+                prompt, stream=True, step_logs=step_logs, auto_detect=False
+            )
         except KeyboardInterrupt:
             self.token.cancel()
             response = "[Cancelled by user]"
@@ -1024,7 +1028,8 @@ class AutopilotRunner(AwakeRunner):
                     pause(goal["id"], reason)
                 self.goal_attempts.pop(goal["id"], None)
                 self.console.print(Panel(
-                    "Goal paused. I'm staying awake; tell me what to change.",
+                    f"Goal paused: {escape(reason[:300])}\n"
+                    "I'm staying awake; tell me what to change.",
                     border_style=M,
                     padding=(0, 1),
                 ))

@@ -271,7 +271,7 @@ GRID v3 adds a persistent local life layer: identity, goals, commitments, a hear
 
 `/life` starts the conversation itself: it greets you in the current persona, says what it is about to work on, reports each cycle, and asks a follow-up when it needs a decision. It also checks in every few cycles. **Esc twice** is the only thing you need to return to manual chat.
 
-A `/life <task>` goal is **one-shot**: after one successful cycle it is marked done only when the final answer is usable (the model ends with `GOAL_STATUS: DONE`). Raw tool output or a malformed tool input never counts as success; GRID keeps the goal active and retries, then pauses it after three incomplete attempts. GRID **stays awake** and chooses the next goal itself. It only returns to manual when you press **Esc twice**. For a long-running goal, add it explicitly with `/life goal add ongoing <title>`.
+A `/life <task>` goal is **one-shot**: after one successful cycle it is marked done only when the final answer is usable (the model ends with `GOAL_STATUS: DONE`). Raw tool output or a malformed tool input never counts as success; GRID keeps the goal active and retries, then pauses it after three incomplete attempts. Autopilot skips the one-shot tool auto-detector, so instruction text in the prompt cannot be misread as a command; tools come only from the model's own `TOOL_CALL`. GRID **stays awake** and chooses the next goal itself. It only returns to manual when you press **Esc twice**. For a long-running goal, add it explicitly with `/life goal add ongoing <title>`.
 
 Defaults live in `config.json` under `life`: a 30-minute heartbeat, quiet hours 22:00–08:00, a 09:00 brief, and an **unlimited** daily action budget (`max_actions_per_day: 0`). Set a positive number if you want a throttle; reaching it makes GRID rest, never stop. Proactive messages still have their own `max_messages_per_day` cap. The standalone `python grid_life.py status|tick|log` works when GRID is closed.
 
@@ -941,7 +941,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **208 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **209 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 
