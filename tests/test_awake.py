@@ -482,6 +482,66 @@ class AwakeTests(unittest.TestCase):
         )
         self.assertFalse(runner._has_tool_error(["Tool: weather Input: Kathmandu"]))
 
+    def test_tool_error_state_tracks_recovery(self):
+        runner = AutopilotRunner(
+            FakeLife(), FakeOrchestrator(), FakeConsole(), {"mode": "read_only"}
+        )
+        self.assertEqual(runner._tool_error_state([]), (False, False))
+        self.assertEqual(
+            runner._tool_error_state(
+                ["[red]Tool error:[/] db_query: Error: read-only"]
+            ),
+            (True, False),
+        )
+        self.assertEqual(
+            runner._tool_error_state(
+                [
+                    "Step 1: db_query Input: INSERT INTO life_identity",
+                    "[red]Tool error:[/] db_query: Error: read-only",
+                    "Step 2: memory_add Input: likes weather",
+                ]
+            ),
+            (True, True),
+        )
+        self.assertEqual(
+            runner._tool_error_state(
+                [
+                    "Step 1: db_query",
+                    "Tool error: db_query: failed",
+                    "Step 2: memory_add",
+                    "Tool error: memory_add: failed",
+                ]
+            ),
+            (True, False),
+        )
+
+    def test_recovered_tool_error_completes_goal(self):
+        life = FakeLife()
+        orchestrator = FakeOrchestrator()
+
+        def process(prompt, stream=True, step_logs=None, auto_detect=True):
+            if step_logs is not None:
+                step_logs.append(
+                    "Step 1: db_query Input: INSERT INTO life_identity"
+                )
+                step_logs.append(
+                    "[red]Tool error:[/] db_query: Error: Only read-only "
+                    "queries allowed"
+                )
+                step_logs.append(
+                    "Step 2: write_file Input: refs/life/user_preferences.json"
+                )
+            return "Structured preferences saved.\nGOAL_STATUS: DONE"
+
+        orchestrator.process = process
+        runner = AutopilotRunner(
+            life, orchestrator, FakeConsole(), {"mode": "read_only"}
+        )
+        runner._wait = lambda seconds: None
+        runner._idle = lambda: (runner.token.cancel(), "")[1]
+        runner.run()
+        self.assertEqual(life.completed, ["g-test"])
+
     def test_relationship_goal_is_allowed_once_per_day(self):
         life = FakeLife(goal=False)
         life.cfg["max_relationship_goals_per_day"] = 1

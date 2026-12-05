@@ -551,7 +551,14 @@ def build_awake_prompt(
         "cycle. Keep the final answer short and report what you actually "
         "did.\n\n"
         "When you call a tool, INPUT must be a concrete query, path or value "
-        "for that tool, never a sentence copied from these instructions.\n\n"
+        "for that tool, never a sentence copied from these instructions. For "
+        "write_file, end the input immediately after the file content; never "
+        "append a summary, status line or chat reply to the file body.\n\n"
+        "When the goal asks for current data such as weather, news, prices or "
+        "versions, include the exact values from the tool result in the final "
+        "answer. Never say 'here is the report' without the report. When you "
+        "summarize a file listing or query, mention only items that appear in "
+        "the tool output; if it was truncated, read the rest or say so.\n\n"
         "Write internal notes, diaries, summaries and generated working files "
         "under refs/life/ only. Never write personal notes to the repository "
         "root or to tracked source folders.\n\n"
@@ -872,6 +879,7 @@ class AutopilotRunner(AwakeRunner):
         self.last_goal_status = ""
         self.last_bad_tool = False
         self.last_tool_error = False
+        self.last_tool_error_recovered = False
         self.last_asked = False
         self.last_tools: set[str] = set()
         self.goal_attempts: dict[str, int] = {}
@@ -1078,6 +1086,23 @@ class AutopilotRunner(AwakeRunner):
             if "Tool error:" in plain:
                 return True
         return False
+
+    @staticmethod
+    def _tool_error_state(step_logs):
+        """Return (has_error, recovered) for a cycle's step log."""
+        error_seen = False
+        recovered = False
+        for step in step_logs or []:
+            plain = re.sub(r"\[[^\]]*\]", "", str(step))
+            if "Tool error:" in plain:
+                error_seen = True
+                recovered = False
+                continue
+            if error_seen and re.match(
+                r"^(?:Tool:|Step \d+:)\s*", plain.strip()
+            ):
+                recovered = True
+        return error_seen, recovered
 
     def _has_unsupported_claim(self, text: str) -> bool:
         if not ACTION_CLAIM_RE.search(text or ""):
@@ -1306,6 +1331,7 @@ class AutopilotRunner(AwakeRunner):
         self.last_goal_status = ""
         self.last_bad_tool = False
         self.last_tool_error = False
+        self.last_tool_error_recovered = False
         self.last_asked = False
         self.last_tools = set()
         self.console.print(f"  [{M_DIM}]Thinking...[/]")
@@ -1320,7 +1346,9 @@ class AutopilotRunner(AwakeRunner):
             response = f"[Autopilot error] {exc}"
 
         self.last_bad_tool = self._has_prompt_leak(step_logs)
-        self.last_tool_error = self._has_tool_error(step_logs)
+        self.last_tool_error, self.last_tool_error_recovered = (
+            self._tool_error_state(step_logs)
+        )
         plain_steps = "\n".join(
             re.sub(r"\[[^\]]*\]", "", str(step)) for step in step_logs
         )
@@ -1683,7 +1711,11 @@ class AutopilotRunner(AwakeRunner):
                 continue
 
             if goal.get("goal_type", "once") == "once":
-                tool_error = self.last_tool_error
+                # A failed tool call that is followed by a successful one is a
+                # recovered error, not a reason to redo a finished goal.
+                tool_error = (
+                    self.last_tool_error and not self.last_tool_error_recovered
+                )
                 unsupported = self._has_unsupported_claim(response)
                 if (
                     self.last_goal_status != "done"

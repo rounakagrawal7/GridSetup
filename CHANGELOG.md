@@ -35,6 +35,11 @@
   line; no-argument tools show `Input: (none)`. Tool arguments are cleaned of
   trailing `GOAL_STATUS` lines, a tool error fails the cycle instead of
   completing it, and `--format` flags are no longer mistaken for disk format.
+  A tool error followed by a successful tool call now counts as recovered, so a
+  completed goal no longer retries because an earlier query failed. The awake
+  prompt also requires exact values from current-data tools, file-listing
+  summaries limited to the tool output, and `write_file` bodies that stop before
+  any chat text.
 - Public social writes stay autonomous in life mode, but a guard blocks the
   operator's name, location, timezone, hostname, local IP, file paths,
   email/phone, passwords, tokens and API keys before a post, reply or profile

@@ -9,6 +9,7 @@ not required to run GRID.
 | `pilot_session.py` | Drive a real GRID chat inside a ConPTY and write raw/clean/event logs. |
 | `run_pilot.ps1` | Visible Windows Terminal launcher for `pilot_session.py`. |
 | `boot_watch.py` | One-reboot visible-window and process logger for diagnosing startup popups. |
+| `life_monitor.py` | Poll a running host Life session, stop it at a cycle limit, and save the feed plus goals/diary to `logs/`. |
 
 Install the optional dependencies for the pilot and boot watcher:
 
@@ -27,6 +28,9 @@ Start-Process wt.exe -ArgumentList @('powershell','-NoExit','-File', (Resolve-Pa
 
 # One-reboot window/process logger
 .\.venv\Scripts\python.exe tools\boot_watch.py --duration 300
+
+# Watch a running host Life session and stop at cycle 10
+.\.venv\Scripts\python.exe tools\life_monitor.py --max-cycles 10 --interval 15
 ```
 
 Logs are written under `logs/`, which is gitignored.
