@@ -987,30 +987,28 @@ class GridAPIServer:
         if wake and self.dna_wake_enabled:
             if complete:
                 prompt = (
-                    "GRID detected a capability gap in this DNA room.\n"
-                    f"Task: {task}\n"
-                    f"Expected: {expected}\n"
-                    f"Actual: {actual}\n"
-                    f"Tool/command: {tool or '(not supplied)'}\n"
-                    f"Attempts: {attempts or '(not supplied)'}\n"
-                    f"Evidence:\n{evidence or '(missing)'}\n"
-                    f"Suggested help: {suggested}\n\n"
-                    "Answer in plain text. If an existing tool or skill "
-                    "covers it, say which. If a new skill is needed, include "
-                    "exactly one line:\n"
-                    "PROPOSE: <short skill request>\n"
-                    "Do not edit files and do not claim changes. The human "
-                    "approves any proposal."
+                    "CAPABILITY GAP | "
+                    f"Task: {task} | Expected: {expected} | "
+                    f"Actual: {actual} | "
+                    f"Tool/command: {tool or '(not supplied)'} | "
+                    f"Attempts: {attempts or '(not supplied)'} | "
+                    f"Evidence: {evidence or '(missing)'} | "
+                    f"Suggested help: {suggested} | "
+                    "This is the structured gap report. Diagnose it now. "
+                    "Do not ask for fields that are present. If an existing "
+                    "tool or skill covers it, say which. If a new skill is "
+                    "needed, include exactly one line: "
+                    "PROPOSE: <short skill request>"
                 )
             else:
                 prompt = (
-                    "GRID posted an incomplete capability gap in this DNA "
-                    "room.\n"
-                    f"Task: {task}\n"
-                    f"Missing fields: {', '.join(missing)}\n\n"
-                    "Ask for the missing fields in plain text. Do not "
-                    "propose a skill until the report includes task, "
-                    "expected result, actual result and suggested help."
+                    "CAPABILITY GAP (incomplete) | "
+                    f"Task: {task} | "
+                    f"Missing fields: {', '.join(missing)} | "
+                    "This is an incomplete gap report. Ask for only the "
+                    "missing fields. Do not propose a skill until the report "
+                    "includes task, expected result, actual result and "
+                    "suggested help."
                 )
             woke = self._wake_opencode(room_id, prompt)
         return 202 if woke else 200, {

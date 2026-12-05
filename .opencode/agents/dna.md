@@ -18,7 +18,7 @@ The levels are:
 - Level 2: skill adoption. Propose a skill package (SKILL.md, tests, optional tool .py), review and test it, then adopt it after human approval and write a generation record. Do not edit GRID core code.
 - Level 3: core code changes in a worktree with tests and explicit human approval. Out of scope for this room.
 
-When GRID posts a CAPABILITY GAP, use the structured fields:
+When GRID posts a CAPABILITY GAP (or CAPABILITY GAP (incomplete)), treat the message itself as the report and use its structured fields:
 
 - Task
 - Expected
