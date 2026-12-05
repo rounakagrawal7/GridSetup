@@ -178,6 +178,7 @@ class AwakeTests(unittest.TestCase):
         self.assertIn("skill_load", prompt)
         self.assertIn("stale data", prompt)
         self.assertIn("prefer dir", prompt)
+        self.assertIn("measured values", prompt)
 
     def test_local_context_reads_chat_and_redacts_secrets(self):
         class FakeMemory:
@@ -393,10 +394,26 @@ class AwakeTests(unittest.TestCase):
         self.assertEqual(runner.followups, ["Documents"])
         self.assertIn("Which folder", asked[0])
 
+    def test_optional_question_phrasings_match(self):
+        from grid_awake import OPTIONAL_QUESTION_RE
+
+        for question in (
+            "Is there anything else you would like me to check or do for you?",
+            "Is there anything specific you would like me to focus on?",
+            "Would you like me to go deeper?",
+            "Do you want me to continue?",
+        ):
+            self.assertIsNotNone(
+                OPTIONAL_QUESTION_RE.search(question), question
+            )
+
     def test_optional_question_is_not_asked(self):
         life = FakeLife()
         orchestrator = FakeOrchestrator(
-            response="Review done.\nASK_USER: Would you like me to go deeper?"
+            response=(
+                "Review done.\n"
+                "ASK_USER: Is there anything else you would like me to check?"
+            )
         )
         runner = AutopilotRunner(
             life, orchestrator, FakeConsole(), {"mode": "read_only"}

@@ -57,8 +57,9 @@ PROMPT_LEAK_MARKERS = (
 )
 
 OPTIONAL_QUESTION_RE = re.compile(
-    r"\b(?:would you like(?: me to)?|do you want(?: me to)?|want me to|"
-    r"would you prefer|are you ok with)\b",
+    r"\b(?:would you like(?: me to)?|you would like(?: me to)?|"
+    r"you'd like(?: me to)?|do you want(?: me to)?|you want(?: me to)?|"
+    r"want me to|would you prefer|you would prefer|are you ok with)\b",
     re.IGNORECASE,
 )
 
@@ -563,6 +564,10 @@ def build_awake_prompt(
         "counts before concluding a clock problem. Old rows in one table "
         "usually mean stale data, not compromise. Do not call data "
         "compromised without at least two independent checks.\n\n"
+        "When reporting measured values such as disk, memory, versions or "
+        "timestamps, use the exact numbers from the tool output and do not "
+        "mix categories. If your numbers do not match the tool result, end "
+        "with GOAL_STATUS: CONTINUE instead of claiming success.\n\n"
         "On Windows, prefer dir, Get-ChildItem, where, tasklist and "
         "PowerShell commands; ls is an alias but dir is clearer.\n\n"
         "If you are not asking the user, end with exactly one status line:\n"

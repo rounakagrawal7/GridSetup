@@ -54,6 +54,10 @@
   `dir`/PowerShell over Unix commands.
 - Weather uses Open-Meteo as a fallback when wttr.in is unavailable; the live
   weather tool itself was not broken, the earlier failures were upstream.
+- Optional questions phrased as "anything else you would like me to..." no
+  longer interrupt autopilot; no-argument calls that arrive as `()` show
+  `Input: (none)`, and measured values must match the tool output before a goal
+  can complete.
 - Removed `/life awake`, `/life tick` and `/life wake`; `/life` is the single
   autopilot.
 

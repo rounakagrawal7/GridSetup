@@ -5210,7 +5210,14 @@ class GridOrchestrator:
 
         def _shown(value) -> str:
             text = str(value or "").strip()
-            if not text or text == "(ignored)":
+            if not text or text.lower() in {
+                "(ignored)",
+                "(none)",
+                "()",
+                "none",
+                "null",
+                "n/a",
+            }:
                 return "(none)"
             return text[:80]
 
