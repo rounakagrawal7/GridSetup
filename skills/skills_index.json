@@ -4,6 +4,11 @@
       "description": "Deterministic tool that counts characters, non-whitespace characters, lines, words and unique words in a text input and returns the counts as JSON.",
       "input_desc": "varies (see SKILL.md)",
       "enabled": true
+    },
+    "slugify": {
+      "description": "Deterministic tool that converts text into a lowercase ASCII URL slug with words separated by single hyphens and punctuation removed.",
+      "input_desc": "varies (see SKILL.md)",
+      "enabled": true
     }
   }
 }

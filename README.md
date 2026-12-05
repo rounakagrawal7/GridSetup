@@ -649,8 +649,8 @@ A shared room where you, GRID and OpenCode can talk, propose skills, and adopt t
 **Level 2 — skill adoption**
 
 - Type `@OpenCode propose a skill for ...` or use the CLI below. A dedicated `dna-builder` agent writes a staged package under `refs/dna/staging/<proposal-id>/` and cannot touch core code.
-- GRID validates the package, runs its tests and posts a **PROPOSAL** card. Approve or reject from the card, or with `dna_cli.py`.
-- Approval applies the skill under `skills/`, verifies the files/hashes and registry, writes `refs/dna/generations/<n>/genome.json`, and increments the room generation.
+- GRID validates the package, runs its tests and posts a **PROPOSAL** card. If validation fails, the builder gets one repair pass with the errors and test output before the proposal is marked invalid. The card's **Details** toggle shows the file list, `SKILL.md` preview and test output. Approve or reject from the card, or with `dna_cli.py`.
+- Approval applies the skill under `skills/`, verifies the files/hashes and registry, writes `refs/dna/generations/<n>/genome.json`, and increments the room generation. Rejection leaves the skill unapplied and records the decision in the room.
 - Procedure skills are documentation-only; tool skills use `def run(input: str) -> str`, stdlib only, no network/subprocess/writes, and must ship tests.
 
 Headless/agent use:

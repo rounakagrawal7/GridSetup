@@ -1,0 +1,21 @@
+{
+  "name": "slugify",
+  "version": "0.1.0",
+  "kind": "tool",
+  "description": "Deterministic tool that converts text into a lowercase ASCII URL slug with words separated by single hyphens and punctuation removed.",
+  "permissions": [],
+  "dependencies": [],
+  "inputs": {
+    "text": {
+      "type": "string",
+      "required": true,
+      "description": "Text to convert. May be empty and may contain any Unicode characters."
+    }
+  },
+  "outputs": {
+    "slug": {
+      "type": "string",
+      "description": "Lowercase ASCII slug containing only a-z, 0-9 and single hyphens, with no leading or trailing hyphen."
+    }
+  }
+}

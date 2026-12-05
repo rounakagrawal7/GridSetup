@@ -2256,6 +2256,7 @@ private fun DnaMessageCard(
     canDecide: Boolean,
     onDecision: (String, Boolean) -> Unit,
 ) {
+    var expanded by remember { mutableStateOf(false) }
     val senderColor = when (message.sender) {
         "user" -> GridGreen
         "grid" -> GridGreenDim
@@ -2322,6 +2323,15 @@ private fun DnaMessageCard(
                             fontSize = 9.sp,
                             fontFamily = FontFamily.Monospace,
                         )
+                        TextButton(
+                            onClick = { expanded = !expanded },
+                        ) {
+                            Text(
+                                if (expanded) "Hide details" else "Details",
+                                color = GridGreenDim,
+                                fontSize = 9.sp,
+                            )
+                        }
                         Spacer(Modifier.weight(1f))
                         if (canDecide) {
                             TextButton(
@@ -2336,6 +2346,66 @@ private fun DnaMessageCard(
                             ) { Text("Reject", color = Danger, fontSize = 10.sp) }
                         } else {
                             Text("Reviewed", color = Muted, fontSize = 9.sp)
+                        }
+                    }
+                    if (expanded) {
+                        Column(Modifier.padding(top = 6.dp)) {
+                            if (message.proposalFileList.isNotEmpty()) {
+                                Text(
+                                    "Files",
+                                    color = GridGreenDim,
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                                message.proposalFileList.forEach { file ->
+                                    Text(
+                                        "  $file",
+                                        color = Muted,
+                                        fontSize = 9.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                            }
+                            if (message.proposalPreview.isNotBlank()) {
+                                Text(
+                                    "SKILL.md",
+                                    color = GridGreenDim,
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                                Text(
+                                    message.proposalPreview.take(1400),
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    lineHeight = 13.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                            if (message.proposalTestsOutput.isNotBlank()) {
+                                Text(
+                                    "Test output",
+                                    color = GridGreenDim,
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                                Text(
+                                    message.proposalTestsOutput.take(1800),
+                                    color = Muted,
+                                    fontSize = 9.sp,
+                                    lineHeight = 13.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                            if (message.proposalRepaired) {
+                                Text(
+                                    "Repaired after validation",
+                                    color = Warning,
+                                    fontSize = 9.sp,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -4054,6 +4124,10 @@ private data class DnaMessage(
     val proposalKind: String = "",
     val proposalFiles: Int = 0,
     val proposalTests: String = "none",
+    val proposalFileList: List<String> = emptyList(),
+    val proposalPreview: String = "",
+    val proposalTestsOutput: String = "",
+    val proposalRepaired: Boolean = false,
 )
 
 private data class DnaRoomPayload(
@@ -4113,6 +4187,9 @@ private fun dnaMessageFrom(element: JsonElement?): DnaMessage? {
     val meta = item["meta"]?.jsonObject
     val testsOk = meta?.get("tests_ok")?.jsonPrimitive?.booleanOrNull ?: false
     val testsRan = meta?.get("tests_ran")?.jsonPrimitive?.booleanOrNull ?: false
+    val fileList = meta?.get("file_list")?.jsonArray
+        ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+        ?: emptyList()
     return DnaMessage(
         id = id,
         sender = item["sender"]?.jsonPrimitive?.contentOrNull ?: "system",
@@ -4128,6 +4205,10 @@ private fun dnaMessageFrom(element: JsonElement?): DnaMessage? {
             testsOk -> "pass"
             else -> "fail"
         },
+        proposalFileList = fileList,
+        proposalPreview = meta?.get("preview")?.jsonPrimitive?.contentOrNull ?: "",
+        proposalTestsOutput = meta?.get("tests_output")?.jsonPrimitive?.contentOrNull ?: "",
+        proposalRepaired = (meta?.get("attempts")?.jsonPrimitive?.intOrNull ?: 1) > 1,
     )
 }
 

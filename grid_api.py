@@ -923,7 +923,7 @@ class GridAPIServer:
     ) -> None:
         try:
             staging = proposal_dir(proposal_id)
-            prompt = (
+            base_prompt = (
                 "Build a Level 2 GRID skill package in this staging directory:\n"
                 f"{staging}\n\n"
                 f"User request:\n{request}\n\n"
@@ -935,21 +935,55 @@ class GridAPIServer:
                 "inside staging, do not touch GRID core, and do not run shell "
                 "commands. Reply with the name and kind."
             )
-            command = self._opencode_command(room_id, prompt, builder=True)
-            completed = subprocess.run(
-                command,
-                cwd=str(HERE),
-                capture_output=True,
-                text=True,
-                timeout=DNA_PROPOSAL_TIMEOUT_SECONDS,
-            )
-            if completed.returncode != 0:
-                detail = (completed.stderr or completed.stdout or "").strip()[-800:]
-                raise RuntimeError(detail or f"opencode exited {completed.returncode}")
-            error_text = self._opencode_error(completed.stdout)
-            if error_text:
-                raise RuntimeError(error_text)
-            report = validate_package(staging)
+            report = {"ok": False, "errors": ["builder did not run"]}
+            attempts = 2
+            for attempt in range(attempts):
+                prompt = base_prompt
+                if attempt:
+                    errors = "; ".join(report.get("errors") or [])[:900]
+                    tests = report.get("tests") or {}
+                    output = str(tests.get("output") or "")[-1800:]
+                    prompt = (
+                        f"The package in {staging} failed GRID validation.\n"
+                        f"Errors:\n{errors}\n\n"
+                        f"Test output:\n{output}\n\n"
+                        "Fix the existing files in place. Keep the same skill "
+                        "name and kind. Make the tests correct and passing; do "
+                        "not weaken them. Write only inside staging and do not "
+                        "touch GRID core. Reply briefly."
+                    )
+                command = self._opencode_command(room_id, prompt, builder=True)
+                completed = subprocess.run(
+                    command,
+                    cwd=str(HERE),
+                    capture_output=True,
+                    text=True,
+                    timeout=DNA_PROPOSAL_TIMEOUT_SECONDS,
+                )
+                if completed.returncode != 0:
+                    detail = (
+                        completed.stderr or completed.stdout or ""
+                    ).strip()[-800:]
+                    raise RuntimeError(
+                        detail or f"opencode exited {completed.returncode}"
+                    )
+                error_text = self._opencode_error(completed.stdout)
+                if error_text:
+                    raise RuntimeError(error_text)
+                report = validate_package(staging)
+                report["attempts"] = attempt + 1
+                if report.get("ok"):
+                    break
+                if attempt + 1 < attempts:
+                    errors = "; ".join(report.get("errors") or [])[:500]
+                    self.dna.add_message(
+                        room_id,
+                        "system",
+                        "status",
+                        "Level 2 validation failed; asking OpenCode to repair: "
+                        + (errors or "unknown error"),
+                    )
+
             proposal = load_proposal(proposal_id)
             proposal["report"] = report
             proposal["validated_at"] = datetime.now().isoformat(timespec="seconds")
@@ -969,15 +1003,27 @@ class GridAPIServer:
             save_proposal(proposal)
             tests = report.get("tests") or {}
             files = report.get("files") or {}
+            file_list = sorted(str(path) for path in files)
+            preview = ""
+            package_root = report.get("package_root")
+            if package_root:
+                try:
+                    preview = (
+                        Path(package_root) / "SKILL.md"
+                    ).read_text(encoding="utf-8")[:2500]
+                except Exception:
+                    preview = ""
             tests_label = (
                 "pass"
                 if tests.get("ok") and tests.get("ran")
                 else ("none" if not tests.get("ran") else "fail")
             )
+            repaired = int(report.get("attempts") or 1) > 1
             summary = (
                 f"Level 2 proposal: {report['name']} ({report['kind']})\n"
                 f"{report.get('description') or 'No description'}\n"
                 f"Files: {len(files)} · tests: {tests_label}"
+                + (" · repaired" if repaired else "")
             )
             self.dna.add_message(
                 room_id,
@@ -989,10 +1035,13 @@ class GridAPIServer:
                     "name": report.get("name"),
                     "kind": report.get("kind"),
                     "files": len(files),
+                    "file_list": file_list,
+                    "preview": preview,
                     "tests_ok": bool(tests.get("ok")),
                     "tests_ran": bool(tests.get("ran")),
                     "tests_output": str(tests.get("output") or "")[-4000:],
                     "errors": report.get("errors") or [],
+                    "attempts": int(report.get("attempts") or 1),
                 },
             )
             self.dna.set_status(room_id, "review")

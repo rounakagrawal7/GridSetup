@@ -42,6 +42,10 @@
 - Life notes and summaries are kept local under gitignored `refs/life/`; a
   life-mode `write_file` aimed at the repo root or a source folder is redirected
   there automatically.
+- Level 2 proposal cards now show a Details view with the file list, `SKILL.md`
+  preview and test output. The builder gets one repair pass when validation
+  fails; the `release-checklist` test repaired itself and the reject path was
+  verified without applying a skill.
 - Life autopilot falls back to a concrete goal after two empty self-proposals,
   retries tool errors instead of pausing immediately, and rejects answers that
   say "couldn't", "not available" or "do not have access", or claim a code/file
