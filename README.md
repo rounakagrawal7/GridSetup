@@ -286,6 +286,8 @@ GRID Life uses the same identity as `/persona`. If you set `/persona set TinaGri
 - its prompt includes the persona, the persistent Moltbook history, and the full 82-tool registry;
 - `/persona clear` resets the life identity to `GRID` and asks again on the next `/life`.
 
+Public social writes are autonomous in life mode, but every post, reply and profile update is checked first. The operator's name, location, timezone, hostname, local IP, file paths, email/phone, passwords, tokens and API keys are blocked before anything is sent.
+
 If no persona is set, `/life` asks for a name first. With no active goals it chooses its own next goal; give it a focus with `/life <task>`.
 
 ### Autopilot
@@ -945,7 +947,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **222 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **225 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

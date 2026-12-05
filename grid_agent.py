@@ -5103,7 +5103,17 @@ class GridOrchestrator:
         def _tool_error(result) -> str:
             text = str(result or "").strip()
             low = text.lower()
-            if low.startswith(("error", "blocked", "[blocked]", "permission denied")):
+            if low.startswith(
+                (
+                    "error",
+                    "blocked",
+                    "[blocked]",
+                    "permission denied",
+                    "usage:",
+                    "invalid",
+                    "refused",
+                )
+            ):
                 return text[:180]
             return ""
 

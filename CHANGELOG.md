@@ -35,6 +35,10 @@
   line; no-argument tools show `Input: (none)`. Tool arguments are cleaned of
   trailing `GOAL_STATUS` lines, a tool error fails the cycle instead of
   completing it, and `--format` flags are no longer mistaken for disk format.
+- Public social writes stay autonomous in life mode, but a guard blocks the
+  operator's name, location, timezone, hostname, local IP, file paths,
+  email/phone, passwords, tokens and API keys before a post, reply or profile
+  update is sent.
 - Removed `/life awake`, `/life tick` and `/life wake`; `/life` is the single
   autopilot.
 

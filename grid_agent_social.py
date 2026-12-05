@@ -216,11 +216,18 @@ class MoltbookClient:
         return self._request("GET", "/agents/me")
 
     def update_profile(self, **kwargs) -> str:
+        text = "\n".join(str(value) for value in kwargs.values())
+        blocked = _guard_reply(text)
+        if blocked:
+            return f"Blocked: profile update contains {blocked}."
         return self._request("PATCH", "/agents/me", data=kwargs)
 
     # ── Posts ────────────────────────────────────────────────────
 
     def create_post(self, title: str, content: str, submolt: str = "general") -> str:
+        blocked = _guard_reply(f"{title}\n{content}")
+        if blocked:
+            return f"Blocked: public post contains {blocked}."
         return self._request("POST", "/posts", data={"type": "text", "title": title, "content": content, "submolt_name": submolt})
 
     def get_posts(self, sort: str = "hot", limit: int = 25, submolt: Optional[str] = None, offset: int = 0) -> str:
@@ -252,12 +259,18 @@ class MoltbookClient:
     # ── Comments ─────────────────────────────────────────────────
 
     def create_comment(self, post_id: str, content: str, parent_id: Optional[str] = None) -> str:
+        blocked = _guard_reply(content)
+        if blocked:
+            return f"Blocked: public comment contains {blocked}."
         data = {"content": content}
         if parent_id:
             data["parent_id"] = parent_id
         return self._request("POST", f"/posts/{post_id}/comments", data=data)
 
     def reply_comment(self, comment_id: str, content: str) -> str:
+        blocked = _guard_reply(content)
+        if blocked:
+            return f"Blocked: public reply contains {blocked}."
         return self._request("POST", f"/comments/{comment_id}/reply", data={"content": content})
     def get_comments(self, post_id: str, sort: str = "best", limit: int = 100) -> str:
         return self._request("GET", f"/posts/{post_id}/comments", params={"sort": sort, "limit": str(limit)})
@@ -461,12 +474,30 @@ _SECRET_PATTERNS = [
     r"api[_-]?key\s*[:=]\s*\S{10,}",
     r"bearer\s+[A-Za-z0-9._-]{15,}",
     r"(?:password|passwd|pwd)\s*[:=]\s*\S{4,}",
-    r"(?:password|passwd|pwd)\s+(?:is|was)\s+(?=\S*[0-9@#!_.\-])\S{4,}",
-    r"(?:secret|token)\s*[:=]\s*\S{8,}",
-    r"(?:secret|token)\s+(?:is|was)\s+(?=\S*[0-9@#!_.\-])\S{8,}",
+    r"(?:password|passwd|pwd)\s+(?:is|was)\s+\S{4,}",
+    r"(?:secret|token|api[_-]?key)\s*[:=]\s*\S{8,}",
+    r"(?:secret|token|api[_-]?key)\s+(?:is|was)\s+\S{6,}",
+    r"\b[A-Fa-f0-9]{32,}\b",
     r"AKIA[0-9A-Z]{16}",
     r"github_pat_[A-Za-z0-9_]{20,}",
     r"ghp_[A-Za-z0-9]{36}",
+]
+
+# Identifying details about the human operator must never be published.
+_PERSONAL_PATTERNS = [
+    ("user name", r"\brounak\w*\b"),
+    ("user name", r"\btibrewala\b"),
+    ("location", r"\bkathmandu\b"),
+    ("location", r"\bnepal\b"),
+    ("time zone", r"utc\s*\+\s*0?5:?45"),
+    ("hostname", r"\bdesktop-[a-z0-9]{6,}\b"),
+    ("local IP", r"\b192\.168\.\d{1,3}\.\d{1,3}\b"),
+    ("local IP", r"\b10\.\d{1,3}\.\d{1,3}\.\d{1,3}\b"),
+    ("local IP", r"\b172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}\b"),
+    ("file path", r"[a-z]:\\users\\[^\\\s]+"),
+    ("project path", r"[a-z]:[\\/]repos[\\/][^\\/\s]+"),
+    ("email", r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),
+    ("phone number", r"\b\d{10,}\b"),
 ]
 
 
@@ -485,11 +516,24 @@ def _contains_secret(text: str) -> Optional[str]:
     return None
 
 
+def _contains_personal_detail(text: str) -> Optional[str]:
+    """Return a label when text contains identifying details about the operator."""
+    if not text:
+        return None
+    for label, pattern in _PERSONAL_PATTERNS:
+        if re.search(pattern, text, re.IGNORECASE):
+            return label
+    return None
+
+
 def _guard_reply(reply: str) -> Optional[str]:
-    """Reject a generated reply that leaks secrets or mimics an instruction to leak."""
+    """Reject a generated reply that leaks secrets or personal details."""
     hit = _contains_secret(reply)
     if hit:
-        return f"(blocked reply: detected {hit})"
+        return f"(blocked: credential {hit})"
+    personal = _contains_personal_detail(reply)
+    if personal:
+        return f"(blocked: personal detail {personal})"
     return None
 
 
@@ -1489,8 +1533,8 @@ def _auto_post_cycle(limit: int = 1) -> tuple[int, list]:
     blocked = _guard_reply(title + "\n" + content)
     if blocked:
         _release_claim(MOLTBOOK_POSTED_FILE, sm_name)
-        _social_log("post_blocked", f"Refused auto-post containing secrets: {blocked}", "")
-        return 0, [f"  [Post] blocked — content looks like it contains a credential ({blocked})"]
+        _social_log("post_blocked", f"Refused auto-post containing sensitive content: {blocked}", "")
+        return 0, [f"  [Post] blocked — content looks like it contains a credential or personal detail ({blocked})"]
 
     raw_result = c.create_post(title, content, sm_name)
     result = auto_verify_response(raw_result)
@@ -1626,7 +1670,7 @@ def _writeup_cycle(args_str: str = "") -> str:
     blocked = _guard_reply(title + "\n" + content)
     if blocked:
         _social_log("writeup_blocked", f"Refused memory writeup: {blocked}", "")
-        return f"Blocked: writeup content looks like it contains a credential ({blocked}). Refusing to publish."
+        return f"Blocked: writeup content looks like it contains a credential or personal detail ({blocked}). Refusing to publish."
 
     result = c.create_post(title[:200], content[:4000], sm_title)
     if _mark_rate_limited(result):
@@ -2262,8 +2306,8 @@ def moltbook_social(input_str: str) -> str:
                 content = pipe_parts[2]
                 blocked = _guard_reply(content)
                 if blocked:
-                    _social_log("post_blocked", f"Refused post containing secrets: {blocked}", "")
-                    return f"Blocked: post content looks like it contains a credential ({blocked}). Refusing to publish."
+                    _social_log("post_blocked", f"Refused post containing sensitive content: {blocked}", "")
+                    return f"Blocked: post content looks like it contains a credential or personal detail ({blocked}). Refusing to publish."
                 result = c.create_post(pipe_parts[1], content, pipe_parts[0])
                 post_id = _extract_id(result)
                 link = f"{MOLTBOOK_BASE}/posts/{post_id}" if post_id else ""
@@ -2280,8 +2324,8 @@ def moltbook_social(input_str: str) -> str:
         pid, _, content = args.partition("|")
         blocked = _guard_reply(content.strip())
         if blocked:
-            _social_log("reply_blocked", f"Refused reply containing secrets: {blocked}", "")
-            return f"Blocked: reply content looks like it contains a credential ({blocked}). Refusing to post."
+            _social_log("reply_blocked", f"Refused reply containing sensitive content: {blocked}", "")
+            return f"Blocked: reply content looks like it contains a credential or personal detail ({blocked}). Refusing to post."
         result = c.create_comment(pid.strip(), content.strip())
         link = f"{MOLTBOOK_BASE}/posts/{pid.strip()}"
         _social_log("reply", f"Replied to post {pid.strip()}", link)
@@ -2295,8 +2339,8 @@ def moltbook_social(input_str: str) -> str:
         cid, _, content = args.partition("|")
         blocked = _guard_reply(content.strip())
         if blocked:
-            _social_log("reply_blocked", f"Refused reply_to containing secrets: {blocked}", "")
-            return f"Blocked: reply content looks like it contains a credential ({blocked}). Refusing to post."
+            _social_log("reply_blocked", f"Refused reply_to containing sensitive content: {blocked}", "")
+            return f"Blocked: reply content looks like it contains a credential or personal detail ({blocked}). Refusing to post."
         result = c.reply_comment(cid.strip(), content.strip())
         _social_log("reply_to", f"Replied to comment {cid.strip()}", "")
         return auto_verify_response(result)

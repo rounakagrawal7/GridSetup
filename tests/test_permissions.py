@@ -62,6 +62,9 @@ class PermissionPolicyTests(unittest.TestCase):
         self.assertTrue(policy.allow("email_send", "a@example.com")[0])
         self.assertTrue(policy.allow("write_file", "notes.txt")[0])
         self.assertTrue(policy.allow("micro", "status")[0])
+        self.assertTrue(
+            policy.allow("social", "post general | title | body")[0]
+        )
 
     def test_life_mode_asks_for_deletion_and_shutdown(self):
         calls = []
