@@ -261,7 +261,7 @@ If the model says it has no tools, make sure Ollama is running and the model sup
 
 GRID v3 adds a persistent local life layer: identity, goals, commitments, a heartbeat, an iLog, a diary, and messages that wait for you. It stores everything in the same DuckDB as the rest of GRID. In life mode, normal work runs without permission prompts; only deletion, disk/format and shutdown actions ask first.
 
-**Desktop Life workspace:** click **Life** in the sidebar or type `/life` in the desktop app. It has Start, Pause, Resume and Stop, a live activity feed, and panels for status, goals and the diary. The loop runs on the host; Stop is cooperative and may wait for the current model call to finish.
+**Desktop Life workspace:** click **Life** in the sidebar or type `/life` in the desktop app. It has Start, Pause, Resume and Stop, a clean live activity feed, and Status / Goals / Diary tabs. The loop runs on the host; Stop is cooperative and may wait for the current model call to finish.
 
 | Command | Action |
 |---|---|

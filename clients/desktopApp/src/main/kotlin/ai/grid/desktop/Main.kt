@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -1991,6 +1992,7 @@ private fun LifeScreen(
     var focus by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var tab by remember { mutableStateOf("Status") }
     val feedState = rememberLazyListState()
 
     fun refresh() {
@@ -2107,6 +2109,13 @@ private fun LifeScreen(
         if (life?.error?.isNotBlank() == true) {
             Text(life?.error ?: "", color = Danger, fontSize = 10.sp)
         }
+        if (life?.status == "stopping") {
+            Text(
+                "Waiting for the current model call to finish…",
+                color = Warning,
+                fontSize = 10.sp,
+            )
+        }
         Row(
             Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp)
         ) {
@@ -2123,9 +2132,18 @@ private fun LifeScreen(
                         item { Text("Start Life to see cycles and tools.", color = Muted, fontSize = 11.sp) }
                     }
                     itemsIndexed(events) { _, line ->
+                        val color = when {
+                            line.startsWith("[life error]") -> Danger
+                            line.startsWith("Cycle") -> GridGreen
+                            line.startsWith("Goal") -> GridGreenDim
+                            line.startsWith("Running tool") || line.startsWith("Tool") -> Warning
+                            line.startsWith("Stop requested") -> Warning
+                            line.startsWith("Thinking") || line.startsWith("Resting") -> Muted
+                            else -> Color.White
+                        }
                         Text(
                             line,
-                            color = if (line.startsWith("[life error]")) Danger else Color.White,
+                            color = color,
                             fontSize = 10.sp,
                             lineHeight = 14.sp,
                             fontFamily = FontFamily.Monospace,
@@ -2134,17 +2152,38 @@ private fun LifeScreen(
                 }
             }
             Spacer(Modifier.width(12.dp))
-            Column(
-                Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())
-            ) {
-                Text("STATUS", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
-                Text(life?.statusText ?: "", color = GridGreenDim, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                Spacer(Modifier.height(10.dp))
-                Text("GOALS", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
-                Text(life?.goalsText ?: "", color = Color.White, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                Spacer(Modifier.height(10.dp))
-                Text("DIARY", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
-                Text(life?.diaryText ?: "", color = Color.White, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                Row {
+                    listOf("Status", "Goals", "Diary").forEach { name ->
+                        TextButton(
+                            onClick = { tab = name },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        ) {
+                            Text(
+                                name.uppercase(),
+                                color = if (tab == name) GridGreen else Muted,
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                    }
+                }
+                val body = when (tab) {
+                    "Goals" -> life?.goalsText ?: ""
+                    "Diary" -> life?.diaryText ?: ""
+                    else -> life?.statusText ?: ""
+                }
+                Text(
+                    body,
+                    color = if (tab == "Status") GridGreenDim else Color.White,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                )
             }
         }
     }

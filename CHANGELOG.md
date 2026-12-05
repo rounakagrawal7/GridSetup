@@ -59,9 +59,9 @@
   The live test produced a valid `disk_space` tool proposal from a gap; it was
   rejected as a test and no skill was applied.
 - Desktop Life workspace: sidebar **Life** or `/life` opens Start/Pause/Resume/
-  Stop controls, a live host-side activity feed, and status/goals/diary panels.
-  The host API owns the loop; stop is cooperative and reports `stopping` while
-  the current model call finishes.
+  Stop controls, a clean host-side activity feed, and Status / Goals / Diary
+  tabs. The host API owns the loop; stop is cooperative and reports `stopping`
+  while the current model call finishes.
 - Life autopilot falls back to a concrete goal after two empty self-proposals,
   retries tool errors instead of pausing immediately, and rejects answers that
   say "couldn't", "not available" or "do not have access", or claim a code/file

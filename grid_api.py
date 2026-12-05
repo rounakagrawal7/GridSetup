@@ -409,37 +409,46 @@ class DiscoveryResponder(threading.Thread):
 
 
 class LifeFeedConsole:
-    """Rich console that records rendered lines for the desktop Life feed."""
+    """Plain-text feed renderer for the desktop Life activity list."""
 
     encoding = "utf-8"
 
     def __init__(self, events, width: int = 120):
-        from rich.console import Console
-
         self.events = events
-        self._console = Console(
-            file=self,
-            width=width,
-            force_terminal=False,
-            color_system=None,
-            legacy_windows=False,
-        )
 
-    def write(self, text):
-        for line in str(text).splitlines():
-            clean = line.rstrip()
-            if clean:
-                self.events.append(clean)
-        return len(text)
+    @staticmethod
+    def _plain(value) -> str:
+        from rich.panel import Panel
+        from rich.text import Text
+
+        if isinstance(value, Panel):
+            title = value.title
+            body = value.renderable
+            title_text = (
+                LifeFeedConsole._plain(title) if title is not None else ""
+            )
+            body_text = LifeFeedConsole._plain(body)
+            return (title_text + "\n" if title_text else "") + body_text
+        if isinstance(value, Text):
+            return value.plain
+        try:
+            return Text.from_markup(str(value)).plain
+        except Exception:
+            return str(value)
+
+    def print(self, *args, **kwargs) -> None:
+        for arg in args:
+            text = self._plain(arg)
+            for line in text.splitlines():
+                clean = " ".join(line.split()).strip()
+                if clean:
+                    self.events.append(clean)
 
     def flush(self) -> None:
         return None
 
     def isatty(self) -> bool:
         return False
-
-    def print(self, *args, **kwargs) -> None:
-        self._console.print(*args, **kwargs)
 
 
 class GridAPIServer:
