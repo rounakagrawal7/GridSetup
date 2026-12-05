@@ -71,6 +71,13 @@ STALE_RESULT_MARKERS = (
     "query failed",
     "could not complete",
     "unable to complete",
+    "keeps returning an error",
+    "returning an error",
+    "having some trouble connecting",
+    "data feed is down",
+    "service is down",
+    "is unavailable",
+    "tool failed",
 )
 
 GOAL_DOMAINS = (
@@ -218,6 +225,27 @@ def _social_block(base_dir: Path, persona: str = "") -> str:
         return ""
     head = f"Social (Moltbook as {persona or 'unknown'}):"
     return head + "\n" + "\n".join(lines)
+
+
+class LiveStepLog(list):
+    """A list that prints each step as soon as the orchestrator appends it."""
+
+    def __init__(self, console):
+        super().__init__()
+        self.console = console
+
+    def append(self, item):
+        super().append(item)
+        try:
+            plain = re.sub(r"\[[^\]]*\]", "", str(item))
+            match = re.search(r"(?:Tool:|Step \d+:)\s*([\w.-]+)", plain)
+            if match:
+                self.console.print(
+                    f"  [{M_DIM}]Running tool: {match.group(1)}...[/]"
+                )
+            self.console.print(item)
+        except Exception:
+            pass
 
 
 def _dna_block(base_dir: Path) -> str:
@@ -749,6 +777,7 @@ class AutopilotRunner(AwakeRunner):
         self.startup_grace_until = 0.0
         self.last_goal_status = ""
         self.last_bad_tool = False
+        self.last_tool_error = False
         self.last_asked = False
         self.goal_attempts: dict[str, int] = {}
         self.recent_goals: list[str] = []
@@ -945,6 +974,14 @@ class AutopilotRunner(AwakeRunner):
                 return True
         return False
 
+    @staticmethod
+    def _has_tool_error(step_logs) -> bool:
+        for step in step_logs or []:
+            plain = re.sub(r"\[[^\]]*\]", "", str(step))
+            if "Tool error:" in plain:
+                return True
+        return False
+
     def _add_directive(self, text: str) -> None:
         text = (text or "").strip()
         if not text:
@@ -1060,9 +1097,10 @@ class AutopilotRunner(AwakeRunner):
             context=context,
             directives=self.directives,
         )
-        step_logs = []
+        step_logs = LiveStepLog(self.console)
         self.last_goal_status = ""
         self.last_bad_tool = False
+        self.last_tool_error = False
         self.last_asked = False
         self.console.print(f"  [{M_DIM}]Thinking...[/]")
         try:
@@ -1076,6 +1114,7 @@ class AutopilotRunner(AwakeRunner):
             response = f"[Autopilot error] {exc}"
 
         self.last_bad_tool = self._has_prompt_leak(step_logs)
+        self.last_tool_error = self._has_tool_error(step_logs)
         display, self.last_goal_status = self._extract_goal_status(response)
         question = ""
         if "ASK_USER:" in display:
@@ -1103,8 +1142,6 @@ class AutopilotRunner(AwakeRunner):
                     "Continue the goal yourself; no user answer is available."
                 )
 
-        for step in step_logs:
-            self.console.print(step)
         if display:
             self.console.print(Panel(
                 escape(display),
@@ -1375,12 +1412,17 @@ class AutopilotRunner(AwakeRunner):
                 response.startswith("[Autopilot error]")
                 or response.startswith("[Blocked]")
                 or self.last_bad_tool
+                or self.last_tool_error
             )
             if failed:
                 reason = (
                     "Malformed tool input copied from the prompt"
                     if self.last_bad_tool
-                    else response[:500]
+                    else (
+                        "A tool returned an error"
+                        if self.last_tool_error
+                        else response[:500]
+                    )
                 )
                 pause = getattr(self.life, "pause_goal", None)
                 if callable(pause):

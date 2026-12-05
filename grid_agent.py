@@ -4104,6 +4104,15 @@ Comment Data:
         return any(marker in lowered for marker in PROMPT_LEAK_MARKERS)
 
     @staticmethod
+    def _strip_tool_status(value: str) -> str:
+        """Remove GOAL_STATUS lines the model appended to a tool argument."""
+        return re.sub(
+            r"(?im)^\s*GOAL_STATUS:\s*(?:DONE|CONTINUE)\s*$",
+            "",
+            str(value or ""),
+        ).strip()
+
+    @staticmethod
     def parse_tool_call(text: str) -> Optional[Tuple[str, str]]:
         patterns = [
             r"TOOL_CALL:\s*([\w.-]+)\s*INPUT:\s*(.+)",
@@ -4115,7 +4124,7 @@ Comment Data:
         for pat in patterns:
             m = re.search(pat, text, re.IGNORECASE | re.DOTALL)
             if m:
-                value = m.group(2).strip()
+                value = Tools._strip_tool_status(m.group(2))
                 if Tools._is_prompt_leak(value):
                     return None
                 return m.group(1).strip(), value
@@ -4134,7 +4143,9 @@ Comment Data:
                         r"(?:INPUT|Input):\s*(.+)", remainder, re.DOTALL
                     )
                     fallback_input = input_match.group(1).strip() if input_match else ""
-                    value = inline or fallback_input or "(ignored)"
+                    value = Tools._strip_tool_status(
+                        inline or fallback_input or "(ignored)"
+                    )
                     if Tools._is_prompt_leak(value):
                         return None
                     return name, value
@@ -5083,6 +5094,24 @@ class GridOrchestrator:
                 auto_detect: bool = True) -> str:
         messages = self._build_messages(user_input)
 
+        def _shown(value) -> str:
+            text = str(value or "").strip()
+            if not text or text == "(ignored)":
+                return "(none)"
+            return text[:80]
+
+        def _tool_error(result) -> str:
+            text = str(result or "").strip()
+            low = text.lower()
+            if low.startswith(("error", "blocked", "[blocked]", "permission denied")):
+                return text[:180]
+            return ""
+
+        def _note_tool_error(tool_name, result) -> None:
+            error = _tool_error(result)
+            if error and step_logs is not None:
+                step_logs.append(f"[red]Tool error:[/] {tool_name}: {error}")
+
         if getattr(Tools, "recaller", None):
             remembered = self._explicit_remember(user_input)
             if remembered:
@@ -5165,8 +5194,9 @@ class GridOrchestrator:
             if auto_call:
                 tool_name, tool_input = auto_call
                 if step_logs is not None:
-                    step_logs.append(f"[bold {M}]Tool:[/] {tool_name}    [{M_DIM}]Input: {tool_input[:80]}[/]")
+                    step_logs.append(f"[bold {M}]Tool:[/] {tool_name}    [{M_DIM}]Input: {_shown(tool_input)}[/]")
                 result = Tools.safe_execute(tool_name, tool_input)
+                _note_tool_error(tool_name, result)
                 body = self._render_pipe_table(result)
                 if self._wants_synthesis(user_input):
                     summary = self._synthesize_tool_result(user_input, tool_name, result)
@@ -5215,12 +5245,13 @@ class GridOrchestrator:
                 if skill_name in Tools.skilldocs.skills:
                     tool_name = "skill_load"
                     tool_input = skill_name
-            step_info = f"[bold {M}]Step {turn + 1}:[/] {tool_name}  [{M_DIM}]Input: {tool_input[:80]}[/]"
+            step_info = f"[bold {M}]Step {turn + 1}:[/] {tool_name}  [{M_DIM}]Input: {_shown(tool_input)}[/]"
             if step_logs is not None:
                 step_logs.append(step_info)
             else:
                 console.print(Panel(step_info, border_style=M, padding=(0, 1)))
             result = Tools.safe_execute(tool_name, tool_input)
+            _note_tool_error(tool_name, result)
             if Tools.cancel_token is not None and Tools.cancel_token.is_set():
                 return f"[Cancelled by user]\n{result[:1000]}"
 

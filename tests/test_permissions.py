@@ -57,6 +57,7 @@ class PermissionPolicyTests(unittest.TestCase):
     def test_life_mode_allows_normal_work(self):
         policy = PermissionPolicy({"mode": "life"})
         self.assertTrue(policy.allow("run_command", 'dir "C:\\repo"')[0])
+        self.assertTrue(policy.allow("run_command", "pip list --format=freeze")[0])
         self.assertTrue(policy.allow("run_code", "print('hello')")[0])
         self.assertTrue(policy.allow("email_send", "a@example.com")[0])
         self.assertTrue(policy.allow("write_file", "notes.txt")[0])

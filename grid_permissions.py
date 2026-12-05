@@ -60,9 +60,9 @@ RISK_LABELS = {
 }
 
 DESTRUCTIVE_COMMAND_RE = re.compile(
-    r"(?i)\b(?:del|erase|rd|rmdir|rm|remove-item|clear-disk|format|"
-    r"diskpart|shutdown|restart-computer|stop-computer|reg\s+delete|"
-    r"taskkill|stop-process)\b"
+    r"(?im)(?:^|[&|;]\s*)(?:del|erase|rd|rmdir|rm|remove-item|clear-disk|"
+    r"format|diskpart|shutdown|restart-computer|stop-computer|"
+    r"reg\s+delete|taskkill|stop-process)\b"
 )
 
 DESTRUCTIVE_CODE_RE = re.compile(

@@ -7,6 +7,7 @@ from grid_awake import (
     CancelToken,
     DOMAIN_FALLBACKS,
     DoubleEscapeWatcher,
+    LiveStepLog,
     build_local_context,
 )
 
@@ -312,6 +313,22 @@ class AwakeTests(unittest.TestCase):
         self.assertIsNotNone(life.goal)
         self.assertEqual(life.goal["title"], "Tidy my notes")
 
+    def test_live_step_log_prints_running_tool(self):
+        class Capture:
+            def __init__(self):
+                self.lines = []
+
+            def print(self, *args, **kwargs):
+                self.lines.append(" ".join(str(arg) for arg in args))
+
+        console = Capture()
+        steps = LiveStepLog(console)
+        steps.append("[bold]Tool:[/] web_search  [dim]Input: weather[/]")
+        self.assertEqual(len(steps), 1)
+        self.assertTrue(
+            any("Running tool: web_search" in line for line in console.lines)
+        )
+
     def test_goal_status_marker_is_parsed_and_removed(self):
         runner = AutopilotRunner(
             FakeLife(), FakeOrchestrator(), FakeConsole(), {"mode": "read_only"}
@@ -410,6 +427,15 @@ class AwakeTests(unittest.TestCase):
         self.assertEqual(life.completed, [])
         self.assertEqual(life.paused[0], "g-test")
 
+    def test_tool_error_marker_is_detected(self):
+        runner = AutopilotRunner(
+            FakeLife(), FakeOrchestrator(), FakeConsole(), {"mode": "read_only"}
+        )
+        self.assertTrue(
+            runner._has_tool_error(["[red]Tool error:[/] social: Error (401)"])
+        )
+        self.assertFalse(runner._has_tool_error(["Tool: weather Input: Kathmandu"]))
+
     def test_goal_chooser_avoids_recent_titles(self):
         life = FakeLife(goal=False)
         orchestrator = FakeOrchestrator()
@@ -429,6 +455,11 @@ class AwakeTests(unittest.TestCase):
         self.assertTrue(runner._result_is_weak("Search results:\n1. MCP Market"))
         self.assertTrue(runner._result_is_weak("   "))
         self.assertTrue(runner._result_is_weak("TOOL_CALL: web_search\nINPUT: agenda"))
+        self.assertTrue(
+            runner._result_is_weak(
+                "The weather service keeps returning an error and the data feed is down."
+            )
+        )
         self.assertFalse(runner._result_is_weak("Here is your brief: agenda reviewed."))
         self.assertTrue(runner._has_prompt_leak([
             "Tool: web_search Input: and load procedural skills with "

@@ -86,6 +86,20 @@ class AutoDetectTests(unittest.TestCase):
             )
         )
 
+    def test_parse_tool_call_strips_goal_status(self):
+        self.assertEqual(
+            Tools.parse_tool_call(
+                "TOOL_CALL: list_directory\nINPUT: C:\\repo\n\nGOAL_STATUS: CONTINUE"
+            ),
+            ("list_directory", "C:\\repo"),
+        )
+        self.assertEqual(
+            Tools.parse_tool_call(
+                "TOOL_CALL: social\nINPUT: post general | hello\n\nGOAL_STATUS: DONE"
+            ),
+            ("social", "post general | hello"),
+        )
+
     def test_strip_markdown_for_plain_clients(self):
         clean = strip_markdown(
             "**Projects & Setup:**\n"
