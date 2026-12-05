@@ -292,7 +292,7 @@ Internal notes, diaries and summaries are written under `refs/life/`, which is g
 
 If no persona is set, `/life` asks for a name first. With no active goals it chooses its own next goal; give it a focus with `/life <task>`.
 
-Self-chosen goals avoid relationship, romance and emotional-tone topics unless you raise one during the current life run or set `life.allow_relationship_goals` to `true`. Chat expression is unchanged; this only affects the work agenda.
+Self-chosen goals may include a relationship, romance or emotional-tone topic at most once per day (`life.max_relationship_goals_per_day`, default 1). Set it to `0` or `life.allow_relationship_goals` to `false` to disable those goals entirely. Chat expression is unchanged; this only balances the work agenda.
 
 ### Autopilot
 
@@ -951,7 +951,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **232 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **233 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

@@ -1,5 +1,6 @@
 import time
 import unittest
+from datetime import datetime
 
 from grid_awake import (
     AutopilotRunner,
@@ -464,8 +465,42 @@ class AwakeTests(unittest.TestCase):
         )
         self.assertFalse(runner._has_tool_error(["Tool: weather Input: Kathmandu"]))
 
-    def test_relationship_goals_blocked_by_default(self):
+    def test_relationship_goal_is_allowed_once_per_day(self):
         life = FakeLife(goal=False)
+        life.cfg["max_relationship_goals_per_day"] = 1
+        orchestrator = FakeOrchestrator()
+        orchestrator.backend = FakeBackend("GOAL: Audit relationship tone")
+        runner = AutopilotRunner(
+            life, orchestrator, FakeConsole(), {"mode": "read_only"}
+        )
+        self.assertTrue(runner._relationship_allowed())
+        life.goal = {
+            "id": "g-rel",
+            "title": "Audit relationship tone",
+            "description": "",
+            "goal_type": "once",
+            "created_at": datetime.now(),
+        }
+        self.assertFalse(runner._relationship_allowed())
+
+    def test_relationship_goals_can_be_disabled(self):
+        life = FakeLife(goal=False)
+        life.cfg["allow_relationship_goals"] = False
+        runner = AutopilotRunner(
+            life, FakeOrchestrator(), FakeConsole(), {"mode": "read_only"}
+        )
+        self.assertFalse(runner._relationship_allowed())
+
+    def test_relationship_goal_chooser_falls_back_when_cap_reached(self):
+        life = FakeLife(goal=False)
+        life.cfg["max_relationship_goals_per_day"] = 1
+        life.goal = {
+            "id": "g-rel",
+            "title": "Audit relationship tone",
+            "description": "",
+            "goal_type": "once",
+            "created_at": datetime.now(),
+        }
         orchestrator = FakeOrchestrator()
         orchestrator.backend = FakeBackend("GOAL: Audit relationship tone")
         runner = AutopilotRunner(
@@ -474,29 +509,6 @@ class AwakeTests(unittest.TestCase):
         self.assertTrue(runner._propose_goal())
         self.assertNotIn("relationship", life.goal["title"].lower())
         self.assertIn(life.goal["title"], DOMAIN_FALLBACKS.values())
-
-    def test_relationship_goals_allowed_with_config(self):
-        life = FakeLife(goal=False)
-        life.cfg["allow_relationship_goals"] = True
-        orchestrator = FakeOrchestrator()
-        orchestrator.backend = FakeBackend("GOAL: Audit relationship tone")
-        runner = AutopilotRunner(
-            life, orchestrator, FakeConsole(), {"mode": "read_only"}
-        )
-        self.assertTrue(runner._propose_goal())
-        self.assertIn("relationship", life.goal["title"].lower())
-
-    def test_relationship_goals_allowed_after_user_mention(self):
-        life = FakeLife(goal=False)
-        orchestrator = FakeOrchestrator()
-        orchestrator.backend = FakeBackend("GOAL: Audit relationship tone")
-        runner = AutopilotRunner(
-            life, orchestrator, FakeConsole(), {"mode": "read_only"}
-        )
-        runner.followups = ["I love you, Tina"]
-        self.assertTrue(runner._relationship_allowed())
-        self.assertTrue(runner._propose_goal())
-        self.assertIn("relationship", life.goal["title"].lower())
 
     def test_goal_chooser_avoids_recent_titles(self):
         life = FakeLife(goal=False)

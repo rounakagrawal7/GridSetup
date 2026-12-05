@@ -46,11 +46,14 @@
   retries tool errors instead of pausing immediately, and rejects answers that
   say "couldn't", "not available" or "do not have access", or claim a code/file
   change without a write or memory tool.
-- Self-chosen life goals skip relationship/romance topics unless the user raises
-  one during the current run or `life.allow_relationship_goals` is true. Time/log
-  audits must cross-check current time, `CURRENT_TIMESTAMP`, min/max timestamps
-  and recent row counts before calling data compromised. Windows context now
-  recommends `dir`/PowerShell over Unix commands.
+- Self-chosen life goals may include a relationship/romance topic at most once
+  per day (`max_relationship_goals_per_day`, default 1); set it to 0 or
+  `allow_relationship_goals` false to disable. Time/log audits must cross-check
+  current time, `CURRENT_TIMESTAMP`, min/max timestamps and recent row counts
+  before calling data compromised. Windows context now recommends
+  `dir`/PowerShell over Unix commands.
+- Weather uses Open-Meteo as a fallback when wttr.in is unavailable; the live
+  weather tool itself was not broken, the earlier failures were upstream.
 - Removed `/life awake`, `/life tick` and `/life wake`; `/life` is the single
   autopilot.
 

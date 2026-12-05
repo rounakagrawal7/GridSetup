@@ -14,7 +14,7 @@ import re
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -106,12 +106,6 @@ STALE_RESULT_MARKERS = (
 ACTION_CLAIM_RE = re.compile(
     r"\b(?:i (?:have )?(?:updated|changed|fixed|implemented|modified|edited|"
     r"saved|stored|wrote|created))\b",
-    re.IGNORECASE,
-)
-
-RELATIONSHIP_RE = re.compile(
-    r"\b(?:girlfriend|boyfriend|romance|romantic|relationship|love|"
-    r"affection|emotional|bond|partner|marriage|feelings?)\b",
     re.IGNORECASE,
 )
 
@@ -659,6 +653,12 @@ def build_self_goal_prompt(
             "Focus on concrete system, tool, user-context, social, DNA or "
             "skill work.\n"
         )
+    else:
+        relationship_block = (
+            "\nA relationship, romance or emotional-tone goal is allowed "
+            "rarely: at most one per day. Prefer concrete work; do not make it "
+            "the default.\n"
+        )
     return (
         f"You are {name}, a persistent agent with your own clock and agenda. "
         "You have no active goal right now. Choose ONE small, concrete, safe, "
@@ -849,7 +849,10 @@ class AutopilotRunner(AwakeRunner):
         self.ask_when_idle = bool(cfg.get("autopilot_ask_when_idle", False))
         self.checkin_prompts = bool(cfg.get("autopilot_checkin_prompts", False))
         self.allow_relationship_goals = bool(
-            cfg.get("allow_relationship_goals", False)
+            cfg.get("allow_relationship_goals", True)
+        )
+        self.max_relationship_goals = max(
+            0, int(cfg.get("max_relationship_goals_per_day", 1))
         )
         self.max_self_goals = max(0, int(cfg.get("max_self_goals_per_day", 24)))
         self.followups: list[str] = []
@@ -1076,14 +1079,41 @@ class AutopilotRunner(AwakeRunner):
         return not (self.last_tools & WRITE_TOOLS)
 
     def _relationship_allowed(self) -> bool:
-        if self.allow_relationship_goals:
-            return True
-        # Only a relationship mention in the current run unlocks these goals.
-        # Old chat history should not pull the work agenda back into romance.
-        for note in self.followups[-5:]:
-            if RELATIONSHIP_RE.search(str(note)):
-                return True
-        return False
+        if not self.allow_relationship_goals or self.max_relationship_goals <= 0:
+            return False
+        return self._relationship_goal_count() < self.max_relationship_goals
+
+    def _relationship_goal_count(self) -> int:
+        """Count relationship goals created in the last 24 hours."""
+        now_fn = getattr(self.life, "now_fn", datetime.now)
+        try:
+            now = now_fn()
+        except Exception:
+            now = datetime.now()
+        cutoff = now - timedelta(hours=24)
+        count = 0
+        lister = getattr(self.life, "list_goals", None)
+        if callable(lister):
+            for status in ("active", "done", "paused"):
+                try:
+                    goals = lister(status)
+                except Exception:
+                    continue
+                for goal in goals:
+                    title = (goal or {}).get("title") or ""
+                    created = (goal or {}).get("created_at")
+                    if not RELATIONSHIP_GOAL_RE.search(title) or not created:
+                        continue
+                    try:
+                        if created >= cutoff:
+                            count += 1
+                    except TypeError:
+                        continue
+        recent = sum(
+            1 for title in self.recent_goals
+            if RELATIONSHIP_GOAL_RE.search(title or "")
+        )
+        return max(count, recent)
 
     def _add_directive(self, text: str) -> None:
         text = (text or "").strip()

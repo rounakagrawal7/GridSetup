@@ -117,6 +117,35 @@ except ImportError:
 
 MEMORY_FILE = "memory.md"
 LIFE_NOTES_DIR = "refs/life"
+
+_WMO_CODES = {
+    0: "Clear sky",
+    1: "Mainly clear",
+    2: "Partly cloudy",
+    3: "Overcast",
+    45: "Fog",
+    48: "Depositing rime fog",
+    51: "Light drizzle",
+    53: "Moderate drizzle",
+    55: "Dense drizzle",
+    61: "Slight rain",
+    63: "Moderate rain",
+    65: "Heavy rain",
+    66: "Light freezing rain",
+    67: "Heavy freezing rain",
+    71: "Slight snow",
+    73: "Moderate snow",
+    75: "Heavy snow",
+    77: "Snow grains",
+    80: "Slight rain showers",
+    81: "Moderate rain showers",
+    82: "Violent rain showers",
+    85: "Slight snow showers",
+    86: "Heavy snow showers",
+    95: "Thunderstorm",
+    96: "Thunderstorm with slight hail",
+    99: "Thunderstorm with heavy hail",
+}
 CONFIG_FILE = "config.json"
 OLLAMA_PORT = 11434
 OLLAMA_NUM_CTX = 16384
@@ -2892,6 +2921,55 @@ Comment Data:
             return f"Error: {e}"
 
     @staticmethod
+    def _weather_open_meteo(location: str) -> Optional[str]:
+        """Fallback weather source when wttr.in is unreachable."""
+        try:
+            geo = _requests.get(
+                "https://geocoding-api.open-meteo.com/v1/search",
+                params={
+                    "name": location,
+                    "count": 1,
+                    "language": "en",
+                    "format": "json",
+                },
+                timeout=10,
+            )
+            if geo.status_code != 200:
+                return None
+            results = (geo.json() or {}).get("results") or []
+            if not results:
+                return None
+            place = results[0]
+            forecast = _requests.get(
+                "https://api.open-meteo.com/v1/forecast",
+                params={
+                    "latitude": place.get("latitude"),
+                    "longitude": place.get("longitude"),
+                    "current": (
+                        "temperature_2m,relative_humidity_2m,precipitation,"
+                        "weather_code,wind_speed_10m"
+                    ),
+                    "timezone": "auto",
+                },
+                timeout=10,
+            )
+            if forecast.status_code != 200:
+                return None
+            current = (forecast.json() or {}).get("current") or {}
+            code = int(current.get("weather_code", -1))
+            name = place.get("name") or location
+            return (
+                f"Weather for {name}:\n"
+                f"  Condition: {_WMO_CODES.get(code, 'Unknown')}\n"
+                f"  Temp: {current.get('temperature_2m', '?')}\u00b0C\n"
+                f"  Humidity: {current.get('relative_humidity_2m', '?')}%\n"
+                f"  Wind: {current.get('wind_speed_10m', '?')} km/h\n"
+                f"  Precipitation: {current.get('precipitation', '?')} mm"
+            )
+        except Exception:
+            return None
+
+    @staticmethod
     def _weather(location: str) -> str:
         location = location.strip()
         if not location:
@@ -2905,10 +2983,19 @@ Comment Data:
                 parts = resp.text.strip().split("|")
                 labels = ["Condition", "Temp", "Humidity", "Wind", "Precipitation"]
                 return f"Weather for {location}:\n" + "\n".join(f"  {l}: {p.strip()}" for l, p in zip(labels, parts))
+            fallback = Tools._weather_open_meteo(location)
+            if fallback:
+                return fallback
             return f"Weather data not available for '{location}'."
         except _requests.exceptions.ConnectionError:
+            fallback = Tools._weather_open_meteo(location)
+            if fallback:
+                return fallback
             return "Error: Cannot reach wttr.in. Check your internet connection."
         except Exception as e:
+            fallback = Tools._weather_open_meteo(location)
+            if fallback:
+                return fallback
             return f"Error: {e}"
 
     @staticmethod
