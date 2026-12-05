@@ -2073,6 +2073,35 @@ private fun DnaRoomScreen(
         }
     }
 
+    fun askGap(message: DnaMessage) {
+        val id = room?.id ?: return
+        if (busy || message.gapCorrelation.isBlank()) return
+        busy = true
+        error = ""
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                postDnaGap(
+                    baseUrl,
+                    token,
+                    id,
+                    message.gapTrigger,
+                    message.gapEvidence,
+                    message.gapRequest,
+                    true,
+                )
+            }
+            if (ok) {
+                val payload = withContext(Dispatchers.IO) {
+                    fetchDnaRoom(baseUrl, token, id, messages.lastOrNull()?.id ?: 0)
+                }
+                if (payload != null) ingest(payload)
+            } else {
+                error = "Could not ask OpenCode about this gap."
+            }
+            busy = false
+        }
+    }
+
     fun decideProposal(proposalId: String, approve: Boolean) {
         if (proposalId.isBlank() || busy) return
         busy = true
@@ -2191,6 +2220,7 @@ private fun DnaRoomScreen(
                             onDecision = { proposalId, approve ->
                                 decideProposal(proposalId, approve)
                             },
+                            onGapAsk = { gap -> askGap(gap) },
                         )
                     }
                 }
@@ -2255,6 +2285,7 @@ private fun DnaMessageCard(
     message: DnaMessage,
     canDecide: Boolean,
     onDecision: (String, Boolean) -> Unit,
+    onGapAsk: (DnaMessage) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val senderColor = when (message.sender) {
@@ -2306,6 +2337,30 @@ private fun DnaMessageCard(
                     lineHeight = 17.sp,
                     modifier = Modifier.padding(end = 6.dp),
                 )
+                if (message.kind == "gap") {
+                    HorizontalDivider(
+                        color = Panel,
+                        modifier = Modifier.padding(vertical = 7.dp),
+                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "gap ${message.gapCorrelation}" +
+                                if (message.gapAuto) " · auto" else "",
+                            color = Muted,
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        TextButton(
+                            onClick = { onGapAsk(message) },
+                        ) {
+                            Text("Ask OpenCode", color = Warning, fontSize = 10.sp)
+                        }
+                    }
+                }
                 if (message.kind == "proposal" && message.proposalId.isNotBlank()) {
                     HorizontalDivider(
                         color = Panel,
@@ -4128,6 +4183,11 @@ private data class DnaMessage(
     val proposalPreview: String = "",
     val proposalTestsOutput: String = "",
     val proposalRepaired: Boolean = false,
+    val gapTrigger: String = "",
+    val gapEvidence: String = "",
+    val gapRequest: String = "",
+    val gapCorrelation: String = "",
+    val gapAuto: Boolean = false,
 )
 
 private data class DnaRoomPayload(
@@ -4209,6 +4269,11 @@ private fun dnaMessageFrom(element: JsonElement?): DnaMessage? {
         proposalPreview = meta?.get("preview")?.jsonPrimitive?.contentOrNull ?: "",
         proposalTestsOutput = meta?.get("tests_output")?.jsonPrimitive?.contentOrNull ?: "",
         proposalRepaired = (meta?.get("attempts")?.jsonPrimitive?.intOrNull ?: 1) > 1,
+        gapTrigger = meta?.get("trigger")?.jsonPrimitive?.contentOrNull ?: "",
+        gapEvidence = meta?.get("evidence")?.jsonPrimitive?.contentOrNull ?: "",
+        gapRequest = meta?.get("request")?.jsonPrimitive?.contentOrNull ?: "",
+        gapCorrelation = meta?.get("correlation")?.jsonPrimitive?.contentOrNull ?: "",
+        gapAuto = meta?.get("auto")?.jsonPrimitive?.booleanOrNull ?: false,
     )
 }
 
@@ -4275,6 +4340,30 @@ private fun postDnaAsk(
     val body = buildJsonObject { put("prompt", prompt) }.toString()
     return dnaHttpJson(
         "$baseUrl/api/v1/dna/rooms/$roomId/ask",
+        token,
+        "POST",
+        body,
+    ) != null
+}
+
+private fun postDnaGap(
+    baseUrl: String,
+    token: String,
+    roomId: String,
+    trigger: String,
+    evidence: String,
+    request: String,
+    wake: Boolean = true,
+): Boolean {
+    val body = buildJsonObject {
+        put("trigger", trigger)
+        put("evidence", evidence)
+        put("request", request)
+        put("auto", false)
+        put("wake", wake)
+    }.toString()
+    return dnaHttpJson(
+        "$baseUrl/api/v1/dna/rooms/$roomId/gap",
         token,
         "POST",
         body,

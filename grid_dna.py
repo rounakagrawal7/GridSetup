@@ -23,6 +23,8 @@ KINDS = {
     "chat",
     "question",
     "answer",
+    "gap",
+    "request",
     "proposal",
     "verification",
     "approval",

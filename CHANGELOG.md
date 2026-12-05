@@ -46,6 +46,11 @@
   preview and test output. The builder gets one repair pass when validation
   fails; the `release-checklist` test repaired itself and the reject path was
   verified without applying a skill.
+- DNA capability gaps: GRID can post a visible gap (`dna_cli gap` or after
+  repeated life pauses); the host wakes OpenCode with the gap context, and a
+  `PROPOSE:` reply starts a staged proposal. Gap messages, replies and proposals
+  all stay in the room; approval remains human. Budgets are configurable
+  (`auto_gaps`, `gap_per_hour`, `gap_per_day`, `gap_cooldown_seconds`).
 - Life autopilot falls back to a concrete goal after two empty self-proposals,
   retries tool errors instead of pausing immediately, and rejects answers that
   say "couldn't", "not available" or "do not have access", or claim a code/file

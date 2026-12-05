@@ -14,6 +14,7 @@ Security:
 from __future__ import annotations
 
 import hmac
+import hashlib
 import json
 import os
 import re
@@ -440,6 +441,15 @@ class GridAPIServer:
         self._dna_proposals: set = set()
         self._dna_proposal_lock = threading.Lock()
         self._dna_proposal_times: Dict[str, List[float]] = {}
+        self.dna_auto_gaps = bool(dna_cfg.get("auto_gaps", False))
+        self.dna_gap_per_hour = max(1, int(dna_cfg.get("gap_per_hour", 3)))
+        self.dna_gap_per_day = max(0, int(dna_cfg.get("gap_per_day", 10)))
+        self.dna_gap_cooldown = max(30, int(dna_cfg.get("gap_cooldown_seconds", 300)))
+        self._dna_gap_lock = threading.Lock()
+        self._dna_gap_last: Dict[str, float] = {}
+        self._dna_gap_times: Dict[str, List[float]] = {}
+        self._dna_gap_day: Dict[str, List[float]] = {}
+        self._dna_gap_keys: Dict[str, float] = {}
         if self.dna_wake_enabled:
             self.dna.add_listener(self._on_dna_message)
         self.refs_dir = Path(refs_dir) if refs_dir else REFS_REA
@@ -676,14 +686,14 @@ class GridAPIServer:
             return
         self._wake_opencode(room_id)
 
-    def _wake_opencode(self, room_id: str) -> None:
+    def _wake_opencode(self, room_id: str, prompt: str = "") -> bool:
         now = time.time()
         with self._dna_wake_lock:
             if room_id in self._dna_wake_rooms:
-                return
+                return False
             last = self._dna_wake_last.get(room_id, 0)
             if now - last < DNA_WAKE_COOLDOWN_SECONDS:
-                return
+                return False
             times = [
                 value
                 for value in self._dna_wake_times.get(room_id, [])
@@ -700,7 +710,7 @@ class GridAPIServer:
                     )
                 except Exception:
                     pass
-                return
+                return False
             times.append(now)
             self._dna_wake_times[room_id] = times
             self._dna_wake_last[room_id] = now
@@ -711,10 +721,11 @@ class GridAPIServer:
             pass
         threading.Thread(
             target=self._opencode_wake_worker,
-            args=(room_id,),
+            args=(room_id, prompt),
             name=f"grid-dna-opencode-{room_id}",
             daemon=True,
         ).start()
+        return True
 
     def _opencode_command(
         self,
@@ -781,27 +792,31 @@ class GridAPIServer:
             grid_busy = room_id in self._dna_asks
         with self._dna_wake_lock:
             opencode_busy = room_id in self._dna_wake_rooms
-        if not grid_busy and not opencode_busy:
+        with self._dna_proposal_lock:
+            proposal_busy = room_id in self._dna_proposals
+        if not grid_busy and not opencode_busy and not proposal_busy:
             try:
                 self.dna.set_status(room_id, "idle")
             except Exception:
                 pass
 
-    def _opencode_wake_worker(self, room_id: str) -> None:
+    def _opencode_wake_worker(self, room_id: str, prompt: str = "") -> None:
         try:
             _room, messages = self.dna.get_room(room_id, 0)
-            latest = next(
-                (
-                    message
-                    for message in reversed(messages)
-                    if message.get("sender") == "user"
-                    and message.get("kind") in ("chat", "question")
-                ),
-                None,
-            )
-            prompt = str((latest or {}).get("content") or "").strip()
             if not prompt:
-                raise RuntimeError("no user message to answer")
+                latest = next(
+                    (
+                        message
+                        for message in reversed(messages)
+                        if message.get("sender") in ("user", "grid")
+                        and message.get("kind") in ("chat", "question")
+                    ),
+                    None,
+                )
+                prompt = str((latest or {}).get("content") or "").strip()
+            prompt = prompt.strip()
+            if not prompt:
+                raise RuntimeError("no room message to answer")
             completed = subprocess.run(
                 self._opencode_command(room_id, prompt),
                 cwd=str(HERE),
@@ -820,6 +835,24 @@ class GridAPIServer:
             if callable(cleaner):
                 reply = cleaner(reply)
             self.dna.add_message(room_id, "opencode", "answer", reply)
+            propose = re.search(
+                r"(?im)^\s*PROPOSE:\s*(.+)$", reply
+            )
+            if propose:
+                request = propose.group(1).strip()[:1000]
+                if request:
+                    code, payload = self._dna_propose(
+                        room_id, {"request": request}, post_user=False
+                    )
+                    if code not in (200, 202):
+                        self.dna.add_message(
+                            room_id,
+                            "system",
+                            "status",
+                            "OpenCode proposed a skill, but GRID could not "
+                            "start it: "
+                            + str(payload.get("error") or "unknown error"),
+                        )
         except Exception as exc:
             try:
                 self.dna.add_message(
@@ -834,6 +867,110 @@ class GridAPIServer:
             with self._dna_wake_lock:
                 self._dna_wake_rooms.discard(room_id)
             self._set_idle_if_free(room_id)
+
+    def _dna_gap(
+        self,
+        room_id: str,
+        body: Dict[str, Any],
+    ) -> Tuple[int, Dict[str, Any]]:
+        trigger = str(body.get("trigger") or "").strip()[:240]
+        evidence = str(body.get("evidence") or "").strip()[:4000]
+        request = str(body.get("request") or "").strip()[:2000]
+        auto = bool(body.get("auto", False))
+        wake = bool(body.get("wake", True))
+        if not trigger or not request:
+            return 400, {
+                "ok": False,
+                "error": "trigger and request are required",
+            }
+        if auto and not self.dna_auto_gaps:
+            return 200, {"ok": True, "skipped": "dna.auto_gaps is disabled"}
+        try:
+            self.dna.get_room(room_id, 0)
+        except DnaNotFound as exc:
+            return 404, {"ok": False, "error": str(exc)}
+        except DnaError as exc:
+            return 400, {"ok": False, "error": str(exc)}
+
+        now = time.time()
+        key = hashlib.sha256(
+            f"{room_id}\n{trigger}\n{evidence}\n{request}".lower().encode("utf-8")
+        ).hexdigest()[:16]
+        with self._dna_gap_lock:
+            last = self._dna_gap_keys.get(key, 0)
+            if now - last < self.dna_gap_cooldown:
+                return 200, {
+                    "ok": True,
+                    "skipped": "duplicate gap within cooldown",
+                    "correlation": key,
+                }
+            hourly = [
+                value
+                for value in self._dna_gap_times.get(room_id, [])
+                if now - value < 3600
+            ]
+            if len(hourly) >= self.dna_gap_per_hour:
+                self._dna_gap_times[room_id] = hourly
+                return 200, {
+                    "ok": True,
+                    "skipped": "hourly gap budget reached",
+                }
+            daily = [
+                value
+                for value in self._dna_gap_day.get(room_id, [])
+                if now - value < 86400
+            ]
+            if self.dna_gap_per_day and len(daily) >= self.dna_gap_per_day:
+                self._dna_gap_day[room_id] = daily
+                return 200, {
+                    "ok": True,
+                    "skipped": "daily gap budget reached",
+                }
+            hourly.append(now)
+            daily.append(now)
+            self._dna_gap_times[room_id] = hourly
+            self._dna_gap_day[room_id] = daily
+            self._dna_gap_keys[key] = now
+
+        content = (
+            f"CAPABILITY GAP\nTrigger: {trigger}\n"
+            f"Evidence:\n{evidence or '(none supplied)'}\n\n"
+            f"Request: {request}"
+        )
+        message = self.dna.add_message(
+            room_id,
+            "grid",
+            "gap",
+            content,
+            {
+                "trigger": trigger,
+                "evidence": evidence,
+                "request": request,
+                "correlation": key,
+                "auto": auto,
+            },
+        )
+        woke = False
+        if wake and self.dna_wake_enabled:
+            prompt = (
+                "GRID detected a capability gap in this DNA room.\n"
+                f"Trigger: {trigger}\n"
+                f"Evidence:\n{evidence or '(none supplied)'}\n"
+                f"Request: {request}\n\n"
+                "Answer in plain text. If an existing tool or skill covers "
+                "it, say which. If a new skill is needed, include exactly "
+                "one line:\n"
+                "PROPOSE: <short skill request>\n"
+                "Do not edit files and do not claim changes. The human "
+                "approves any proposal."
+            )
+            woke = self._wake_opencode(room_id, prompt)
+        return 202 if woke else 200, {
+            "ok": True,
+            "message_id": message.get("id"),
+            "correlation": key,
+            "woke": woke,
+        }
 
     def _dna_propose(
         self,
@@ -2327,6 +2464,13 @@ class GridAPIServer:
                     return
                 if path.startswith("/api/v1/dna/rooms/"):
                     rest = unquote(path[len("/api/v1/dna/rooms/"):])
+                    if rest.endswith("/gap"):
+                        room_id = rest[: -len("/gap")]
+                        code, payload = server._dna_gap(
+                            room_id, self._read_json()
+                        )
+                        server._json(self, code, payload)
+                        return
                     if rest.endswith("/propose"):
                         room_id = rest[: -len("/propose")]
                         code, payload = server._dna_propose(

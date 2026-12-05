@@ -879,6 +879,7 @@ class AutopilotRunner(AwakeRunner):
         self.domain_index = 0
         self.directives: list[str] = []
         self.idle_misses = 0
+        self.gap_reported: set[str] = set()
 
     # -- user interaction -----------------------------------------------
 
@@ -1175,6 +1176,65 @@ class AutopilotRunner(AwakeRunner):
                 add(title, body[:1200])
             except Exception:
                 pass
+        except Exception:
+            pass
+
+    def _report_gap(
+        self,
+        goal: Dict[str, Any],
+        reason: str,
+        evidence: str,
+    ) -> None:
+        """Post a capability gap to the DNA room when the host is available."""
+        key = str(goal.get("id") or goal.get("title") or "").strip()
+        if not key or key in self.gap_reported:
+            return
+        try:
+            import requests
+
+            base_dir = Path(__file__).resolve().parent
+            config = _read_json(base_dir / "config.json", {})
+            config = config if isinstance(config, dict) else {}
+            dna = config.get("dna") or {}
+            if not isinstance(dna, dict) or not dna.get("auto_gaps", False):
+                return
+            url = str(dna.get("gap_url") or "http://127.0.0.1:8771").rstrip("/")
+            token = (base_dir / "run" / "api_token").read_text(
+                encoding="utf-8"
+            ).strip()
+            headers = {"Authorization": f"Bearer {token}"}
+            room = str(dna.get("gap_room") or "").strip()
+            if not room:
+                listing = requests.get(
+                    f"{url}/api/v1/dna/rooms",
+                    headers=headers,
+                    timeout=5,
+                )
+                if listing.status_code != 200:
+                    return
+                rooms = (listing.json() or {}).get("rooms") or []
+                if not rooms:
+                    return
+                room = str(rooms[0].get("id") or "").strip()
+            if not room:
+                return
+            self.gap_reported.add(key)
+            requests.post(
+                f"{url}/api/v1/dna/rooms/{room}/gap",
+                headers=headers,
+                json={
+                    "trigger": f"Life goal paused: {goal.get('title') or key}",
+                    "evidence": (reason or evidence)[:2000],
+                    "request": (
+                        "GRID needs a reliable way to complete this goal. "
+                        "Diagnose the gap and propose a small skill if one "
+                        "is needed."
+                    ),
+                    "auto": True,
+                    "wake": True,
+                },
+                timeout=5,
+            )
         except Exception:
             pass
 
@@ -1611,6 +1671,7 @@ class AutopilotRunner(AwakeRunner):
                     padding=(0, 1),
                 ))
                 self._write_diary(goal, "paused", reason)
+                self._report_gap(goal, reason, response[:2000])
                 self._wait(self.interval)
                 continue
 
@@ -1648,6 +1709,7 @@ class AutopilotRunner(AwakeRunner):
                             padding=(0, 1),
                         ))
                         self._write_diary(goal, "paused", reason)
+                        self._report_gap(goal, reason, response[:2000])
                     else:
                         note = (
                             "A tool failed; I'll retry this goal."

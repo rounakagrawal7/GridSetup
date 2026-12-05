@@ -4,7 +4,12 @@
   "model": "gemma4:e2b",
   "dna": {
     "wake": true,
-    "opencode_model": ""
+    "opencode_model": "",
+    "auto_gaps": false,
+    "gap_per_hour": 3,
+    "gap_per_day": 10,
+    "gap_cooldown_seconds": 300,
+    "gap_room": ""
   },
   "openai_api_key": "",
   "openrouter_api_key": "",

@@ -124,6 +124,8 @@ def main() -> int:
             "chat",
             "question",
             "answer",
+            "gap",
+            "request",
             "proposal",
             "verification",
             "approval",
@@ -140,6 +142,14 @@ def main() -> int:
     propose = sub.add_parser("propose", help="build a Level 2 skill proposal")
     propose.add_argument("--room", required=True)
     propose.add_argument("--request", default="", help="skill request; stdin if omitted")
+
+    gap = sub.add_parser("gap", help="post a capability gap and wake OpenCode")
+    gap.add_argument("--room", required=True)
+    gap.add_argument("--trigger", required=True)
+    gap.add_argument("--evidence", default="")
+    gap.add_argument("--request", required=True)
+    gap.add_argument("--auto", action="store_true")
+    gap.add_argument("--no-wake", action="store_true")
 
     approve = sub.add_parser("approve", help="approve and apply a proposal")
     approve.add_argument("--proposal", required=True)
@@ -254,6 +264,29 @@ def main() -> int:
             {"request": request},
         )
         print(payload.get("proposal_id", ""))
+        return 0
+
+    if args.command == "gap":
+        payload = _request(
+            "POST",
+            f"/api/v1/dna/rooms/{args.room}/gap",
+            base_url,
+            token,
+            {
+                "trigger": args.trigger,
+                "evidence": args.evidence or sys.stdin.read(),
+                "request": args.request,
+                "auto": args.auto,
+                "wake": not args.no_wake,
+            },
+        )
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(
+                payload.get("correlation", "")
+                + (" woke" if payload.get("woke") else " queued")
+            )
         return 0
 
     if args.command in ("approve", "reject"):
