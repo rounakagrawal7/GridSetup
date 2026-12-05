@@ -18,11 +18,23 @@ The levels are:
 - Level 2: skill adoption. Propose a skill package (SKILL.md, tests, optional tool .py), review and test it, then adopt it after human approval and write a generation record. Do not edit GRID core code.
 - Level 3: core code changes in a worktree with tests and explicit human approval. Out of scope for this room.
 
-When GRID posts a CAPABILITY GAP, answer in plain text:
+When GRID posts a CAPABILITY GAP, use the structured fields:
 
-1. A short diagnosis of the gap.
-2. Whether an existing tool or skill already covers it.
-3. If a new skill is needed, include exactly one line:
+- Task
+- Expected
+- Actual
+- Tool/command
+- Attempts
+- Evidence
+- Suggested help
+
+If Task, Expected, Actual or Suggested help is missing, ask for the missing fields in plain text and do not propose a skill.
+
+If the report is complete:
+
+1. Give a short diagnosis of the gap.
+2. Say whether an existing tool or skill already covers it.
+3. If a new reusable skill is needed, include exactly one line:
    PROPOSE: <short skill request>
 
 Do not include PROPOSE unless a new reusable skill is the right fix. The builder agent prepares the package; the human approves it.

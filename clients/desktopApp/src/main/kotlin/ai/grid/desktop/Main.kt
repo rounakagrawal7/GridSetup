@@ -2084,9 +2084,13 @@ private fun DnaRoomScreen(
                     baseUrl,
                     token,
                     id,
-                    message.gapTrigger,
-                    message.gapEvidence,
-                    message.gapRequest,
+                    message.gapTask,
+                    message.gapExpected,
+                    message.gapActual,
+                    message.gapTool,
+                    message.gapAttempts,
+                    message.gapActual,
+                    message.gapSuggested,
                     true,
                 )
             }
@@ -2346,10 +2350,12 @@ private fun DnaMessageCard(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val gapLabel = "gap ${message.gapCorrelation} · " +
+                            (if (message.gapComplete) "complete" else "incomplete") +
+                            (if (message.gapAuto) " · auto" else "")
                         Text(
-                            "gap ${message.gapCorrelation}" +
-                                if (message.gapAuto) " · auto" else "",
-                            color = Muted,
+                            gapLabel,
+                            color = if (message.gapComplete) Muted else Warning,
                             fontSize = 9.sp,
                             fontFamily = FontFamily.Monospace,
                         )
@@ -4183,9 +4189,13 @@ private data class DnaMessage(
     val proposalPreview: String = "",
     val proposalTestsOutput: String = "",
     val proposalRepaired: Boolean = false,
-    val gapTrigger: String = "",
-    val gapEvidence: String = "",
-    val gapRequest: String = "",
+    val gapTask: String = "",
+    val gapExpected: String = "",
+    val gapActual: String = "",
+    val gapTool: String = "",
+    val gapAttempts: Int = 0,
+    val gapSuggested: String = "",
+    val gapComplete: Boolean = false,
     val gapCorrelation: String = "",
     val gapAuto: Boolean = false,
 )
@@ -4250,6 +4260,18 @@ private fun dnaMessageFrom(element: JsonElement?): DnaMessage? {
     val fileList = meta?.get("file_list")?.jsonArray
         ?.mapNotNull { it.jsonPrimitive.contentOrNull }
         ?: emptyList()
+    val gapTask = meta?.get("task")?.jsonPrimitive?.contentOrNull
+        ?: meta?.get("trigger")?.jsonPrimitive?.contentOrNull
+        ?: ""
+    val gapExpected = meta?.get("expected")?.jsonPrimitive?.contentOrNull ?: ""
+    val gapActual = meta?.get("actual")?.jsonPrimitive?.contentOrNull
+        ?: meta?.get("evidence")?.jsonPrimitive?.contentOrNull
+        ?: ""
+    val gapSuggested = meta?.get("suggested_help")?.jsonPrimitive?.contentOrNull
+        ?: meta?.get("request")?.jsonPrimitive?.contentOrNull
+        ?: ""
+    val gapComplete = meta?.get("complete")?.jsonPrimitive?.booleanOrNull
+        ?: (gapExpected.isNotBlank() && gapActual.isNotBlank() && gapSuggested.isNotBlank())
     return DnaMessage(
         id = id,
         sender = item["sender"]?.jsonPrimitive?.contentOrNull ?: "system",
@@ -4269,9 +4291,13 @@ private fun dnaMessageFrom(element: JsonElement?): DnaMessage? {
         proposalPreview = meta?.get("preview")?.jsonPrimitive?.contentOrNull ?: "",
         proposalTestsOutput = meta?.get("tests_output")?.jsonPrimitive?.contentOrNull ?: "",
         proposalRepaired = (meta?.get("attempts")?.jsonPrimitive?.intOrNull ?: 1) > 1,
-        gapTrigger = meta?.get("trigger")?.jsonPrimitive?.contentOrNull ?: "",
-        gapEvidence = meta?.get("evidence")?.jsonPrimitive?.contentOrNull ?: "",
-        gapRequest = meta?.get("request")?.jsonPrimitive?.contentOrNull ?: "",
+        gapTask = gapTask,
+        gapExpected = gapExpected,
+        gapActual = gapActual,
+        gapTool = meta?.get("tool")?.jsonPrimitive?.contentOrNull ?: "",
+        gapAttempts = meta?.get("attempts")?.jsonPrimitive?.intOrNull ?: 0,
+        gapSuggested = gapSuggested,
+        gapComplete = gapComplete,
         gapCorrelation = meta?.get("correlation")?.jsonPrimitive?.contentOrNull ?: "",
         gapAuto = meta?.get("auto")?.jsonPrimitive?.booleanOrNull ?: false,
     )
@@ -4350,15 +4376,23 @@ private fun postDnaGap(
     baseUrl: String,
     token: String,
     roomId: String,
-    trigger: String,
+    task: String,
+    expected: String,
+    actual: String,
+    tool: String,
+    attempts: Int,
     evidence: String,
-    request: String,
+    suggestedHelp: String,
     wake: Boolean = true,
 ): Boolean {
     val body = buildJsonObject {
-        put("trigger", trigger)
+        put("task", task)
+        put("expected", expected)
+        put("actual", actual)
+        put("tool", tool)
+        put("attempts", attempts)
         put("evidence", evidence)
-        put("request", request)
+        put("suggested_help", suggestedHelp)
         put("auto", false)
         put("wake", wake)
     }.toString()

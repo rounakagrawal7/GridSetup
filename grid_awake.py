@@ -1219,16 +1219,23 @@ class AutopilotRunner(AwakeRunner):
             if not room:
                 return
             self.gap_reported.add(key)
+            tools = ", ".join(sorted(self.last_tools)) or "(not supplied)"
+            attempts = self.goal_attempts.get(str(goal.get("id") or ""), 0)
+            if not attempts and "repeated" in (reason or "").lower():
+                attempts = 3
             requests.post(
                 f"{url}/api/v1/dna/rooms/{room}/gap",
                 headers=headers,
                 json={
-                    "trigger": f"Life goal paused: {goal.get('title') or key}",
+                    "task": f"Life goal: {goal.get('title') or key}",
+                    "expected": "A verified result that completes the goal.",
+                    "actual": (reason or evidence)[:2000],
+                    "tool": tools,
+                    "attempts": attempts,
                     "evidence": (reason or evidence)[:2000],
-                    "request": (
-                        "GRID needs a reliable way to complete this goal. "
-                        "Diagnose the gap and propose a small skill if one "
-                        "is needed."
+                    "suggested_help": (
+                        "Diagnose whether this is a missing skill, a "
+                        "prompt/config issue, or a model limitation."
                     ),
                     "auto": True,
                     "wake": True,

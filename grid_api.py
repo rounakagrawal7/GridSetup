@@ -873,15 +873,26 @@ class GridAPIServer:
         room_id: str,
         body: Dict[str, Any],
     ) -> Tuple[int, Dict[str, Any]]:
-        trigger = str(body.get("trigger") or "").strip()[:240]
-        evidence = str(body.get("evidence") or "").strip()[:4000]
-        request = str(body.get("request") or "").strip()[:2000]
+        task = str(body.get("task") or body.get("trigger") or "").strip()[:500]
+        expected = str(body.get("expected") or "").strip()[:2000]
+        actual = str(
+            body.get("actual") or body.get("evidence") or ""
+        ).strip()[:4000]
+        tool = str(body.get("tool") or "").strip()[:300]
+        evidence = str(body.get("evidence") or actual).strip()[:4000]
+        suggested = str(
+            body.get("suggested_help") or body.get("request") or ""
+        ).strip()[:2000]
+        try:
+            attempts = max(0, int(body.get("attempts") or 0))
+        except (TypeError, ValueError):
+            attempts = 0
         auto = bool(body.get("auto", False))
         wake = bool(body.get("wake", True))
-        if not trigger or not request:
+        if not task:
             return 400, {
                 "ok": False,
-                "error": "trigger and request are required",
+                "error": "task is required",
             }
         if auto and not self.dna_auto_gaps:
             return 200, {"ok": True, "skipped": "dna.auto_gaps is disabled"}
@@ -892,9 +903,21 @@ class GridAPIServer:
         except DnaError as exc:
             return 400, {"ok": False, "error": str(exc)}
 
+        missing = [
+            label
+            for label, value in (
+                ("expected", expected),
+                ("actual", actual),
+                ("suggested help", suggested),
+            )
+            if not value
+        ]
+        complete = not missing
+
         now = time.time()
         key = hashlib.sha256(
-            f"{room_id}\n{trigger}\n{evidence}\n{request}".lower().encode("utf-8")
+            f"{room_id}\n{task}\n{expected}\n{actual}\n{tool}\n"
+            f"{attempts}\n{evidence}\n{suggested}".lower().encode("utf-8")
         ).hexdigest()[:16]
         with self._dna_gap_lock:
             last = self._dna_gap_keys.get(key, 0)
@@ -933,9 +956,14 @@ class GridAPIServer:
             self._dna_gap_keys[key] = now
 
         content = (
-            f"CAPABILITY GAP\nTrigger: {trigger}\n"
-            f"Evidence:\n{evidence or '(none supplied)'}\n\n"
-            f"Request: {request}"
+            f"CAPABILITY GAP\n"
+            f"Task: {task}\n"
+            f"Expected: {expected or '(missing)'}\n"
+            f"Actual: {actual or '(missing)'}\n"
+            f"Tool/command: {tool or '(not supplied)'}\n"
+            f"Attempts: {attempts or '(not supplied)'}\n"
+            f"Evidence: {evidence or '(missing)'}\n"
+            f"Suggested help: {suggested or '(missing)'}"
         )
         message = self.dna.add_message(
             room_id,
@@ -943,32 +971,53 @@ class GridAPIServer:
             "gap",
             content,
             {
-                "trigger": trigger,
+                "task": task,
+                "expected": expected,
+                "actual": actual,
+                "tool": tool,
+                "attempts": attempts,
                 "evidence": evidence,
-                "request": request,
+                "suggested_help": suggested,
+                "complete": complete,
                 "correlation": key,
                 "auto": auto,
             },
         )
         woke = False
         if wake and self.dna_wake_enabled:
-            prompt = (
-                "GRID detected a capability gap in this DNA room.\n"
-                f"Trigger: {trigger}\n"
-                f"Evidence:\n{evidence or '(none supplied)'}\n"
-                f"Request: {request}\n\n"
-                "Answer in plain text. If an existing tool or skill covers "
-                "it, say which. If a new skill is needed, include exactly "
-                "one line:\n"
-                "PROPOSE: <short skill request>\n"
-                "Do not edit files and do not claim changes. The human "
-                "approves any proposal."
-            )
+            if complete:
+                prompt = (
+                    "GRID detected a capability gap in this DNA room.\n"
+                    f"Task: {task}\n"
+                    f"Expected: {expected}\n"
+                    f"Actual: {actual}\n"
+                    f"Tool/command: {tool or '(not supplied)'}\n"
+                    f"Attempts: {attempts or '(not supplied)'}\n"
+                    f"Evidence:\n{evidence or '(missing)'}\n"
+                    f"Suggested help: {suggested}\n\n"
+                    "Answer in plain text. If an existing tool or skill "
+                    "covers it, say which. If a new skill is needed, include "
+                    "exactly one line:\n"
+                    "PROPOSE: <short skill request>\n"
+                    "Do not edit files and do not claim changes. The human "
+                    "approves any proposal."
+                )
+            else:
+                prompt = (
+                    "GRID posted an incomplete capability gap in this DNA "
+                    "room.\n"
+                    f"Task: {task}\n"
+                    f"Missing fields: {', '.join(missing)}\n\n"
+                    "Ask for the missing fields in plain text. Do not "
+                    "propose a skill until the report includes task, "
+                    "expected result, actual result and suggested help."
+                )
             woke = self._wake_opencode(room_id, prompt)
         return 202 if woke else 200, {
             "ok": True,
             "message_id": message.get("id"),
             "correlation": key,
+            "complete": complete,
             "woke": woke,
         }
 

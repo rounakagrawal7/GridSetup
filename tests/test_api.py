@@ -217,9 +217,13 @@ class APITestCase(unittest.TestCase):
         self.server.dna_gap_per_day = 10
         self.server.dna_gap_cooldown = 300
         body = {
-            "trigger": "Tool missing: slugify",
-            "evidence": "No matching skill found",
-            "request": "A skill for slugifying titles",
+            "task": "Slugify a title",
+            "expected": "hello-world",
+            "actual": "No matching skill found",
+            "tool": "skill_search",
+            "attempts": 2,
+            "evidence": "room message #3",
+            "suggested_help": "A skill for slugifying titles",
             "auto": False,
             "wake": False,
         }
@@ -243,7 +247,8 @@ class APITestCase(unittest.TestCase):
             if message["kind"] == "gap"
         )
         self.assertEqual(gap["sender"], "grid")
-        self.assertEqual(gap["meta"]["trigger"], body["trigger"])
+        self.assertEqual(gap["meta"]["task"], body["task"])
+        self.assertTrue(gap["meta"]["complete"])
 
         duplicate = requests.post(
             f"{self.base}/dna/rooms/{room_id}/gap",
@@ -255,11 +260,43 @@ class APITestCase(unittest.TestCase):
 
         different = requests.post(
             f"{self.base}/dna/rooms/{room_id}/gap",
-            json={**body, "trigger": "Tool missing: other"},
+            json={**body, "task": "Slugify another title"},
             headers=self.headers,
             timeout=5,
         ).json()
         self.assertIn("hourly", different.get("skipped", ""))
+
+    def test_dna_gap_marks_incomplete_report(self):
+        created = requests.post(
+            f"{self.base}/dna/rooms",
+            json={"title": "DNA incomplete gap"},
+            headers=self.headers,
+            timeout=5,
+        ).json()
+        room_id = created["room"]["id"]
+        response = requests.post(
+            f"{self.base}/dna/rooms/{room_id}/gap",
+            json={
+                "task": "Do something vague",
+                "auto": False,
+                "wake": False,
+            },
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["complete"])
+        payload = requests.get(
+            f"{self.base}/dna/rooms/{room_id}",
+            headers=self.headers,
+            timeout=5,
+        ).json()
+        gap = next(
+            message for message in payload["messages"]
+            if message["kind"] == "gap"
+        )
+        self.assertFalse(gap["meta"]["complete"])
+        self.assertEqual(gap["meta"]["expected"], "")
 
     def test_dna_auto_gap_can_be_disabled(self):
         created = requests.post(
@@ -273,9 +310,10 @@ class APITestCase(unittest.TestCase):
         skipped = requests.post(
             f"{self.base}/dna/rooms/{room_id}/gap",
             json={
-                "trigger": "Auto gap",
-                "evidence": "auto",
-                "request": "auto",
+                "task": "Auto gap",
+                "expected": "auto",
+                "actual": "auto",
+                "suggested_help": "auto",
                 "auto": True,
                 "wake": False,
             },

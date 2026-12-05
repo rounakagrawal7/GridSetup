@@ -143,11 +143,15 @@ def main() -> int:
     propose.add_argument("--room", required=True)
     propose.add_argument("--request", default="", help="skill request; stdin if omitted")
 
-    gap = sub.add_parser("gap", help="post a capability gap and wake OpenCode")
+    gap = sub.add_parser("gap", help="post a structured capability gap")
     gap.add_argument("--room", required=True)
-    gap.add_argument("--trigger", required=True)
+    gap.add_argument("--task", required=True)
+    gap.add_argument("--expected", required=True)
+    gap.add_argument("--actual", required=True)
+    gap.add_argument("--suggested-help", required=True)
+    gap.add_argument("--tool", default="")
+    gap.add_argument("--attempts", type=int, default=0)
     gap.add_argument("--evidence", default="")
-    gap.add_argument("--request", required=True)
     gap.add_argument("--auto", action="store_true")
     gap.add_argument("--no-wake", action="store_true")
 
@@ -273,9 +277,13 @@ def main() -> int:
             base_url,
             token,
             {
-                "trigger": args.trigger,
+                "task": args.task,
+                "expected": args.expected,
+                "actual": args.actual,
+                "tool": args.tool,
+                "attempts": args.attempts,
                 "evidence": args.evidence or sys.stdin.read(),
-                "request": args.request,
+                "suggested_help": args.suggested_help,
                 "auto": args.auto,
                 "wake": not args.no_wake,
             },
