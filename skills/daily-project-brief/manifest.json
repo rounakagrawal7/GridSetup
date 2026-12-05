@@ -1,0 +1,51 @@
+{
+  "name": "daily-project-brief",
+  "version": "0.1.0",
+  "kind": "procedure",
+  "description": "Procedure for turning raw project notes, recent changes and open risks into a short daily status brief with clear progress, next steps, risks and decisions.",
+  "permissions": [],
+  "dependencies": [],
+  "inputs": {
+    "notes": {
+      "type": "string",
+      "required": true,
+      "description": "Raw observations, meeting notes or free text about the project."
+    },
+    "recent_changes": {
+      "type": "string",
+      "required": false,
+      "description": "Completed work, merges, releases or decisions since the previous brief."
+    },
+    "open_risks": {
+      "type": "string",
+      "required": false,
+      "description": "Known risks, blockers, dependencies and unresolved questions."
+    },
+    "project": {
+      "type": "string",
+      "required": false,
+      "description": "Project name used in the brief heading."
+    },
+    "date": {
+      "type": "string",
+      "required": false,
+      "description": "Reporting date in ISO 8601 form. If omitted, the brief states that the date was not supplied."
+    },
+    "audience": {
+      "type": "string",
+      "required": false,
+      "description": "Intended reader, for example team, manager or stakeholder."
+    },
+    "max_words": {
+      "type": "integer",
+      "required": false,
+      "description": "Optional word limit for the brief. Default target is 120 to 220 words."
+    }
+  },
+  "outputs": {
+    "brief": {
+      "type": "string",
+      "description": "A short Markdown daily brief with overall status, done items, work in progress or next steps, risks and blockers, and decisions needed."
+    }
+  }
+}
