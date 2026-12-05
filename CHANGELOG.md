@@ -46,6 +46,11 @@
   retries tool errors instead of pausing immediately, and rejects answers that
   say "couldn't", "not available" or "do not have access", or claim a code/file
   change without a write or memory tool.
+- Self-chosen life goals skip relationship/romance topics unless the user raises
+  one during the current run or `life.allow_relationship_goals` is true. Time/log
+  audits must cross-check current time, `CURRENT_TIMESTAMP`, min/max timestamps
+  and recent row counts before calling data compromised. Windows context now
+  recommends `dir`/PowerShell over Unix commands.
 - Removed `/life awake`, `/life tick` and `/life wake`; `/life` is the single
   autopilot.
 

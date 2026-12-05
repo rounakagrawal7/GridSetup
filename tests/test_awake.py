@@ -175,6 +175,8 @@ class AwakeTests(unittest.TestCase):
         self.assertIn("Moltbook as TinaGrid", prompt)
         self.assertIn("skill_search", prompt)
         self.assertIn("skill_load", prompt)
+        self.assertIn("stale data", prompt)
+        self.assertIn("prefer dir", prompt)
 
     def test_local_context_reads_chat_and_redacts_secrets(self):
         class FakeMemory:
@@ -461,6 +463,40 @@ class AwakeTests(unittest.TestCase):
             runner._has_tool_error(["[red]Tool error:[/] social: Error (401)"])
         )
         self.assertFalse(runner._has_tool_error(["Tool: weather Input: Kathmandu"]))
+
+    def test_relationship_goals_blocked_by_default(self):
+        life = FakeLife(goal=False)
+        orchestrator = FakeOrchestrator()
+        orchestrator.backend = FakeBackend("GOAL: Audit relationship tone")
+        runner = AutopilotRunner(
+            life, orchestrator, FakeConsole(), {"mode": "read_only"}
+        )
+        self.assertTrue(runner._propose_goal())
+        self.assertNotIn("relationship", life.goal["title"].lower())
+        self.assertIn(life.goal["title"], DOMAIN_FALLBACKS.values())
+
+    def test_relationship_goals_allowed_with_config(self):
+        life = FakeLife(goal=False)
+        life.cfg["allow_relationship_goals"] = True
+        orchestrator = FakeOrchestrator()
+        orchestrator.backend = FakeBackend("GOAL: Audit relationship tone")
+        runner = AutopilotRunner(
+            life, orchestrator, FakeConsole(), {"mode": "read_only"}
+        )
+        self.assertTrue(runner._propose_goal())
+        self.assertIn("relationship", life.goal["title"].lower())
+
+    def test_relationship_goals_allowed_after_user_mention(self):
+        life = FakeLife(goal=False)
+        orchestrator = FakeOrchestrator()
+        orchestrator.backend = FakeBackend("GOAL: Audit relationship tone")
+        runner = AutopilotRunner(
+            life, orchestrator, FakeConsole(), {"mode": "read_only"}
+        )
+        runner.followups = ["I love you, Tina"]
+        self.assertTrue(runner._relationship_allowed())
+        self.assertTrue(runner._propose_goal())
+        self.assertIn("relationship", life.goal["title"].lower())
 
     def test_goal_chooser_avoids_recent_titles(self):
         life = FakeLife(goal=False)

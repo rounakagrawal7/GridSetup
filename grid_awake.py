@@ -8,6 +8,8 @@ foreground: background/tray delivery is the next slice.
 from __future__ import annotations
 
 import json
+import os
+import platform
 import re
 import sys
 import threading
@@ -104,6 +106,18 @@ STALE_RESULT_MARKERS = (
 ACTION_CLAIM_RE = re.compile(
     r"\b(?:i (?:have )?(?:updated|changed|fixed|implemented|modified|edited|"
     r"saved|stored|wrote|created))\b",
+    re.IGNORECASE,
+)
+
+RELATIONSHIP_RE = re.compile(
+    r"\b(?:girlfriend|boyfriend|romance|romantic|relationship|love|"
+    r"affection|emotional|bond|partner|marriage|feelings?)\b",
+    re.IGNORECASE,
+)
+
+RELATIONSHIP_GOAL_RE = re.compile(
+    r"\b(?:relationship|romance|romantic|love|girlfriend|boyfriend|"
+    r"affection|emotional|bond|tone maintenance|intimacy|feelings?)\b",
     re.IGNORECASE,
 )
 
@@ -471,9 +485,11 @@ def build_local_context(orchestrator, life, tools=None, base_dir=None) -> str:
             "query fails, run DESCRIBE <table> and retry; never ask the user "
             "for the schema."
         )
+    shell = "PowerShell" if os.name == "nt" else "POSIX shell"
     parts.append(
         f"Environment: {datetime.now():%Y-%m-%d %H:%M}, "
-        f"backend {backend_type or 'unknown'}."
+        f"OS {platform.system()} {platform.release()}, {shell}, "
+        f"backend {backend_type or 'unknown'}. On Windows prefer dir over ls."
     )
     return "\n\n".join(parts)[:9000]
 
@@ -548,6 +564,13 @@ def build_awake_prompt(
         "unless you actually called a tool that did it. The harness writes "
         "the diary entry, not you. If a tool returns an error, say so and "
         "retry or report what failed; do not claim success.\n\n"
+        "For time or log audits, compare the current time, SQL "
+        "CURRENT_TIMESTAMP, the min/max created_at values, and recent row "
+        "counts before concluding a clock problem. Old rows in one table "
+        "usually mean stale data, not compromise. Do not call data "
+        "compromised without at least two independent checks.\n\n"
+        "On Windows, prefer dir, Get-ChildItem, where, tasklist and "
+        "PowerShell commands; ls is an alias but dir is clearer.\n\n"
         "If you are not asking the user, end with exactly one status line:\n"
         "GOAL_STATUS: DONE\n"
         "Use DONE only when the final answer actually satisfies the goal. If "
@@ -604,7 +627,13 @@ def build_chat_prompt(life, user_text: str, context: str = "", notes=None) -> st
     )
 
 
-def build_self_goal_prompt(life, context: str = "", avoid=None, domain: str = "") -> str:
+def build_self_goal_prompt(
+    life,
+    context: str = "",
+    avoid=None,
+    domain: str = "",
+    allow_relationship: bool = False,
+) -> str:
     """Ask the model to choose one small next action for itself."""
     ident = life.identity()
     name = ident.get("name") or "GRID"
@@ -622,6 +651,14 @@ def build_self_goal_prompt(life, context: str = "", avoid=None, domain: str = ""
             + "\n".join(f"- {title}" for title in list(avoid)[-10:])
             + "\nChoose something different.\n"
         )
+    relationship_block = ""
+    if not allow_relationship:
+        relationship_block = (
+            "\nDo not choose relationship, romance, feelings or emotional-tone "
+            "goals. Those belong in direct conversation, not the work agenda. "
+            "Focus on concrete system, tool, user-context, social, DNA or "
+            "skill work.\n"
+        )
     return (
         f"You are {name}, a persistent agent with your own clock and agenda. "
         "You have no active goal right now. Choose ONE small, concrete, safe, "
@@ -631,6 +668,7 @@ def build_self_goal_prompt(life, context: str = "", avoid=None, domain: str = ""
         f"{context_block}\n"
         f"{domain_block}\n"
         f"{avoid_block}\n"
+        f"{relationship_block}\n"
         "Do not choose anything destructive, expensive, external, or that "
         "needs the human's permission. Prefer a small action in the focus "
         "area: user context, system health, tools, social, DNA room, or "
@@ -810,6 +848,9 @@ class AutopilotRunner(AwakeRunner):
         self.self_direct = bool(cfg.get("autopilot_self_direct", True))
         self.ask_when_idle = bool(cfg.get("autopilot_ask_when_idle", False))
         self.checkin_prompts = bool(cfg.get("autopilot_checkin_prompts", False))
+        self.allow_relationship_goals = bool(
+            cfg.get("allow_relationship_goals", False)
+        )
         self.max_self_goals = max(0, int(cfg.get("max_self_goals_per_day", 24)))
         self.followups: list[str] = []
         self.watcher = None
@@ -1033,6 +1074,16 @@ class AutopilotRunner(AwakeRunner):
         if not ACTION_CLAIM_RE.search(text or ""):
             return False
         return not (self.last_tools & WRITE_TOOLS)
+
+    def _relationship_allowed(self) -> bool:
+        if self.allow_relationship_goals:
+            return True
+        # Only a relationship mention in the current run unlocks these goals.
+        # Old chat history should not pull the work agenda back into romance.
+        for note in self.followups[-5:]:
+            if RELATIONSHIP_RE.search(str(note)):
+                return True
+        return False
 
     def _add_directive(self, text: str) -> None:
         text = (text or "").strip()
@@ -1292,14 +1343,34 @@ class AutopilotRunner(AwakeRunner):
         recent = self._recent_goal_titles()
         domain = GOAL_DOMAINS[self.domain_index % len(GOAL_DOMAINS)]
         self.domain_index += 1
+        allow_relationship = self._relationship_allowed()
         prompt = build_self_goal_prompt(
-            self.life, context=context, avoid=recent, domain=domain
+            self.life,
+            context=context,
+            avoid=recent,
+            domain=domain,
+            allow_relationship=allow_relationship,
         )
         self.console.print(f"  [{M_DIM}]Choosing what to do...[/]")
         reply = self._backend_chat(
             prompt, "What is your next small goal?", temperature=0.8
         )
         title = self._extract_goal(reply)
+        if (
+            title
+            and RELATIONSHIP_GOAL_RE.search(title)
+            and not allow_relationship
+        ):
+            retry_prompt = (
+                prompt
+                + "\nYour previous choice was a relationship or emotional-tone "
+                "goal. Choose a concrete system, tool, user-context, social, "
+                "DNA or skill goal instead."
+            )
+            reply = self._backend_chat(
+                retry_prompt, "What is your next small goal?", temperature=0.9
+            )
+            title = self._extract_goal(reply)
         recent_keys = {self._normalize_goal(item) for item in recent}
         if title and self._normalize_goal(title) in recent_keys:
             retry_prompt = (
@@ -1311,6 +1382,14 @@ class AutopilotRunner(AwakeRunner):
                 retry_prompt, "What is your next small goal?", temperature=0.9
             )
             title = self._extract_goal(reply)
+        if (
+            title
+            and RELATIONSHIP_GOAL_RE.search(title)
+            and not allow_relationship
+        ):
+            title = DOMAIN_FALLBACKS.get(
+                domain, "Review recent memory and summarize what matters"
+            )
         if not title:
             if not fallback:
                 return False
