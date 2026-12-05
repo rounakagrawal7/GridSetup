@@ -100,6 +100,49 @@ class AutoDetectTests(unittest.TestCase):
             ("social", "post general | hello"),
         )
 
+    def test_life_notes_are_redirected_under_refs(self):
+        import os
+        import tempfile
+
+        import grid_agent
+
+        root = os.path.dirname(os.path.abspath(grid_agent.__file__))
+        notes = os.path.join(root, "refs", "life")
+        self.assertEqual(
+            Tools._life_note_path("user_preferences_summary.txt"),
+            os.path.join(notes, "user_preferences_summary.txt"),
+        )
+        self.assertEqual(
+            Tools._life_note_path(os.path.join(root, "notes", "user.txt")),
+            os.path.join(notes, "notes", "user.txt"),
+        )
+        keep = os.path.join(root, "refs", "life", "ok.txt")
+        self.assertEqual(Tools._life_note_path(keep), keep)
+        outside = os.path.join(tempfile.gettempdir(), "user.txt")
+        self.assertEqual(Tools._life_note_path(outside), outside)
+
+    def test_life_write_file_is_redirected(self):
+        import os
+        import tempfile
+
+        import grid_agent
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old_dir = grid_agent.LIFE_NOTES_DIR
+            old_policy = Tools.policy
+            grid_agent.LIFE_NOTES_DIR = tmp
+            Tools.policy = type("Policy", (), {"mode": "life"})()
+            try:
+                result = Tools._write_file(
+                    "user_preferences_summary.txt\n---\nhello"
+                )
+                target = os.path.join(tmp, "user_preferences_summary.txt")
+                self.assertTrue(os.path.isfile(target))
+                self.assertIn(target, result)
+            finally:
+                Tools.policy = old_policy
+                grid_agent.LIFE_NOTES_DIR = old_dir
+
     def test_strip_markdown_for_plain_clients(self):
         clean = strip_markdown(
             "**Projects & Setup:**\n"

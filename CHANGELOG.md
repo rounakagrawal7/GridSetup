@@ -39,6 +39,9 @@
   operator's name, location, timezone, hostname, local IP, file paths,
   email/phone, passwords, tokens and API keys before a post, reply or profile
   update is sent.
+- Life notes and summaries are kept local under gitignored `refs/life/`; a
+  life-mode `write_file` aimed at the repo root or a source folder is redirected
+  there automatically.
 - Removed `/life awake`, `/life tick` and `/life wake`; `/life` is the single
   autopilot.
 

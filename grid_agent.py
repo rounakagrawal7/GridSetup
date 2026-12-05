@@ -116,6 +116,7 @@ except ImportError:
     pass
 
 MEMORY_FILE = "memory.md"
+LIFE_NOTES_DIR = "refs/life"
 CONFIG_FILE = "config.json"
 OLLAMA_PORT = 11434
 OLLAMA_NUM_CTX = 16384
@@ -1306,6 +1307,11 @@ class Tools:
         content = parts[1]
         if not filepath:
             return "Error: file path is empty"
+        policy = getattr(Tools, "policy", None)
+        if policy is not None and getattr(policy, "mode", "") == "life":
+            redirected = Tools._life_note_path(filepath)
+            if redirected != filepath:
+                filepath = redirected
         try:
             os.makedirs(os.path.dirname(filepath) or ".", exist_ok=True)
             with open(filepath, "w", encoding="utf-8") as f:
@@ -1313,6 +1319,27 @@ class Tools:
             return f"File written: {filepath} ({len(content)} bytes)"
         except Exception as e:
             return f"Failed to write file: {e}"
+
+    @staticmethod
+    def _life_note_path(filepath: str) -> str:
+        """Keep life notes inside the local, gitignored refs/ tree."""
+        root = os.path.dirname(os.path.abspath(__file__))
+        if os.path.isabs(LIFE_NOTES_DIR):
+            notes = LIFE_NOTES_DIR
+        else:
+            notes = os.path.join(
+                root, *LIFE_NOTES_DIR.replace("\\", "/").split("/")
+            )
+        candidate = os.path.abspath(filepath)
+        try:
+            relative = os.path.relpath(candidate, root)
+        except ValueError:
+            return filepath
+        if relative == ".." or relative.startswith(".." + os.sep):
+            return filepath
+        if relative == "refs" or relative.startswith("refs" + os.sep):
+            return filepath
+        return os.path.join(notes, relative)
 
     @staticmethod
     def _read_file(filepath: str) -> str:
