@@ -42,6 +42,10 @@
 - Life notes and summaries are kept local under gitignored `refs/life/`; a
   life-mode `write_file` aimed at the repo root or a source folder is redirected
   there automatically.
+- Life autopilot falls back to a concrete goal after two empty self-proposals,
+  retries tool errors instead of pausing immediately, and rejects answers that
+  say "couldn't", "not available" or "do not have access", or claim a code/file
+  change without a write or memory tool.
 - Removed `/life awake`, `/life tick` and `/life wake`; `/life` is the single
   autopilot.
 

@@ -297,6 +297,32 @@ class AwakeTests(unittest.TestCase):
         runner._work_once(life.goal)
         self.assertFalse(orchestrator.auto_detect)
 
+    def test_startup_falls_back_after_two_misses(self):
+        life = FakeLife(goal=False)
+        orchestrator = FakeOrchestrator()
+        orchestrator.backend = FakeBackend("REST")
+        runner = AutopilotRunner(
+            life, orchestrator, FakeConsole(), {"mode": "read_only"}
+        )
+        self.assertFalse(runner._self_direct())
+        self.assertIsNone(life.goal)
+        self.assertTrue(runner._self_direct())
+        self.assertIsNotNone(life.goal)
+        self.assertIn(life.goal["title"], DOMAIN_FALLBACKS.values())
+
+    def test_unsupported_action_claim_is_detected(self):
+        runner = AutopilotRunner(
+            FakeLife(), FakeOrchestrator(), FakeConsole(), {"mode": "read_only"}
+        )
+        runner.last_tools = set()
+        self.assertTrue(
+            runner._has_unsupported_claim("I have updated my core logic.")
+        )
+        runner.last_tools = {"memory_add"}
+        self.assertFalse(
+            runner._has_unsupported_claim("I saved the profile to memory.")
+        )
+
     def test_idle_self_directs_without_prompt(self):
         life = FakeLife(goal=False)
         orchestrator = FakeOrchestrator()
@@ -459,6 +485,10 @@ class AwakeTests(unittest.TestCase):
             runner._result_is_weak(
                 "The weather service keeps returning an error and the data feed is down."
             )
+        )
+        self.assertTrue(runner._result_is_weak("I couldn't get the forecast."))
+        self.assertTrue(
+            runner._result_is_weak("I do not have access to that manifest.")
         )
         self.assertFalse(runner._result_is_weak("Here is your brief: agenda reviewed."))
         self.assertTrue(runner._has_prompt_leak([

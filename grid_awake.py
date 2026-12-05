@@ -78,7 +78,44 @@ STALE_RESULT_MARKERS = (
     "service is down",
     "is unavailable",
     "tool failed",
+    "couldn't",
+    "could not",
+    "not available",
+    "wasn't available",
+    "do not have access",
+    "don't have access",
+    "no access to",
+    "cannot access",
+    "cannot complete",
+    "cannot verify",
+    "cannot retrieve",
+    "cannot find",
+    "cannot get",
+    "can't access",
+    "can't complete",
+    "can't verify",
+    "can't retrieve",
+    "can't find",
+    "can't get",
+    "unable to",
+    "failed to",
 )
+
+ACTION_CLAIM_RE = re.compile(
+    r"\b(?:i (?:have )?(?:updated|changed|fixed|implemented|modified|edited|"
+    r"saved|stored|wrote|created))\b",
+    re.IGNORECASE,
+)
+
+WRITE_TOOLS = {
+    "write_file",
+    "save_skill",
+    "memory_add",
+    "run_command",
+    "run_code",
+    "create_directory",
+    "delete_file",
+}
 
 GOAL_DOMAINS = (
     "user context",
@@ -507,6 +544,10 @@ def build_awake_prompt(
         "Write internal notes, diaries, summaries and generated working files "
         "under refs/life/ only. Never write personal notes to the repository "
         "root or to tracked source folders.\n\n"
+        "Never claim you updated code, files, configuration or saved a note "
+        "unless you actually called a tool that did it. The harness writes "
+        "the diary entry, not you. If a tool returns an error, say so and "
+        "retry or report what failed; do not claim success.\n\n"
         "If you are not asking the user, end with exactly one status line:\n"
         "GOAL_STATUS: DONE\n"
         "Use DONE only when the final answer actually satisfies the goal. If "
@@ -783,10 +824,12 @@ class AutopilotRunner(AwakeRunner):
         self.last_bad_tool = False
         self.last_tool_error = False
         self.last_asked = False
+        self.last_tools: set[str] = set()
         self.goal_attempts: dict[str, int] = {}
         self.recent_goals: list[str] = []
         self.domain_index = 0
         self.directives: list[str] = []
+        self.idle_misses = 0
 
     # -- user interaction -----------------------------------------------
 
@@ -986,6 +1029,11 @@ class AutopilotRunner(AwakeRunner):
                 return True
         return False
 
+    def _has_unsupported_claim(self, text: str) -> bool:
+        if not ACTION_CLAIM_RE.search(text or ""):
+            return False
+        return not (self.last_tools & WRITE_TOOLS)
+
     def _add_directive(self, text: str) -> None:
         text = (text or "").strip()
         if not text:
@@ -1106,6 +1154,7 @@ class AutopilotRunner(AwakeRunner):
         self.last_bad_tool = False
         self.last_tool_error = False
         self.last_asked = False
+        self.last_tools = set()
         self.console.print(f"  [{M_DIM}]Thinking...[/]")
         try:
             response = self.orchestrator.process(
@@ -1119,6 +1168,12 @@ class AutopilotRunner(AwakeRunner):
 
         self.last_bad_tool = self._has_prompt_leak(step_logs)
         self.last_tool_error = self._has_tool_error(step_logs)
+        plain_steps = "\n".join(
+            re.sub(r"\[[^\]]*\]", "", str(step)) for step in step_logs
+        )
+        self.last_tools = set(
+            re.findall(r"(?:Tool:|Step \d+:)\s*([\w.-]+)", plain_steps)
+        )
         display, self.last_goal_status = self._extract_goal_status(response)
         question = ""
         if "ASK_USER:" in display:
@@ -1200,7 +1255,14 @@ class AutopilotRunner(AwakeRunner):
                 count = 0
         if count >= self.max_self_goals:
             return False
-        return self._propose_goal()
+        if self._propose_goal():
+            self.idle_misses = 0
+            return True
+        self.idle_misses += 1
+        if self.idle_misses >= 2:
+            self.idle_misses = 0
+            return self._propose_goal(fallback=True)
+        return False
 
     @staticmethod
     def _normalize_goal(title: str) -> str:
@@ -1416,17 +1478,12 @@ class AutopilotRunner(AwakeRunner):
                 response.startswith("[Autopilot error]")
                 or response.startswith("[Blocked]")
                 or self.last_bad_tool
-                or self.last_tool_error
             )
             if failed:
                 reason = (
                     "Malformed tool input copied from the prompt"
                     if self.last_bad_tool
-                    else (
-                        "A tool returned an error"
-                        if self.last_tool_error
-                        else response[:500]
-                    )
+                    else response[:500]
                 )
                 pause = getattr(self.life, "pause_goal", None)
                 if callable(pause):
@@ -1444,13 +1501,29 @@ class AutopilotRunner(AwakeRunner):
                 continue
 
             if goal.get("goal_type", "once") == "once":
-                if self.last_goal_status != "done" or self._result_is_weak(response):
+                tool_error = self.last_tool_error
+                unsupported = self._has_unsupported_claim(response)
+                if (
+                    self.last_goal_status != "done"
+                    or self._result_is_weak(response)
+                    or tool_error
+                    or unsupported
+                ):
                     attempts = self.goal_attempts.get(goal["id"], 0) + 1
                     self.goal_attempts[goal["id"]] = attempts
                     if attempts >= 3:
+                        reason = (
+                            "Repeated tool errors"
+                            if tool_error
+                            else (
+                                "Repeated unsupported action claims"
+                                if unsupported
+                                else "Repeated incomplete results"
+                            )
+                        )
                         pause = getattr(self.life, "pause_goal", None)
                         if callable(pause):
-                            pause(goal["id"], "Repeated incomplete results")
+                            pause(goal["id"], reason)
                         self.goal_attempts.pop(goal["id"], None)
                         self._remember_goal(goal)
                         self.console.print(Panel(
@@ -1460,13 +1533,21 @@ class AutopilotRunner(AwakeRunner):
                             border_style=M,
                             padding=(0, 1),
                         ))
-                        self._write_diary(
-                            goal, "paused", "Repeated incomplete results"
-                        )
+                        self._write_diary(goal, "paused", reason)
                     else:
+                        note = (
+                            "A tool failed; I'll retry this goal."
+                            if tool_error
+                            else (
+                                "That answer claimed an action without a tool; "
+                                "I'll retry with a real tool."
+                                if unsupported
+                                else "Not finished yet; I'll keep this goal "
+                                "active and try again."
+                            )
+                        )
                         self.console.print(Panel(
-                            "Not finished yet; I'll keep this goal active and "
-                            "try again.",
+                            note,
                             border_style=M,
                             padding=(0, 1),
                         ))
