@@ -800,6 +800,38 @@ class GridAPIServer:
             except Exception:
                 pass
 
+    @staticmethod
+    def _extract_propose(reply: str) -> str:
+        match = re.search(r"(?im)\bPROPOSE:\s*([^\n]+)", str(reply or ""))
+        return match.group(1).strip()[:1000] if match else ""
+
+    @staticmethod
+    def _gap_proposal_request(gap, proposal: str = "") -> str:
+        meta = (gap or {}).get("meta") or {}
+        fields = (
+            ("Task", meta.get("task") or meta.get("trigger") or ""),
+            ("Expected", meta.get("expected") or ""),
+            ("Actual", meta.get("actual") or meta.get("evidence") or ""),
+            ("Tool/command", meta.get("tool") or ""),
+            ("Attempts", meta.get("attempts") or ""),
+            ("Evidence", meta.get("evidence") or ""),
+            (
+                "Suggested help",
+                meta.get("suggested_help") or meta.get("request") or "",
+            ),
+        )
+        lines = ["Build a small skill to close this capability gap."]
+        for label, value in fields:
+            if value:
+                lines.append(f"{label}: {value}")
+        if proposal:
+            lines.append(f"OpenCode's proposed skill: {proposal}")
+        lines.append(
+            "Keep the package small and testable. For a tool, include a "
+            "passing test. Do not touch GRID core."
+        )
+        return "\n".join(lines)[:4000]
+
     def _opencode_wake_worker(self, room_id: str, prompt: str = "") -> None:
         try:
             _room, messages = self.dna.get_room(room_id, 0)
@@ -835,14 +867,44 @@ class GridAPIServer:
             if callable(cleaner):
                 reply = cleaner(reply)
             self.dna.add_message(room_id, "opencode", "answer", reply)
-            propose = re.search(
-                r"(?im)^\s*PROPOSE:\s*(.+)$", reply
-            )
-            if propose:
-                request = propose.group(1).strip()[:1000]
-                if request:
+            proposal_text = self._extract_propose(reply)
+            if proposal_text:
+                gap = next(
+                    (
+                        message
+                        for message in reversed(messages)
+                        if message.get("kind") == "gap"
+                    ),
+                    None,
+                )
+                meta = (gap or {}).get("meta") or {}
+                if gap and not meta.get("complete", False):
+                    self.dna.add_message(
+                        room_id,
+                        "system",
+                        "status",
+                        "OpenCode proposed a skill from an incomplete gap; "
+                        "ignored. Complete the gap report first.",
+                    )
+                else:
+                    detailed = (
+                        self._gap_proposal_request(gap, proposal_text)
+                        if gap
+                        else proposal_text
+                    )
+                    if gap:
+                        self.dna.add_message(
+                            room_id,
+                            "grid",
+                            "request",
+                            "PROPOSAL REQUEST\n" + detailed[:4000],
+                            {
+                                "correlation": meta.get("correlation", ""),
+                                "source": "gap",
+                            },
+                        )
                     code, payload = self._dna_propose(
-                        room_id, {"request": request}, post_user=False
+                        room_id, {"request": detailed}, post_user=False
                     )
                     if code not in (200, 202):
                         self.dna.add_message(

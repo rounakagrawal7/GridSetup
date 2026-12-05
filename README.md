@@ -651,7 +651,7 @@ A shared room where you, GRID and OpenCode can talk, propose skills, and adopt t
 - Type `@OpenCode propose a skill for ...` or use the CLI below. A dedicated `dna-builder` agent writes a staged package under `refs/dna/staging/<proposal-id>/` and cannot touch core code.
 - GRID validates the package, runs its tests and posts a **PROPOSAL** card. If validation fails, the builder gets one repair pass with the errors and test output before the proposal is marked invalid. The card's **Details** toggle shows the file list, `SKILL.md` preview and test output. Approve or reject from the card, or with `dna_cli.py`.
 - Approval applies the skill under `skills/`, verifies the files/hashes and registry, writes `refs/dna/generations/<n>/genome.json`, and increments the room generation. Rejection leaves the skill unapplied and records the decision in the room.
-- GRID can post a capability gap in the room with `dna_cli.py gap --task ... --expected ... --actual ... --suggested-help ...`, or automatically after a goal keeps pausing. The host wakes OpenCode with the gap context; OpenCode can reply or include `PROPOSE: ...` to start a staged proposal. Incomplete reports are marked incomplete and OpenCode asks for the missing fields instead of proposing. Every gap, reply and proposal stays visible in the room, and adoption still needs your approval. Budgets: `dna.auto_gaps`, `gap_per_hour`, `gap_per_day` and `gap_cooldown_seconds`.
+- GRID can post a capability gap in the room with `dna_cli.py gap --task ... --expected ... --actual ... --suggested-help ...`, or automatically after a goal keeps pausing. The host wakes OpenCode with the gap context; OpenCode can reply or include `PROPOSE: ...` to start a staged proposal. The builder receives the full structured gap, not just the one-line proposal. Incomplete reports are marked incomplete and OpenCode asks for the missing fields instead of proposing. Every gap, reply and proposal stays visible in the room, and adoption still needs your approval. Budgets: `dna.auto_gaps`, `gap_per_hour`, `gap_per_day` and `gap_cooldown_seconds`.
 - Procedure skills are documentation-only; tool skills use `def run(input: str) -> str`, stdlib only, no network/subprocess/writes, and must ship tests.
 
 Headless/agent use:
@@ -952,7 +952,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **237 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **239 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

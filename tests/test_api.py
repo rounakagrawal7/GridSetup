@@ -323,6 +323,45 @@ class APITestCase(unittest.TestCase):
         self.assertTrue(skipped["ok"])
         self.assertIn("disabled", skipped.get("skipped", ""))
 
+    def test_extract_propose_from_inline_reply(self):
+        self.assertEqual(
+            GridAPIServer._extract_propose(
+                "The gap is real. PROPOSE: disk-space formatter"
+            ),
+            "disk-space formatter",
+        )
+        self.assertEqual(
+            GridAPIServer._extract_propose("PROPOSE: one-line skill\nmore"),
+            "one-line skill",
+        )
+        self.assertEqual(GridAPIServer._extract_propose("no proposal here"), "")
+
+    def test_gap_proposal_request_includes_context(self):
+        gap = {
+            "meta": {
+                "task": "Check free disk space",
+                "expected": "130 GB free",
+                "actual": "RAM mixed with disk",
+                "tool": "system_info",
+                "attempts": 3,
+                "evidence": "disk table",
+                "suggested_help": "deterministic reporter",
+                "complete": True,
+            }
+        }
+        request = GridAPIServer._gap_proposal_request(gap, "disk reporter")
+        for text in (
+            "Check free disk space",
+            "130 GB free",
+            "RAM mixed with disk",
+            "system_info",
+            "3",
+            "disk table",
+            "deterministic reporter",
+            "disk reporter",
+        ):
+            self.assertIn(text, request)
+
     def test_dna_wake_trigger_detection(self):
         self.assertTrue(
             GridAPIServer._should_wake_opencode(

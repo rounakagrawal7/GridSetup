@@ -34,7 +34,7 @@ If the report is complete:
 
 1. Give a short diagnosis of the gap.
 2. Say whether an existing tool or skill already covers it.
-3. If a new reusable skill is needed, include exactly one line:
+3. If a new reusable skill is needed, put `PROPOSE:` at the start of its own line:
    PROPOSE: <short skill request>
 
 Do not include PROPOSE unless a new reusable skill is the right fix. The builder agent prepares the package; the human approves it.
