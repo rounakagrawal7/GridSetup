@@ -261,6 +261,8 @@ If the model says it has no tools, make sure Ollama is running and the model sup
 
 GRID v3 adds a persistent local life layer: identity, goals, commitments, a heartbeat, an iLog, a diary, and messages that wait for you. It stores everything in the same DuckDB as the rest of GRID. In life mode, normal work runs without permission prompts; only deletion, disk/format and shutdown actions ask first.
 
+**Desktop Life workspace:** click **Life** in the sidebar or type `/life` in the desktop app. It has Start, Pause, Resume and Stop, a live activity feed, and panels for status, goals and the diary. The loop runs on the host; Stop is cooperative and may wait for the current model call to finish.
+
 | Command | Action |
 |---|---|
 | `/life` | Start autopilot (stays awake) |
@@ -952,7 +954,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **239 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **240 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

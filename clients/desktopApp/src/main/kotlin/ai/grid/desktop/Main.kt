@@ -349,6 +349,7 @@ private fun App(
     var showProviderDialog by remember { mutableStateOf(false) }
     var showPairDialog by remember { mutableStateOf(false) }
     var showDna by remember { mutableStateOf(false) }
+    var showLife by remember { mutableStateOf(false) }
     var threads by remember { mutableStateOf(emptyList<ThreadSummary>()) }
     var tools by remember { mutableStateOf(emptyList<ToolInfo>()) }
     var totalTokens by remember { mutableStateOf(0) }
@@ -931,7 +932,14 @@ private fun App(
                 )
             )
             name == "/provider" -> openProviderDialog()
-            name == "/dna" -> showDna = true
+            command == "/life" -> {
+                showLife = true
+                showDna = false
+            }
+            name == "/dna" -> {
+                showDna = true
+                showLife = false
+            }
             name == "/tokens" -> items.add(
                 Item.Note(
                     "Session: $runCount runs · ${formatTokens(totalTokens)} tokens\n" +
@@ -1188,7 +1196,14 @@ private fun App(
             onModelChange = { changeModel(it) },
             onProviderChange = { openProviderDialog() },
             onPairPhone = { showPairDialog = true },
-            onDnaRoom = { showDna = true },
+            onDnaRoom = {
+                showDna = true
+                showLife = false
+            },
+            onLifeRoom = {
+                showLife = true
+                showDna = false
+            },
             onThreadOpen = { openThread(it) },
             onRefreshThreads = { refreshThreads() },
             onClearHistory = {
@@ -1210,7 +1225,15 @@ private fun App(
                 send(it)
             },
         )
-        if (showDna) {
+        if (showLife) {
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                LifeScreen(
+                    baseUrl = baseUrl,
+                    token = token,
+                    onClose = { showLife = false },
+                )
+            }
+        } else if (showDna) {
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 DnaRoomScreen(
                     baseUrl = baseUrl,
@@ -1958,6 +1981,176 @@ private fun dnaTranscript(room: DnaRoom?, messages: List<DnaMessage>): String {
 }
 
 @Composable
+private fun LifeScreen(
+    baseUrl: String,
+    token: String,
+    onClose: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var life by remember { mutableStateOf<LifeStatus?>(null) }
+    var focus by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val feedState = rememberLazyListState()
+
+    fun refresh() {
+        scope.launch {
+            val status = withContext(Dispatchers.IO) {
+                fetchLifeStatus(baseUrl, token)
+            }
+            if (status != null) {
+                life = status
+                error = ""
+            } else {
+                error = "Could not load Life. Is the host running?"
+            }
+        }
+    }
+
+    fun act(action: String) {
+        if (busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                postLifeAction(baseUrl, token, action, focus.trim())
+            }
+            if (!ok) {
+                error = "Life action '$action' failed."
+            } else {
+                refresh()
+            }
+            busy = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            val status = withContext(Dispatchers.IO) {
+                fetchLifeStatus(baseUrl, token)
+            }
+            if (status != null) {
+                life = status
+                error = ""
+            }
+            delay(1500)
+        }
+    }
+
+    LaunchedEffect(life?.events?.size) {
+        val events = life?.events
+        if (!events.isNullOrEmpty()) {
+            feedState.animateScrollToItem(events.lastIndex)
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(18.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("GRID Life", color = GridGreen, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(12.dp))
+            val status = life?.status ?: "idle"
+            Text(
+                status.uppercase(),
+                color = when (status) {
+                    "running" -> GridGreen
+                    "paused", "stopping" -> Warning
+                    else -> Muted
+                },
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onClose) {
+                Text("Back", color = GridGreenDim, fontSize = 11.sp)
+            }
+        }
+        Text(
+            life?.goal?.takeIf { it.isNotBlank() }?.let { "Goal: $it" }
+                ?: "The desktop life loop runs on the host.",
+            color = Muted,
+            fontSize = 10.sp,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = focus,
+                onValueChange = { focus = it },
+                label = { Text("Focus (optional)", fontSize = 10.sp) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = { act("start") },
+                enabled = !busy && life?.running != true,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = GridGreen,
+                    contentColor = Color.Black,
+                ),
+            ) { Text("Start", fontSize = 11.sp) }
+            Spacer(Modifier.width(6.dp))
+            OutlinedButton(
+                onClick = { act(if (life?.paused == true) "resume" else "pause") },
+                enabled = !busy && life?.running == true,
+            ) {
+                Text(if (life?.paused == true) "Resume" else "Pause", fontSize = 11.sp)
+            }
+            Spacer(Modifier.width(6.dp))
+            OutlinedButton(
+                onClick = { act("stop") },
+                enabled = !busy && life?.running == true,
+            ) { Text("Stop", color = Danger, fontSize = 11.sp) }
+        }
+        if (error.isNotBlank()) {
+            Text(error, color = Danger, fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp))
+        }
+        if (life?.error?.isNotBlank() == true) {
+            Text(life?.error ?: "", color = Danger, fontSize = 10.sp)
+        }
+        Row(
+            Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp)
+        ) {
+            Column(Modifier.weight(1.7f).fillMaxHeight()) {
+                Text("ACTIVITY", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
+                Spacer(Modifier.height(4.dp))
+                LazyColumn(
+                    state = feedState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    val events = life?.events ?: emptyList()
+                    if (events.isEmpty()) {
+                        item { Text("Start Life to see cycles and tools.", color = Muted, fontSize = 11.sp) }
+                    }
+                    itemsIndexed(events) { _, line ->
+                        Text(
+                            line,
+                            color = if (line.startsWith("[life error]")) Danger else Color.White,
+                            fontSize = 10.sp,
+                            lineHeight = 14.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(
+                Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())
+            ) {
+                Text("STATUS", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
+                Text(life?.statusText ?: "", color = GridGreenDim, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Spacer(Modifier.height(10.dp))
+                Text("GOALS", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
+                Text(life?.goalsText ?: "", color = Color.White, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Spacer(Modifier.height(10.dp))
+                Text("DIARY", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
+                Text(life?.diaryText ?: "", color = Color.White, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+            }
+        }
+    }
+}
+
+@Composable
 private fun DnaRoomScreen(
     baseUrl: String,
     token: String,
@@ -2494,6 +2687,7 @@ private fun Sidebar(
     onProviderChange: () -> Unit,
     onPairPhone: () -> Unit,
     onDnaRoom: () -> Unit,
+    onLifeRoom: () -> Unit,
     onThreadOpen: (String) -> Unit,
     onRefreshThreads: () -> Unit,
     onClearHistory: () -> Unit,
@@ -2609,6 +2803,11 @@ private fun Sidebar(
             onClick = onDnaRoom,
             modifier = Modifier.fillMaxWidth(),
         ) { Text("DNA Room", fontSize = 11.sp, color = GridGreen) }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onLifeRoom,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Life", fontSize = 11.sp, color = GridGreen) }
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("HISTORY", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
@@ -4174,6 +4373,19 @@ private data class DnaRoom(
     val updatedAt: String,
 )
 
+private data class LifeStatus(
+    val running: Boolean,
+    val paused: Boolean,
+    val status: String,
+    val startedAt: String,
+    val goal: String,
+    val events: List<String>,
+    val statusText: String,
+    val goalsText: String,
+    val diaryText: String,
+    val error: String,
+)
+
 private data class DnaMessage(
     val id: Int,
     val sender: String,
@@ -4301,6 +4513,49 @@ private fun dnaMessageFrom(element: JsonElement?): DnaMessage? {
         gapCorrelation = meta?.get("correlation")?.jsonPrimitive?.contentOrNull ?: "",
         gapAuto = meta?.get("auto")?.jsonPrimitive?.booleanOrNull ?: false,
     )
+}
+
+private fun lifeStatusFrom(root: JsonObject?): LifeStatus? {
+    root ?: return null
+    val events = root["events"]?.jsonArray
+        ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+        ?: emptyList()
+    return LifeStatus(
+        running = root["running"]?.jsonPrimitive?.booleanOrNull ?: false,
+        paused = root["paused"]?.jsonPrimitive?.booleanOrNull ?: false,
+        status = root["status"]?.jsonPrimitive?.contentOrNull ?: "idle",
+        startedAt = root["started_at"]?.jsonPrimitive?.contentOrNull ?: "",
+        goal = root["goal"]?.jsonPrimitive?.contentOrNull ?: "",
+        events = events,
+        statusText = root["status_text"]?.jsonPrimitive?.contentOrNull ?: "",
+        goalsText = root["goals_text"]?.jsonPrimitive?.contentOrNull ?: "",
+        diaryText = root["diary_text"]?.jsonPrimitive?.contentOrNull ?: "",
+        error = root["error"]?.jsonPrimitive?.contentOrNull ?: "",
+    )
+}
+
+private fun fetchLifeStatus(baseUrl: String, token: String): LifeStatus? {
+    val root = dnaHttpJson("$baseUrl/api/v1/life/status", token) ?: return null
+    return lifeStatusFrom(root)
+}
+
+private fun postLifeAction(
+    baseUrl: String,
+    token: String,
+    action: String,
+    focus: String = "",
+): Boolean {
+    val body = if (action == "start") {
+        buildJsonObject { put("focus", focus) }.toString()
+    } else {
+        "{}"
+    }
+    return dnaHttpJson(
+        "$baseUrl/api/v1/life/$action",
+        token,
+        "POST",
+        body,
+    ) != null
 }
 
 private fun fetchDnaRooms(baseUrl: String, token: String): List<DnaRoom>? {

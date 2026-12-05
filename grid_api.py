@@ -26,6 +26,7 @@ import sys
 import threading
 import time
 import uuid
+from collections import deque
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -407,6 +408,40 @@ class DiscoveryResponder(threading.Thread):
                 pass
 
 
+class LifeFeedConsole:
+    """Rich console that records rendered lines for the desktop Life feed."""
+
+    encoding = "utf-8"
+
+    def __init__(self, events, width: int = 120):
+        from rich.console import Console
+
+        self.events = events
+        self._console = Console(
+            file=self,
+            width=width,
+            force_terminal=False,
+            color_system=None,
+            legacy_windows=False,
+        )
+
+    def write(self, text):
+        for line in str(text).splitlines():
+            clean = line.rstrip()
+            if clean:
+                self.events.append(clean)
+        return len(text)
+
+    def flush(self) -> None:
+        return None
+
+    def isatty(self) -> bool:
+        return False
+
+    def print(self, *args, **kwargs) -> None:
+        self._console.print(*args, **kwargs)
+
+
 class GridAPIServer:
     """AG-UI HTTP server bound to loopback by default."""
 
@@ -462,6 +497,14 @@ class GridAPIServer:
         self._dna_asks: set = set()
         self._dna_ask_lock = threading.Lock()
         self._dna_chat_lock = threading.Lock()
+        self._life_lock = threading.Lock()
+        self._life_runner = None
+        self._life_thread = None
+        self._life_stop_event = None
+        self._life_events: deque = deque(maxlen=500)
+        self._life_started_at = ""
+        self._life_last_error = ""
+        self._life_stopping = False
         self.shutdown_event = threading.Event()
 
     # ── handlers ─────────────────────────────────────────────
@@ -1413,6 +1456,177 @@ class GridAPIServer:
             "generation": genome["generation"],
             "genome": genome.get("path"),
         }
+
+    def _life_engine(self):
+        tools = getattr(self.runtime, "Tools", None)
+        life = getattr(tools, "life", None) if tools is not None else None
+        return tools, life
+
+    def _life_status(self) -> Tuple[int, Dict[str, Any]]:
+        _tools, life = self._life_engine()
+        if life is None:
+            return 503, {
+                "ok": False,
+                "error": "GRID Life needs DuckDB and a local host.",
+            }
+        with self._life_lock:
+            running = bool(
+                self._life_thread is not None and self._life_thread.is_alive()
+            )
+            started_at = self._life_started_at
+            error = self._life_last_error
+            stopping = self._life_stopping
+            events = list(self._life_events)[-250:]
+        try:
+            paused = bool(life.is_paused())
+        except Exception:
+            paused = False
+        status = (
+            "stopping"
+            if running and stopping
+            else ("paused" if paused else ("running" if running else "idle"))
+        )
+        try:
+            status_text = life.status_text()
+        except Exception as exc:
+            status_text = f"status unavailable: {exc}"
+        try:
+            goals_text = life.goals_text()
+        except Exception:
+            goals_text = ""
+        try:
+            diary_text = life.diary_text(5)
+        except Exception:
+            diary_text = ""
+        goal = ""
+        try:
+            active = life.list_goals("active")
+            if active:
+                goal = str(active[0].get("title") or "")
+        except Exception:
+            pass
+        return 200, {
+            "ok": True,
+            "running": running,
+            "paused": paused,
+            "status": status,
+            "started_at": started_at,
+            "goal": goal,
+            "events": events,
+            "status_text": status_text,
+            "goals_text": goals_text,
+            "diary_text": diary_text,
+            "error": error,
+        }
+
+    def _life_start(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+        tools, life = self._life_engine()
+        if tools is None or life is None:
+            return 503, {
+                "ok": False,
+                "error": "GRID Life needs DuckDB and a local host.",
+            }
+        focus = str(body.get("focus") or "").strip()[:1000]
+        with self._life_lock:
+            if self._life_thread is not None and self._life_thread.is_alive():
+                return 409, {"ok": False, "error": "Life is already running."}
+            from grid_awake import ResidentAutopilot, life_permissions
+
+            self._life_events.clear()
+            stop_event = threading.Event()
+            console = LifeFeedConsole(self._life_events)
+            permissions = life_permissions(
+                (self.config or {}).get("permissions") or {}
+            )
+            runner = ResidentAutopilot(
+                life,
+                self.orchestrator,
+                console,
+                permissions=permissions,
+                stop_event=stop_event,
+                tools=tools,
+                interval=20,
+                idle_interval=60,
+                quiet_hours=False,
+                startup_grace=0,
+                checkin_cycles=0,
+                deliver_messages=True,
+                farewell="Life stopped.",
+                input_hint="Use the Life controls to stop.",
+            )
+            self._life_runner = runner
+            self._life_stop_event = stop_event
+            self._life_started_at = datetime.now().isoformat(timespec="seconds")
+            self._life_last_error = ""
+            self._life_stopping = False
+
+            def _run() -> None:
+                try:
+                    runner.run(focus or None)
+                except Exception as exc:
+                    self._life_last_error = str(exc)
+                    self._life_events.append(f"[life error] {exc}")
+                finally:
+                    with self._life_lock:
+                        self._life_runner = None
+                        self._life_thread = None
+                        self._life_stop_event = None
+                        self._life_stopping = False
+
+            thread = threading.Thread(
+                target=_run,
+                name="grid-desktop-life",
+                daemon=True,
+            )
+            self._life_thread = thread
+            thread.start()
+        return 202, {
+            "ok": True,
+            "status": "running",
+            "started_at": self._life_started_at,
+        }
+
+    def _life_stop(self) -> Tuple[int, Dict[str, Any]]:
+        with self._life_lock:
+            stop = self._life_stop_event
+            runner = self._life_runner
+            already = self._life_stopping
+            if stop is not None:
+                self._life_stopping = True
+        if stop is None:
+            return 200, {"ok": True, "status": "idle"}
+        if not already:
+            self._life_events.append(
+                "Stop requested; waiting for the current model call to finish."
+            )
+        stop.set()
+        token = getattr(runner, "token", None)
+        if token is not None:
+            try:
+                token.cancel()
+            except Exception:
+                pass
+        return 202, {"ok": True, "status": "stopping"}
+
+    def _life_pause(self) -> Tuple[int, Dict[str, Any]]:
+        _tools, life = self._life_engine()
+        if life is None:
+            return 503, {"ok": False, "error": "GRID Life is unavailable."}
+        try:
+            message = life.set_paused(True)
+        except Exception as exc:
+            return 500, {"ok": False, "error": str(exc)}
+        return 200, {"ok": True, "paused": True, "message": message}
+
+    def _life_resume(self) -> Tuple[int, Dict[str, Any]]:
+        _tools, life = self._life_engine()
+        if life is None:
+            return 503, {"ok": False, "error": "GRID Life is unavailable."}
+        try:
+            message = life.set_paused(False)
+        except Exception as exc:
+            return 500, {"ok": False, "error": str(exc)}
+        return 200, {"ok": True, "paused": False, "message": message}
 
     def _model_info(self) -> Dict[str, Any]:
         backend = getattr(self.orchestrator, "backend", None)
@@ -2447,6 +2661,9 @@ class GridAPIServer:
                     server._json(self, 200, server._model_info())
                 elif path == "/api/v1/provider":
                     server._json(self, 200, server._provider_info())
+                elif path == "/api/v1/life/status":
+                    code, payload = server._life_status()
+                    server._json(self, code, payload)
                 elif path == "/api/v1/pair/code":
                     server._json(
                         self,
@@ -2551,6 +2768,22 @@ class GridAPIServer:
                     return
                 if path == "/api/v1/dna/rooms":
                     code, payload = server._dna_create(self._read_json())
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/life/start":
+                    code, payload = server._life_start(self._read_json())
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/life/pause":
+                    code, payload = server._life_pause()
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/life/resume":
+                    code, payload = server._life_resume()
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/life/stop":
+                    code, payload = server._life_stop()
                     server._json(self, code, payload)
                     return
                 if path.startswith("/api/v1/dna/proposals/"):

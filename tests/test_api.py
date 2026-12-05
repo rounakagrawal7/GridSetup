@@ -205,6 +205,41 @@ class APITestCase(unittest.TestCase):
         self.assertEqual(answer["content"], "room answer")
         self.assertEqual(payload["room"]["status"], "idle")
 
+    def test_life_status_endpoint(self):
+        class FakeLife:
+            def is_paused(self):
+                return False
+
+            def status_text(self):
+                return "GRID Life - status\n  State: awake"
+
+            def goals_text(self):
+                return "Goal: Test goal"
+
+            def diary_text(self, limit=5):
+                return "Diary entry"
+
+            def list_goals(self, status="active"):
+                return [{"title": "Test goal"}]
+
+        from grid_agent import Tools
+
+        old = Tools.life
+        Tools.life = FakeLife()
+        try:
+            response = requests.get(
+                f"{self.base}/life/status",
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(response.status_code, 200)
+            payload = response.json()
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["goal"], "Test goal")
+            self.assertIn("events", payload)
+        finally:
+            Tools.life = old
+
     def test_dna_gap_posts_and_dedupes(self):
         created = requests.post(
             f"{self.base}/dna/rooms",

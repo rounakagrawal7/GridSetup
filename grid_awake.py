@@ -1855,6 +1855,14 @@ class ResidentAutopilot(AutopilotRunner):
         stop_event=None,
         log=None,
         tools=None,
+        interval: Optional[int] = None,
+        idle_interval: Optional[int] = None,
+        quiet_hours: Optional[bool] = None,
+        startup_grace: Optional[int] = None,
+        checkin_cycles: int = 0,
+        deliver_messages: bool = False,
+        farewell: str = "",
+        input_hint: str = "",
     ):
         super().__init__(
             life,
@@ -1864,19 +1872,44 @@ class ResidentAutopilot(AutopilotRunner):
             tools=tools,
         )
         cfg = getattr(self.life, "cfg", {}) or {}
-        self.interval = max(30, int(cfg.get("resident_interval_seconds", 300)))
-        self.idle_interval = max(60, int(cfg.get("resident_idle_seconds", 900)))
-        self.checkin_cycles = 0
+        self.interval = max(
+            5,
+            int(
+                interval
+                if interval is not None
+                else cfg.get("resident_interval_seconds", 300)
+            ),
+        )
+        self.idle_interval = max(
+            15,
+            int(
+                idle_interval
+                if idle_interval is not None
+                else cfg.get("resident_idle_seconds", 900)
+            ),
+        )
+        self.checkin_cycles = max(0, int(checkin_cycles))
         self.self_direct = bool(cfg.get("autopilot_self_direct", True))
         self.stop_event = stop_event or threading.Event()
         self.log = log
-        self.quiet_hours = bool(cfg.get("resident_quiet_hours", True))
+        self.quiet_hours = bool(
+            cfg.get("resident_quiet_hours", True)
+            if quiet_hours is None
+            else quiet_hours
+        )
         self._logged_quiet = False
-        self.deliver_messages = False
-        try:
-            grace = max(0, int(cfg.get("resident_startup_grace_seconds", 120)))
-        except (TypeError, ValueError):
-            grace = 120
+        self.deliver_messages = bool(deliver_messages)
+        self._farewell_text = farewell or "Resident stopped; handing back to the app."
+        self._input_hint_text = input_hint or "I keep my own clock and rest when there is nothing to do."
+        if startup_grace is None:
+            try:
+                grace = max(
+                    0, int(cfg.get("resident_startup_grace_seconds", 120))
+                )
+            except (TypeError, ValueError):
+                grace = 120
+        else:
+            grace = max(0, int(startup_grace))
         self.startup_grace_until = time.time() + grace if grace else 0.0
 
     def _log(self, text: str) -> None:
@@ -1939,10 +1972,10 @@ class ResidentAutopilot(AutopilotRunner):
             time.sleep(0.5)
 
     def _farewell(self) -> str:
-        return "Resident stopped; handing back to the app."
+        return self._farewell_text
 
     def _input_hint(self) -> str:
-        return "I keep my own clock and rest when there is nothing to do."
+        return self._input_hint_text
 
     def _rest_if_needed(self) -> bool:
         in_quiet = getattr(self.life, "in_quiet_hours", None)
