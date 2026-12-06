@@ -263,6 +263,8 @@ GRID v3 adds a persistent local life layer: identity, goals, commitments, a hear
 
 **Desktop Life workspace:** click **Life** in the sidebar or type `/life` in the desktop app. It has Start, Pause, Resume and Stop, a clean live activity feed, and Status / Goals / Diary tabs. The loop runs on the host; Stop is cooperative and may wait for the current model call to finish.
 
+**Android Life workspace:** after pairing, tap **Life** in the chat header. The phone shows the same Start / Pause / Resume / Stop controls, live feed, and Status / Goals / Diary tabs over the LAN. Android back returns to chat.
+
 | Command | Action |
 |---|---|
 | `/life` | Start autopilot (stays awake) |

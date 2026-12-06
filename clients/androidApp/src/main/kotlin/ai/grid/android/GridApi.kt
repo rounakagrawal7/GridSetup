@@ -54,6 +54,19 @@ internal data class ProviderInfo(
     val providers: List<ProviderOption>,
 )
 
+internal data class LifeStatus(
+    val running: Boolean,
+    val paused: Boolean,
+    val status: String,
+    val startedAt: String,
+    val goal: String,
+    val events: List<String>,
+    val statusText: String,
+    val goalsText: String,
+    val diaryText: String,
+    val error: String,
+)
+
 internal fun normalizePairingCode(raw: String): String =
     raw.filter { it.isDigit() }.take(6)
 
@@ -225,6 +238,44 @@ internal fun fetchThreadMessages(
             surfaceId = item.optString("surfaceId"),
         )
     }
+}
+
+internal fun fetchLifeStatus(baseUrl: String, token: String): LifeStatus {
+    val root = getJson(baseUrl, token, "/api/v1/life/status")
+    val array = root.optJSONArray("events")
+    val events = if (array == null) {
+        emptyList()
+    } else {
+        (0 until array.length()).mapNotNull { index ->
+            array.optString(index).takeIf { it.isNotBlank() }
+        }
+    }
+    return LifeStatus(
+        running = root.optBoolean("running"),
+        paused = root.optBoolean("paused"),
+        status = root.optString("status", "idle"),
+        startedAt = root.optString("started_at"),
+        goal = root.optString("goal"),
+        events = events,
+        statusText = root.optString("status_text"),
+        goalsText = root.optString("goals_text"),
+        diaryText = root.optString("diary_text"),
+        error = root.optString("error"),
+    )
+}
+
+internal fun postLifeAction(
+    baseUrl: String,
+    token: String,
+    action: String,
+    focus: String = "",
+) {
+    val body = if (action == "start") {
+        JSONObject().put("focus", focus)
+    } else {
+        JSONObject()
+    }
+    postJson(baseUrl, token, "/api/v1/life/$action", body)
 }
 
 internal fun fetchProviderInfo(baseUrl: String, token: String): ProviderInfo {

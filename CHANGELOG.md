@@ -67,6 +67,10 @@
   Stop controls, a clean host-side activity feed, and Status / Goals / Diary
   tabs. The host API owns the loop; stop is cooperative and reports `stopping`
   while the current model call finishes.
+- Android Life workspace: the chat header now opens the same host-side
+  Start/Pause/Resume/Stop controls, live feed and Status/Goals/Diary tabs over
+  the LAN. Back returns to chat; the screen polls every 2 seconds and reports
+  `stopping` until the current model call finishes.
 - Life autopilot falls back to a concrete goal after two empty self-proposals,
   retries tool errors instead of pausing immediately, and rejects answers that
   say "couldn't", "not available" or "do not have access", or claim a code/file

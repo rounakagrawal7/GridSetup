@@ -5,6 +5,7 @@ import ai.grid.shared.GridEvent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -119,6 +120,7 @@ private fun GridRoot(store: TokenStore) {
     var baseUrl by remember { mutableStateOf(normalizeBaseUrl(store.loadUrl())) }
     var token by remember { mutableStateOf(store.loadToken()) }
     var editing by remember { mutableStateOf(token.isBlank()) }
+    var showLife by remember { mutableStateOf(false) }
 
     if (editing) {
         SetupScreen(
@@ -132,11 +134,18 @@ private fun GridRoot(store: TokenStore) {
                 editing = false
             },
         )
+    } else if (showLife) {
+        LifeScreen(
+            baseUrl = baseUrl,
+            token = token,
+            onBack = { showLife = false },
+        )
     } else {
         ChatScreen(
             baseUrl = baseUrl,
             token = token,
             onSettings = { editing = true },
+            onLife = { showLife = true },
         )
     }
 }
@@ -330,7 +339,268 @@ private fun SetupScreen(
 }
 
 @Composable
-private fun ChatScreen(baseUrl: String, token: String, onSettings: () -> Unit) {
+private fun LifeScreen(
+    baseUrl: String,
+    token: String,
+    onBack: () -> Unit,
+) {
+    BackHandler { onBack() }
+    val scope = rememberCoroutineScope()
+    var life by remember { mutableStateOf<LifeStatus?>(null) }
+    var focus by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var tab by remember { mutableStateOf("Feed") }
+    val feedState = rememberLazyListState()
+    val infoScroll = rememberScrollState()
+
+    LaunchedEffect(baseUrl, token) {
+        while (true) {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    Result.success(fetchLifeStatus(baseUrl, token))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    Result.failure(failure)
+                }
+            }
+            result.onSuccess {
+                life = it
+                error = ""
+            }.onFailure {
+                if (life == null) {
+                    error = "Life: ${it.message ?: it.javaClass.simpleName}"
+                }
+            }
+            delay(2000)
+        }
+    }
+
+    LaunchedEffect(life?.events?.size) {
+        val events = life?.events
+        if (!events.isNullOrEmpty()) {
+            feedState.animateScrollToItem(events.lastIndex)
+        }
+    }
+
+    LaunchedEffect(tab) {
+        infoScroll.scrollTo(0)
+    }
+
+    fun act(action: String) {
+        if (busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            val failure = withContext(Dispatchers.IO) {
+                try {
+                    postLifeAction(baseUrl, token, action, focus.trim())
+                    null
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    failure
+                }
+            }
+            if (failure != null) {
+                error = "Life $action failed: ${failure.message ?: failure.javaClass.simpleName}"
+            } else {
+                val refreshed = withContext(Dispatchers.IO) {
+                    try {
+                        fetchLifeStatus(baseUrl, token)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                if (refreshed != null) {
+                    life = refreshed
+                    error = ""
+                }
+            }
+            busy = false
+        }
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("GRID Life", color = GridGreen, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(8.dp))
+            val state = life?.status ?: "idle"
+            Text(
+                state.uppercase(),
+                color = when (state) {
+                    "running" -> GridGreen
+                    "paused", "stopping" -> Warning
+                    else -> Muted
+                },
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+            Spacer(Modifier.weight(1f))
+            TextButton(
+                onClick = onBack,
+                contentPadding = PaddingValues(horizontal = 6.dp),
+            ) { Text("Back", fontSize = 11.sp) }
+        }
+        Text(
+            life?.goal?.takeIf { it.isNotBlank() }?.let { "Goal: $it" }
+                ?: "The life loop runs on the host.",
+            color = Muted,
+            fontSize = 10.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = focus,
+            onValueChange = { focus = it },
+            label = { Text("Focus (optional)", fontSize = 10.sp) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Button(
+                onClick = { act("start") },
+                enabled = !busy && life?.running != true,
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = GridGreen,
+                    contentColor = Color.Black,
+                ),
+            ) { Text("Start", fontSize = 11.sp) }
+            OutlinedButton(
+                onClick = { act(if (life?.paused == true) "resume" else "pause") },
+                enabled = !busy && life?.running == true,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    if (life?.paused == true) "Resume" else "Pause",
+                    fontSize = 11.sp,
+                )
+            }
+            OutlinedButton(
+                onClick = { act("stop") },
+                enabled = !busy && life?.running == true,
+                modifier = Modifier.weight(1f),
+            ) { Text("Stop", color = Danger, fontSize = 11.sp) }
+        }
+        if (error.isNotBlank()) {
+            Text(
+                error,
+                color = Danger,
+                fontSize = 10.sp,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        if (life?.error?.isNotBlank() == true) {
+            Text(life?.error ?: "", color = Danger, fontSize = 10.sp)
+        }
+        if (life?.status == "stopping") {
+            Text(
+                "Waiting for the current model call to finish…",
+                color = Warning,
+                fontSize = 10.sp,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth()) {
+            listOf("Feed", "Status", "Goals", "Diary").forEach { name ->
+                TextButton(
+                    onClick = { tab = name },
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        name.uppercase(),
+                        color = if (tab == name) GridGreen else Muted,
+                        fontSize = 9.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+        }
+        when (tab) {
+            "Feed" -> {
+                LazyColumn(
+                    state = feedState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    val events = life?.events ?: emptyList()
+                    if (events.isEmpty()) {
+                        item {
+                            Text(
+                                "Start Life to see cycles and tools.",
+                                color = Muted,
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                    itemsIndexed(events) { _, line ->
+                        Text(
+                            line,
+                            color = lifeEventColor(line),
+                            fontSize = 10.sp,
+                            lineHeight = 14.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
+            else -> {
+                val body = when (tab) {
+                    "Goals" -> life?.goalsText ?: ""
+                    "Diary" -> life?.diaryText ?: ""
+                    else -> life?.statusText ?: ""
+                }
+                Text(
+                    body.ifBlank { "No data yet." },
+                    color = if (tab == "Status") GridGreenDim else Color.White,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(infoScroll),
+                )
+            }
+        }
+    }
+}
+
+private fun lifeEventColor(line: String): Color = when {
+    line.startsWith("[life error]") -> Danger
+    line.startsWith("Cycle") -> GridGreen
+    line.startsWith("Goal") -> GridGreenDim
+    line.startsWith("Running tool") || line.startsWith("Tool") -> Warning
+    line.startsWith("Stop requested") -> Warning
+    line.startsWith("Thinking") || line.startsWith("Resting") -> Muted
+    else -> Color.White
+}
+
+@Composable
+private fun ChatScreen(
+    baseUrl: String,
+    token: String,
+    onSettings: () -> Unit,
+    onLife: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val items = remember { mutableStateListOf<Item>() }
     val listState = rememberLazyListState()
@@ -773,6 +1043,10 @@ private fun ChatScreen(baseUrl: String, token: String, onSettings: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                TextButton(
+                    onClick = onLife,
+                    contentPadding = PaddingValues(horizontal = 6.dp),
+                ) { Text("Life", fontSize = 11.sp) }
                 TextButton(
                     onClick = {
                         threadId = GridAgentClient.newThreadId()
