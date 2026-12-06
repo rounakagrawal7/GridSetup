@@ -10,6 +10,7 @@ not required to run GRID.
 | `run_pilot.ps1` | Visible Windows Terminal launcher for `pilot_session.py`. |
 | `boot_watch.py` | One-reboot visible-window and process logger for diagnosing startup popups. |
 | `life_monitor.py` | Poll a running host Life session, stop it at a cycle limit, and save the feed plus goals/diary to `logs/`. |
+| `check_secrets.py` | Fail CI when a tracked file contains a credential-shaped value; keeps the test-fixture allowlist small. |
 
 Install the optional dependencies for the pilot and boot watcher:
 
@@ -31,6 +32,9 @@ Start-Process wt.exe -ArgumentList @('powershell','-NoExit','-File', (Resolve-Pa
 
 # Watch a running host Life session and stop at cycle 10
 .\.venv\Scripts\python.exe tools\life_monitor.py --max-cycles 10 --interval 15
+
+# Scan tracked files for credential-shaped values
+.\.venv\Scripts\python.exe tools\check_secrets.py
 ```
 
 Logs are written under `logs/`, which is gitignored.

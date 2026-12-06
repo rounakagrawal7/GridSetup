@@ -4,7 +4,7 @@
 
 ### General Reconnaissance & Intelligence Dashboard
 
-*Local-first AI agent with a native Compose Desktop app, Android companion, and an 82-tool reconnaissance stack.*
+*Local-first AI agent with a native Compose Desktop app, Android companion, persistent Life loop, human-approved DNA skill evolution, and an 82-tool reconnaissance stack.*
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/) [![Tools](https://img.shields.io/badge/82%20Tools-Recon%2FRadio%2FSAT%2FIoT-orange.svg)](README.md) [![Desktop + Android](https://img.shields.io/badge/Desktop%20%2B%20Android-Compose%20Multiplatform-7F52FF.svg)](clients/) [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00FF88.svg)](docs/ADR-0002-kmp-agent-ui.md) [![Local-First](https://img.shields.io/badge/Local--First-Optional%20Sync-green.svg)](README.md) [![User Manual](https://img.shields.io/badge/User%20Manual-GRID_Tools_Test_Guide-blueviolet.svg)](GRID_Tools_Test_Guide.docx)
 
@@ -28,13 +28,29 @@ Memory is layered and local: a durable user profile, DuckDB atoms/scenarios, raw
 
 ### New in this build
 
+- **GRID Life**: a persistent local agent with identity, goals, commitments, heartbeat, iLog, diary and messages. Start, pause, resume and stop it from the desktop or Android; normal work runs without prompts, while deletion, disk/format and shutdown still ask first.
+- **DNA Level 2**: a shared room where you, GRID and OpenCode can propose skills, inspect diffs and test output, request changes, and approve or reject adoption. Approved skills are staged, tested, verified, recorded in `refs/dna/generations/` and applied only under `skills/`.
+- **DNA controls**: live SSE, scoped `run/dna_token`, per-room turn/token budgets, a dedicated Stop, room archive/delete, generation history, and Android review notifications.
 - **Desktop + Android clients** over AG-UI 1.0 (HTTP + SSE), with a shared Kotlin client.
 - **First-run setup**: choose provider, load models, write `config.json`, and start the local host from the desktop.
 - **Provider switching** in the sidebar: Ollama, LM Studio, OpenRouter, OpenAI.
 - **Thread history and replay**, including persisted tool cards; click a thread while a run is streaming to stop and reload it.
 - **Server-driven UI** (`grid_ui.py`): tool results and REA findings render as native cards, tables, key/value grids, charts and artifacts with a plain-text fallback.
-- **Slash subcommands** for `/social`, `/ctf`, `/rea`, `/satellite`, `/radio`, `/micro`, `/osint`, `/gcal`, `/gsheet`, `/jobs`, `/life`, `/memory`, `/persona` and `/pb`.
+- **Slash subcommands** for `/social`, `/ctf`, `/rea`, `/satellite`, `/radio`, `/micro`, `/osint`, `/gcal`, `/gsheet`, `/jobs`, `/life`, `/dna`, `/memory`, `/persona` and `/pb`.
 - **PocketBase** is now available from `--api` mode as an optional mirror; **DuckDB** remains the primary memory/analytics store.
+
+### Current status
+
+- **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
+- Python suite: **251 tests**. Android unit tests and debug APK build run in CI alongside the Python suite.
+- Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
+
+### Security and local data
+
+- Never commit `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` or `clients/local.properties`; `.gitignore` already excludes them.
+- `run/api_token` is the full host token; `run/dna_token` is scoped to `/api/v1/dna/*` and is what `dna_cli.py` and OpenCode use by default.
+- `python tools/check_secrets.py` scans every tracked file for credential-shaped values and runs in CI on each push.
+- If a real key was ever pasted into a tracked file, rotate it first. Removing it from the current tree is not enough because it remains in git history.
 
 ---
 

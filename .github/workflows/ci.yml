@@ -48,6 +48,9 @@ jobs:
             Write-Host "PASS $file"
           }
 
+      - name: Secret scan
+        run: python tools/check_secrets.py
+
       - name: Install import-test dependencies
         run: |
           python -m pip install --upgrade pip
