@@ -49,7 +49,8 @@ class FakeOllamaClient:
 
 class ThinkOptionTests(unittest.TestCase):
     def test_think_defaults_to_false_and_is_sent(self):
-        with mock.patch("grid_agent.load_config", return_value={}):
+        with mock.patch("grid_agent.load_config", return_value={}), \
+                mock.patch.object(LLMBackend, "_init_client", return_value=None):
             backend = LLMBackend("ollama", "gemma4:12b-it-qat", "http://localhost:11434")
         backend._client = FakeOllamaClient()
         backend.chat([{"role": "user", "content": "hi"}])
@@ -59,7 +60,7 @@ class ThinkOptionTests(unittest.TestCase):
         with mock.patch(
             "grid_agent.load_config",
             return_value={"think": True, "stream_timeout_seconds": 600},
-        ):
+        ), mock.patch.object(LLMBackend, "_init_client", return_value=None):
             backend = LLMBackend("ollama", "gemma4:12b-it-qat", "http://localhost:11434")
         self.assertTrue(backend.think)
         self.assertEqual(backend.stream_timeout, 600)
