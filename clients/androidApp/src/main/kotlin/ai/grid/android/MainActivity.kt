@@ -75,6 +75,9 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.CancellationException
@@ -353,27 +356,30 @@ private fun LifeScreen(
     var tab by remember { mutableStateOf("Feed") }
     val feedState = rememberLazyListState()
     val infoScroll = rememberScrollState()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    LaunchedEffect(baseUrl, token) {
-        while (true) {
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    Result.success(fetchLifeStatus(baseUrl, token))
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
-                    Result.failure(failure)
+    LaunchedEffect(baseUrl, token, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val result = withContext(Dispatchers.IO) {
+                    try {
+                        Result.success(fetchLifeStatus(baseUrl, token))
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        Result.failure(failure)
+                    }
                 }
-            }
-            result.onSuccess {
-                life = it
-                error = ""
-            }.onFailure {
-                if (life == null) {
-                    error = "Life: ${it.message ?: it.javaClass.simpleName}"
+                result.onSuccess {
+                    life = it
+                    error = ""
+                }.onFailure {
+                    if (life == null) {
+                        error = "Life: ${it.message ?: it.javaClass.simpleName}"
+                    }
                 }
+                delay(2000)
             }
-            delay(2000)
         }
     }
 
