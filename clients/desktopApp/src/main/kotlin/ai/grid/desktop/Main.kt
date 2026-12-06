@@ -89,6 +89,7 @@ import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -98,6 +99,7 @@ import java.nio.file.Path
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -2197,31 +2199,71 @@ private fun DnaRoomScreen(
 ) {
     val scope = rememberCoroutineScope()
     var room by remember { mutableStateOf<DnaRoom?>(null) }
+    var rooms by remember { mutableStateOf<List<DnaRoom>>(emptyList()) }
+    var generations by remember { mutableStateOf<List<DnaGeneration>>(emptyList()) }
     val messages = remember { mutableStateListOf<DnaMessage>() }
     var input by remember { mutableStateOf(TextFieldValue("")) }
     var busy by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
     var copiedAll by remember { mutableStateOf(false) }
+    var showManage by remember { mutableStateOf(false) }
+    var showArchived by remember { mutableStateOf(false) }
+    var changesProposal by remember { mutableStateOf("") }
+    var changesNotes by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<DnaRoom?>(null) }
+    var diffs by remember { mutableStateOf<Map<String, List<DnaDiffFile>>>(emptyMap()) }
+    var diffLoading by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+
+    fun ingestMessage(message: DnaMessage) {
+        if (messages.none { it.id == message.id }) {
+            messages.add(message)
+        }
+    }
 
     fun ingest(payload: DnaRoomPayload) {
         room = payload.room
-        val known = messages.map { it.id }.toSet()
-        payload.messages.forEach { message ->
-            if (message.id !in known) messages.add(message)
+        payload.messages.forEach { ingestMessage(it) }
+    }
+
+    fun openRoom(selected: DnaRoom) {
+        room = selected
+        messages.clear()
+        loading = true
+        error = ""
+        scope.launch {
+            val payload = withContext(Dispatchers.IO) {
+                fetchDnaRoom(baseUrl, token, selected.id, 0)
+            }
+            if (payload != null) {
+                ingest(payload)
+            } else {
+                error = "Could not open ${selected.title}."
+            }
+            loading = false
+        }
+    }
+
+    fun refreshRooms() {
+        scope.launch {
+            val found = withContext(Dispatchers.IO) {
+                fetchDnaRooms(baseUrl, token, showArchived)
+            }
+            if (found != null) rooms = found
         }
     }
 
     LaunchedEffect(Unit) {
         loading = true
-        val rooms = withContext(Dispatchers.IO) { fetchDnaRooms(baseUrl, token) }
-        if (rooms == null) {
+        val found = withContext(Dispatchers.IO) { fetchDnaRooms(baseUrl, token) }
+        if (found == null) {
             error = "Could not load DNA rooms. Is the host running?"
             loading = false
             return@LaunchedEffect
         }
-        val active = rooms.firstOrNull() ?: withContext(Dispatchers.IO) {
+        rooms = found
+        val active = found.firstOrNull() ?: withContext(Dispatchers.IO) {
             createDnaRoom(baseUrl, token, "GRID x OpenCode")
         }
         if (active == null) {
@@ -2229,21 +2271,34 @@ private fun DnaRoomScreen(
             loading = false
             return@LaunchedEffect
         }
-        room = active
-        withContext(Dispatchers.IO) {
-            fetchDnaRoom(baseUrl, token, active.id, 0)
-        }?.let { ingest(it) }
-        loading = false
+        openRoom(active)
     }
 
     LaunchedEffect(room?.id) {
         val id = room?.id ?: return@LaunchedEffect
-        while (true) {
-            delay(1500)
-            val payload = withContext(Dispatchers.IO) {
-                fetchDnaRoom(baseUrl, token, id, messages.lastOrNull()?.id ?: 0)
+        val stream = Channel<DnaStreamEvent>(Channel.UNLIMITED)
+        val producer = launch(Dispatchers.IO) {
+            streamDnaRoom(baseUrl, token, id, messages.lastOrNull()?.id ?: 0) {
+                stream.trySend(it)
             }
-            if (payload != null) ingest(payload)
+        }
+        try {
+            for (event in stream) {
+                val element = runCatching {
+                    Json.parseToJsonElement(event.data)
+                }.getOrNull()
+                when (event.kind) {
+                    "room" -> dnaRoomFrom(
+                        element?.jsonObject?.get("room")
+                    )?.let { room = it }
+                    "message" -> dnaMessageFrom(element)?.let {
+                        ingestMessage(it)
+                    }
+                }
+            }
+        } finally {
+            producer.cancel()
+            stream.close()
         }
     }
 
@@ -2360,6 +2415,121 @@ private fun DnaRoomScreen(
         }
     }
 
+    fun stopRoom() {
+        val id = room?.id ?: return
+        if (busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                postDnaStop(baseUrl, token, id)
+            }
+            if (!ok) error = "Could not stop the room turn."
+            val payload = withContext(Dispatchers.IO) {
+                fetchDnaRoom(baseUrl, token, id, 0)
+            }
+            if (payload != null) ingest(payload)
+            busy = false
+        }
+    }
+
+    fun submitChanges() {
+        val proposalId = changesProposal
+        if (proposalId.isBlank() || busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                postDnaChanges(baseUrl, token, proposalId, changesNotes)
+            }
+            if (!ok) error = "Could not request changes."
+            val id = room?.id
+            if (id != null) {
+                val payload = withContext(Dispatchers.IO) {
+                    fetchDnaRoom(baseUrl, token, id, messages.lastOrNull()?.id ?: 0)
+                }
+                if (payload != null) ingest(payload)
+            }
+            changesProposal = ""
+            changesNotes = ""
+            busy = false
+        }
+    }
+
+    fun loadDiff(proposalId: String) {
+        if (proposalId.isBlank() || diffLoading == proposalId) return
+        diffLoading = proposalId
+        error = ""
+        scope.launch {
+            val files = withContext(Dispatchers.IO) {
+                fetchDnaDiff(baseUrl, token, proposalId)
+            }
+            if (files == null) {
+                error = "Could not load the proposal diff."
+            } else {
+                diffs = diffs + (proposalId to files)
+            }
+            diffLoading = ""
+        }
+    }
+
+    fun setArchived(target: DnaRoom, archived: Boolean) {
+        if (busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                postDnaArchive(baseUrl, token, target.id, archived)
+            }
+            if (!ok) error = "Could not archive the room."
+            refreshRooms()
+            if (!archived && target.id == room?.id) {
+                val payload = withContext(Dispatchers.IO) {
+                    fetchDnaRoom(baseUrl, token, target.id, 0)
+                }
+                if (payload != null) ingest(payload)
+            }
+            busy = false
+        }
+    }
+
+    fun deleteRoom(target: DnaRoom) {
+        if (busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                postDnaDelete(baseUrl, token, target.id)
+            }
+            if (!ok) {
+                error = "Could not delete the room."
+            } else {
+                rooms = rooms.filterNot { it.id == target.id }
+                if (room?.id == target.id) {
+                    val next = rooms.firstOrNull()
+                    if (next != null) {
+                        openRoom(next)
+                    } else {
+                        room = null
+                        messages.clear()
+                    }
+                }
+            }
+            deleteTarget = null
+            busy = false
+        }
+    }
+
+    fun openManage() {
+        showManage = true
+        refreshRooms()
+        scope.launch {
+            generations = withContext(Dispatchers.IO) {
+                fetchDnaGenerations(baseUrl, token)
+            }
+        }
+    }
+
     Column(Modifier.fillMaxSize().padding(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -2384,8 +2554,31 @@ private fun DnaRoomScreen(
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
                 )
+                Text(
+                    budgetText(room),
+                    color = Muted,
+                    fontSize = 9.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+            if (room?.status in listOf("thinking", "proposing", "stopping")) {
+                Spacer(Modifier.width(4.dp))
+                TextButton(
+                    onClick = { stopRoom() },
+                    enabled = !busy,
+                ) {
+                    Text(
+                        if (room?.status == "stopping") "Stopping" else "Stop",
+                        color = Danger,
+                        fontSize = 10.sp,
+                    )
+                }
             }
             Spacer(Modifier.width(8.dp))
+            TextButton(onClick = { openManage() }) {
+                Text("Rooms", color = GridGreenDim, fontSize = 10.sp)
+            }
+            Spacer(Modifier.width(4.dp))
             TextButton(
                 onClick = {
                     copyToClipboard(dnaTranscript(room, messages))
@@ -2453,8 +2646,15 @@ private fun DnaRoomScreen(
                         DnaMessageCard(
                             message = message,
                             canDecide = room?.status == "review",
+                            diff = diffs[message.proposalId],
+                            loadingDiff = diffLoading == message.proposalId,
+                            onLoadDiff = { proposalId -> loadDiff(proposalId) },
                             onDecision = { proposalId, approve ->
                                 decideProposal(proposalId, approve)
+                            },
+                            onRequestChanges = { proposalId ->
+                                changesProposal = proposalId
+                                changesNotes = ""
                             },
                             onGapAsk = { gap -> askGap(gap) },
                         )
@@ -2514,13 +2714,272 @@ private fun DnaRoomScreen(
             ) { Text("Ask GRID") }
         }
     }
+
+    if (showManage) {
+        DnaManageDialog(
+            rooms = rooms,
+            activeId = room?.id.orEmpty(),
+            generations = generations,
+            showArchived = showArchived,
+            onToggleArchived = {
+                showArchived = !showArchived
+                refreshRooms()
+            },
+            onSelect = { selected ->
+                showManage = false
+                if (selected.id != room?.id) openRoom(selected)
+            },
+            onArchive = { target, archived ->
+                setArchived(target, archived)
+            },
+            onDelete = { target -> deleteTarget = target },
+            onRefreshGenerations = { openManage() },
+            onDismiss = { showManage = false },
+        )
+    }
+    if (changesProposal.isNotBlank()) {
+        DnaChangesDialog(
+            proposalId = changesProposal,
+            notes = changesNotes,
+            onNotesChange = { changesNotes = it },
+            onSubmit = { submitChanges() },
+            onDismiss = {
+                changesProposal = ""
+                changesNotes = ""
+            },
+        )
+    }
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Delete DNA room?", color = Danger) },
+            text = {
+                Text(
+                    "${target.title} and all of its messages will be removed. " +
+                        "This cannot be undone.",
+                    color = Muted,
+                    fontSize = 12.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { deleteRoom(target) }) {
+                    Text("Delete", color = Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) {
+                    Text("Cancel", color = Muted)
+                }
+            },
+        )
+    }
+}
+
+private fun budgetText(room: DnaRoom?): String {
+    room ?: return ""
+    val turns = if (room.turnBudget > 0) {
+        "${room.turns}/${room.turnBudget}"
+    } else {
+        "${room.turns}/∞"
+    }
+    val tokens = if (room.tokenBudget > 0) {
+        "~${room.tokens}/${room.tokenBudget}"
+    } else {
+        "~${room.tokens}/∞"
+    }
+    return "turns $turns · tokens $tokens"
+}
+
+@Composable
+private fun DnaManageDialog(
+    rooms: List<DnaRoom>,
+    activeId: String,
+    generations: List<DnaGeneration>,
+    showArchived: Boolean,
+    onToggleArchived: () -> Unit,
+    onSelect: (DnaRoom) -> Unit,
+    onArchive: (DnaRoom, Boolean) -> Unit,
+    onDelete: (DnaRoom) -> Unit,
+    onRefreshGenerations: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("DNA rooms & history", color = GridGreen) },
+        text = {
+            Column(
+                Modifier
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "ROOMS",
+                        color = GridGreenDim,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onToggleArchived) {
+                        Text(
+                            if (showArchived) "Hide archived" else "Show archived",
+                            color = Muted,
+                            fontSize = 10.sp,
+                        )
+                    }
+                }
+                if (rooms.isEmpty()) {
+                    Text("No rooms.", color = Muted, fontSize = 11.sp)
+                }
+                rooms.forEach { item ->
+                    Surface(
+                        color = if (item.id == activeId) {
+                            Color(0xFF173B27)
+                        } else {
+                            PanelRaised
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                            .clickable { onSelect(item) },
+                    ) {
+                        Column(Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                            Text(
+                                item.title + if (item.archived) " (archived)" else "",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                            )
+                            Text(
+                                "${item.status} · gen ${item.generation} · " +
+                                    "${item.messageCount} msg · ${budgetText(item)}",
+                                color = Muted,
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                            Row(horizontalArrangement = Arrangement.End) {
+                                TextButton(
+                                    onClick = { onArchive(item, !item.archived) },
+                                ) {
+                                    Text(
+                                        if (item.archived) "Restore" else "Archive",
+                                        color = Warning,
+                                        fontSize = 9.sp,
+                                    )
+                                }
+                                TextButton(onClick = { onDelete(item) }) {
+                                    Text("Delete", color = Danger, fontSize = 9.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(
+                    color = Panel,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "GENERATIONS",
+                        color = GridGreenDim,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onRefreshGenerations) {
+                        Text("Refresh", color = Muted, fontSize = 9.sp)
+                    }
+                }
+                if (generations.isEmpty()) {
+                    Text("No generations yet.", color = Muted, fontSize = 11.sp)
+                }
+                generations.forEach { row ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "gen ${row.generation}",
+                            color = if (row.rolledBack) Muted else GridGreen,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.width(50.dp),
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "${row.name} · ${row.kind}",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                            )
+                            Text(
+                                (if (row.rolledBack) "rolled back" else "active") +
+                                    " · tests ${if (row.testsOk) "pass" else "fail"}" +
+                                    " · ${row.proposalId}",
+                                color = Muted,
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = Muted) }
+        },
+    )
+}
+
+@Composable
+private fun DnaChangesDialog(
+    proposalId: String,
+    notes: String,
+    onNotesChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Request changes", color = Warning) },
+        text = {
+            Column {
+                Text(
+                    proposalId,
+                    color = Muted,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = onNotesChange,
+                    placeholder = {
+                        Text("What should OpenCode change?", color = Muted)
+                    },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onSubmit,
+                enabled = notes.trim().isNotEmpty(),
+            ) { Text("Send", color = GridGreen) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = Muted) }
+        },
+    )
 }
 
 @Composable
 private fun DnaMessageCard(
     message: DnaMessage,
     canDecide: Boolean,
+    diff: List<DnaDiffFile>?,
+    loadingDiff: Boolean,
+    onLoadDiff: (String) -> Unit,
     onDecision: (String, Boolean) -> Unit,
+    onRequestChanges: (String) -> Unit,
     onGapAsk: (DnaMessage) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -2629,6 +3088,11 @@ private fun DnaMessageCard(
                         if (canDecide) {
                             TextButton(
                                 onClick = {
+                                    onRequestChanges(message.proposalId)
+                                },
+                            ) { Text("Changes", color = Warning, fontSize = 10.sp) }
+                            TextButton(
+                                onClick = {
                                     onDecision(message.proposalId, true)
                                 },
                             ) { Text("Approve", color = GridGreen, fontSize = 10.sp) }
@@ -2698,6 +3162,47 @@ private fun DnaMessageCard(
                                     fontSize = 9.sp,
                                     modifier = Modifier.padding(top = 4.dp),
                                 )
+                            }
+                            Text(
+                                "Diff",
+                                color = GridGreenDim,
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                            if (diff == null) {
+                                TextButton(
+                                    onClick = { onLoadDiff(message.proposalId) },
+                                    contentPadding = PaddingValues(horizontal = 0.dp),
+                                ) {
+                                    Text(
+                                        if (loadingDiff) {
+                                            "Loading diff…"
+                                        } else {
+                                            "Load file diff"
+                                        },
+                                        color = Muted,
+                                        fontSize = 9.sp,
+                                    )
+                                }
+                            } else {
+                                diff.forEach { file ->
+                                    Text(
+                                        (if (file.isNew) "new · " else "modified · ") +
+                                            file.path,
+                                        color = Muted,
+                                        fontSize = 9.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        modifier = Modifier.padding(top = 3.dp),
+                                    )
+                                    Text(
+                                        file.diff.take(4000),
+                                        color = Color.White,
+                                        fontSize = 9.sp,
+                                        lineHeight = 13.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
                             }
                         }
                     }
@@ -4410,6 +4915,29 @@ private data class DnaRoom(
     val generation: Int,
     val messageCount: Int,
     val updatedAt: String,
+    val archived: Boolean = false,
+    val turns: Int = 0,
+    val tokens: Int = 0,
+    val turnBudget: Int = 0,
+    val tokenBudget: Int = 0,
+)
+
+private data class DnaGeneration(
+    val generation: Int,
+    val name: String,
+    val kind: String,
+    val createdAt: String,
+    val approver: String,
+    val proposalId: String,
+    val verificationOk: Boolean,
+    val testsOk: Boolean,
+    val rolledBack: Boolean,
+)
+
+private data class DnaDiffFile(
+    val path: String,
+    val isNew: Boolean,
+    val diff: String,
 )
 
 private data class LifeStatus(
@@ -4499,6 +5027,11 @@ private fun dnaRoomFrom(element: JsonElement?): DnaRoom? {
         generation = item["generation"]?.jsonPrimitive?.intOrNull ?: 0,
         messageCount = item["message_count"]?.jsonPrimitive?.intOrNull ?: 0,
         updatedAt = item["updated_at"]?.jsonPrimitive?.contentOrNull ?: "",
+        archived = item["archived"]?.jsonPrimitive?.booleanOrNull ?: false,
+        turns = item["turns"]?.jsonPrimitive?.intOrNull ?: 0,
+        tokens = item["tokens"]?.jsonPrimitive?.intOrNull ?: 0,
+        turnBudget = item["turn_budget"]?.jsonPrimitive?.intOrNull ?: 0,
+        tokenBudget = item["token_budget"]?.jsonPrimitive?.intOrNull ?: 0,
     )
 }
 
@@ -4597,8 +5130,13 @@ private fun postLifeAction(
     ) != null
 }
 
-private fun fetchDnaRooms(baseUrl: String, token: String): List<DnaRoom>? {
-    val root = dnaHttpJson("$baseUrl/api/v1/dna/rooms", token) ?: return null
+private fun fetchDnaRooms(
+    baseUrl: String,
+    token: String,
+    includeArchived: Boolean = false,
+): List<DnaRoom>? {
+    val suffix = if (includeArchived) "?include_archived=1" else ""
+    val root = dnaHttpJson("$baseUrl/api/v1/dna/rooms$suffix", token) ?: return null
     val array = root["rooms"]?.jsonArray ?: return emptyList()
     return array.mapNotNull { dnaRoomFrom(it) }
 }
@@ -4712,6 +5250,166 @@ private fun postDnaDecision(
         "POST",
         body,
     ) != null
+}
+
+private fun postDnaChanges(
+    baseUrl: String,
+    token: String,
+    proposalId: String,
+    notes: String,
+): Boolean {
+    val body = buildJsonObject { put("notes", notes) }.toString()
+    return dnaHttpJson(
+        "$baseUrl/api/v1/dna/proposals/$proposalId/request-changes",
+        token,
+        "POST",
+        body,
+    ) != null
+}
+
+private fun postDnaStop(baseUrl: String, token: String, roomId: String): Boolean =
+    dnaHttpJson(
+        "$baseUrl/api/v1/dna/rooms/$roomId/stop",
+        token,
+        "POST",
+        "{}",
+    ) != null
+
+private fun postDnaArchive(
+    baseUrl: String,
+    token: String,
+    roomId: String,
+    archived: Boolean,
+): Boolean {
+    val action = if (archived) "archive" else "unarchive"
+    return dnaHttpJson(
+        "$baseUrl/api/v1/dna/rooms/$roomId/$action",
+        token,
+        "POST",
+        "{}",
+    ) != null
+}
+
+private fun postDnaDelete(baseUrl: String, token: String, roomId: String): Boolean =
+    dnaHttpJson(
+        "$baseUrl/api/v1/dna/rooms/$roomId/delete",
+        token,
+        "POST",
+        "{}",
+    ) != null
+
+private data class DnaStreamEvent(
+    val kind: String,
+    val data: String,
+)
+
+private fun streamDnaRoom(
+    baseUrl: String,
+    token: String,
+    roomId: String,
+    after: Int,
+    onEvent: (DnaStreamEvent) -> Unit,
+) {
+    var last = after
+    while (!Thread.currentThread().isInterrupted) {
+        val connection = URI.create(
+            "$baseUrl/api/v1/dna/rooms/$roomId/events?after=$last"
+        ).toURL().openConnection() as HttpURLConnection
+        connection.requestMethod = "GET"
+        connection.setRequestProperty("Authorization", "Bearer $token")
+        connection.setRequestProperty("Accept", "text/event-stream")
+        connection.connectTimeout = 3000
+        connection.readTimeout = 35000
+        try {
+            if (connection.responseCode !in 200..299) {
+                Thread.sleep(2000)
+                continue
+            }
+            val reader = connection.inputStream.bufferedReader()
+            var event = ""
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (line.startsWith("event: ")) {
+                    event = line.removePrefix("event: ").trim()
+                } else if (line.startsWith("data: ")) {
+                    val data = line.removePrefix("data: ")
+                    if (event == "message") {
+                        try {
+                            last = Json.parseToJsonElement(data)
+                                .jsonObject["id"]
+                                ?.jsonPrimitive
+                                ?.intOrNull ?: last
+                        } catch (_: Exception) {
+                        }
+                    }
+                    onEvent(DnaStreamEvent(event, data))
+                }
+            }
+        } catch (_: SocketTimeoutException) {
+            // The server sends a heartbeat every 15 seconds; reconnect on a
+            // quiet stream instead of treating it as a failure.
+        } catch (_: Exception) {
+            try {
+                Thread.sleep(1500)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return
+            }
+        } finally {
+            connection.disconnect()
+        }
+        if (Thread.currentThread().isInterrupted) return
+        try {
+            Thread.sleep(300)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return
+        }
+    }
+}
+
+private fun fetchDnaGenerations(
+    baseUrl: String,
+    token: String,
+): List<DnaGeneration> {
+    val root = dnaHttpJson("$baseUrl/api/v1/dna/generations", token) ?: return emptyList()
+    val array = root["generations"]?.jsonArray ?: return emptyList()
+    return array.mapNotNull { element ->
+        val item = element.jsonObject
+        DnaGeneration(
+            generation = item["generation"]?.jsonPrimitive?.intOrNull ?: 0,
+            name = item["name"]?.jsonPrimitive?.contentOrNull ?: "?",
+            kind = item["kind"]?.jsonPrimitive?.contentOrNull ?: "?",
+            createdAt = item["created_at"]?.jsonPrimitive?.contentOrNull ?: "",
+            approver = item["approver"]?.jsonPrimitive?.contentOrNull ?: "",
+            proposalId = item["proposal_id"]?.jsonPrimitive?.contentOrNull ?: "",
+            verificationOk = item["verification_ok"]?.jsonPrimitive?.booleanOrNull
+                ?: false,
+            testsOk = item["tests_ok"]?.jsonPrimitive?.booleanOrNull ?: false,
+            rolledBack = item["rolled_back"]?.jsonPrimitive?.booleanOrNull ?: false,
+        )
+    }
+}
+
+private fun fetchDnaDiff(
+    baseUrl: String,
+    token: String,
+    proposalId: String,
+): List<DnaDiffFile>? {
+    val root = dnaHttpJson(
+        "$baseUrl/api/v1/dna/proposals/$proposalId/diff",
+        token,
+    ) ?: return null
+    val array = root["files"]?.jsonArray ?: return emptyList()
+    return array.mapNotNull { element ->
+        val item = element.jsonObject
+        val path = item["path"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        DnaDiffFile(
+            path = path,
+            isNew = item["new"]?.jsonPrimitive?.booleanOrNull ?: false,
+            diff = item["diff"]?.jsonPrimitive?.contentOrNull ?: "",
+        )
+    }
 }
 
 private fun postProviderModels(
