@@ -138,6 +138,7 @@ class DnaStore:
         room.setdefault("tokens", 0)
         room.setdefault("turn_budget", 0)
         room.setdefault("token_budget", 0)
+        room.setdefault("budget_version", 0)
         return room
 
     def create_room(
@@ -169,6 +170,7 @@ class DnaStore:
                 "tokens": 0,
                 "turn_budget": max(0, int(turn_budget or 0)),
                 "token_budget": max(0, int(token_budget or 0)),
+                "budget_version": 1,
             }
             self._room_dir(room_id).mkdir(parents=True, exist_ok=True)
             self._messages_file(room_id).touch()
@@ -367,3 +369,30 @@ class DnaStore:
                 raise DnaNotFound("room not found")
             shutil.rmtree(room_dir)
         self._notify_room(room_id, {"id": room_id, "deleted": True})
+
+    def apply_default_budgets(
+        self,
+        turn_budget: int = 0,
+        token_budget: int = 0,
+    ) -> int:
+        """Add budget fields to rooms created before budgets existed."""
+        rooms_dir = self.root / "rooms"
+        if not rooms_dir.exists():
+            return 0
+        changed = 0
+        with self._lock:
+            for path in rooms_dir.glob("*/room.json"):
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    continue
+                if not isinstance(data, dict) or not data.get("id"):
+                    continue
+                if data.get("budget_version"):
+                    continue
+                data["turn_budget"] = max(0, int(turn_budget or 0))
+                data["token_budget"] = max(0, int(token_budget or 0))
+                data["budget_version"] = 1
+                self._write_room(data)
+                changed += 1
+        return changed

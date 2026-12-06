@@ -507,6 +507,10 @@ class GridAPIServer:
             candidate = DEFAULT_DNA_TOKEN_FILE
         self.dna_token = ensure_dna_token(candidate)
         self.dna_token_file = str(candidate)
+        self.dna.apply_default_budgets(
+            self.dna_turn_budget,
+            self.dna_token_budget,
+        )
         self._dna_stops: Dict[str, threading.Event] = {}
         self._dna_stop_lock = threading.Lock()
         self._dna_wake_rooms: set = set()

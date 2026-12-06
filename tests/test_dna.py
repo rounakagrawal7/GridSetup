@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -111,6 +112,20 @@ class DnaStoreTests(unittest.TestCase):
         self.store.consume_budget(room["id"], turns=1)
         self.assertIn("review", seen)
         self.assertEqual(len(seen), 2)
+
+    def test_default_budgets_backfill_old_rooms(self):
+        room = self.store.create_room()
+        path = Path(self.tmp.name) / "dna" / "rooms" / room["id"] / "room.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data.pop("turn_budget", None)
+        data.pop("token_budget", None)
+        data.pop("budget_version", None)
+        path.write_text(json.dumps(data), encoding="utf-8")
+        changed = self.store.apply_default_budgets(12, 500)
+        self.assertEqual(changed, 1)
+        loaded, _ = self.store.get_room(room["id"])
+        self.assertEqual(loaded["turn_budget"], 12)
+        self.assertEqual(loaded["token_budget"], 500)
 
 
 if __name__ == "__main__":
