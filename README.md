@@ -153,12 +153,15 @@ PocketBase does **not** need the Python `pocketbase` package. `grid_pb.py` talks
 
 ## 🥊 GRID vs Hermes vs OpenClaw — where each fits
 
-Last checked: **November 2026**. Hermes Agent is at [v0.23.4](https://github.com/NousResearch/hermes-agent/releases/tag/v0.23.4) (Nov 23) and OpenClaw at [v2026.11.10](https://github.com/openclaw/openclaw/releases/tag/v2026.11.10) (Nov 25). Both are broader than the old “coding vs messaging” split, so this table compares what each is actually built for.
+Last checked: **December 2026**. Hermes Agent is at [v0.23.6](https://github.com/NousResearch/hermes-agent/releases/tag/v0.23.6) (Dec 2) and OpenClaw at [v2026.12.3](https://github.com/openclaw/openclaw/releases/tag/v2026.12.3) (Dec 5). Both are broader than the old “coding vs messaging” split, so this table compares what each is actually built for.
 
-| Capability | **GRID v3** | **Hermes Agent v0.23.4** | **OpenClaw v2026.11.10** |
+| Capability | **GRID v3** | **Hermes Agent v0.23.6** | **OpenClaw v2026.12.3** |
 |---|---|---|---|
-| **Primary focus** | Recon / field ops + local desktop/Android host | Self-improving generalist, coding and knowledge work | Messaging-first personal assistant and Gateway |
-| **Memory** | Profile + DuckDB atoms/scenarios/refs + transcript + offloaded refs | Agent-curated memory, FTS5 session search, Honcho user modeling, SQLite | **Knowledge** memory plugin + session/Gateway memory + compaction |
+| **Primary focus** | Local-first **life + recon/field-ops** host with desktop and Android | Self-improving generalist for coding, knowledge work and servers | Messaging-first personal assistant and Gateway |
+| **Persistent autonomy** | **GRID Life**: identity, goals, commitments, heartbeat, iLog, diary and waiting messages; Start/Pause/Resume/Stop from desktop or Android | Cron, gateway, subagents and background runs; personality via SOUL.md/Bot Mode, but no dedicated life simulation/diary layer | Heartbeat, cron and proactive sessions; soul/personality files, but no dedicated life simulation/diary layer |
+| **Memory** | Profile + DuckDB atoms/scenarios/refs + transcript + **Life diary/iLog** | Agent-curated memory, FTS5 session search, Honcho user modeling, SQLite | Knowledge memory plugin + session/Gateway memory + compaction |
+| **Skill evolution** | **DNA Level 2**: staged, tested, diffed, Request changes, human Approve/Reject, generation audit | **Strongest built-in learning loop** — auto-created and self-improving skills, bundled + optional | Skills, plugins and ClawHub; no equivalent staged proposal/approval loop documented |
+| **Approval / security** | Normal life tools run without prompts; deletion, disk/format and shutdown ask; DNA adoption needs a human; scoped `dna_token` | Command approval, authorization and container isolation; OS is the security boundary | Policy-as-code, sender pairing and roles; sandboxing is off by default |
 | **OSINT** | Built-in domain/IP/email/phone/username, dorking, webcam/CCTV | Browser, web search, MCP/plugins; no dedicated recon suite | Deep Research with cited sources + browser; no dedicated recon suite |
 | **Network recon** | Built-in Nmap, DNS, netstat, TCP/UDP netcat suite | Generic shell/MCP + local/Docker/SSH/cloud terminal backends | Generic tools; no built-in recon suite |
 | **SDR / HAM radio** | Built-in Radio-Browser, KiwiSDR, RTL-SDR | Plugin/terminal only | Plugin/node only |
@@ -166,22 +169,24 @@ Last checked: **November 2026**. Hermes Agent is at [v0.23.4](https://github.com
 | **Microcontroller IoT** | Built-in ESP32/Arduino/LoRa serial + TCP | Plugin/MCP only | Nodes/plugins only |
 | **Computer vision** | Built-in OCR, faces, camera validation, video forensics | Browser/computer-use MCP | Camera/screen nodes |
 | **Computer use** | Mouse, keyboard, screen, typing | Yes — Desktop, terminal backends, browser | Yes — native apps, nodes, browser |
-| **Self-authoring skills** | Yes | **Strongest** — auto-created/self-improving skills, 50 bundled + 150+ optional | Skills, plugins and ClawHub catalog |
-| **SQL / analytics** | DuckDB + optional PocketBase mirror | SQLite + FTS5 | SQLite Gateway/session store |
-| **Messaging** | Telegram, email, Moltbook social agent | Telegram, Discord, Slack, WhatsApp, Signal, Email | **20+ channels** — WhatsApp, Telegram, Slack, Discord, iMessage, Teams, … |
+| **SQL / analytics** | DuckDB + Life tables + DNA refs + optional PocketBase mirror | SQLite + FTS5 | SQLite Gateway/session store |
+| **Messaging** | Telegram, email, Moltbook social agent; **no multi-channel gateway** | Telegram, Discord, Slack, WhatsApp, Signal, Email and more | **20+ channels** — WhatsApp, Telegram, Slack, Discord, iMessage, Teams, … |
 | **LLM providers** | Ollama, LM Studio, OpenRouter, OpenAI | 300+ via Nous Portal/OpenRouter/OpenAI/local endpoints | Many providers, local Ollama/LM Studio, Claude/Codex harnesses |
-| **Clients** | Terminal + native Compose Desktop + Android + AG-UI API | desktop, CLI/TUI, web, messaging gateway | Native macOS/iOS/Android/Windows/Linux apps + Control UI + 20+ channels |
-| **Deployment** | Python host + Compose clients, local-first | Python/Node gateway, Docker, cloud sandboxes | Node Gateway + native apps, Docker, multiplayer |
-| **Enterprise** | Local-first, bring your own host | **Microsoft Foundry/Teams/Microsoft Store/Azure sandboxes**, Hermes Enterprise | OpenClaw Foundation, security presets, multiplayer claws |
+| **Clients** | Terminal + native Compose Desktop + Android + AG-UI API, with Life and DNA screens | Desktop, CLI/TUI, web, messaging gateway | Native macOS/iOS/Android/Windows/Linux apps + Control UI + 20+ channels |
+| **Deployment** | Python host + Compose clients, local-first on a Windows host with LAN Android | Python/Node gateway, Docker, cloud sandboxes | Node Gateway + native apps, Docker, multiplayer |
+| **Enterprise** | Local-first, single operator; no multi-tenant gateway | Enterprise/teams deployments and cloud sandboxes | OpenClaw Foundation, security presets, multiplayer claws |
 | **REA / passive teardown** | **Built-in authorized passive teardown** with reports and artifacts | Not a built-in workflow | Not a built-in workflow |
+| **Best fit** | One operator who wants a local life agent, field tools and governed evolution | An always-on generalist that learns skills and lives in chat apps | A chat-first personal/team assistant with a broad plugin ecosystem |
 
 ### The honest pitch
 
-- **Hermes** is the strongest **self-improving generalist**. In November it shipped a single gateway for every surface, durable subagents, sub-second Azure sandboxes, Microsoft Teams/Store integration, 300+ models, and a deep skills/plugin ecosystem. If you want an agent that learns procedures and works across coding, knowledge work and messaging, Hermes is the reference.
-- **OpenClaw** is the strongest **messaging-first personal assistant**. In November it shipped **Knowledge** memory, cited Deep Research, browser handoff, agent templates, OpenClaw ID, multiplayer sessions, native apps on every major OS, and 20+ channels. If your assistant should live in chat apps and shared team spaces, OpenClaw is hard to beat.
-- **GRID** is the **field-ops / recon specialist**. It is the one with a purpose-built **OSINT + network + REA + SDR + satellite + microcontroller + vision** stack, a local DuckDB memory model, a native Compose Desktop + Android client, and an AG-UI API your own tools can talk to. It is not trying to out-skill Hermes or out-message OpenClaw; it is trying to give you hands in the field.
+- **Hermes** is the strongest **self-improving generalist**. Its closed learning loop, 20+ messaging surfaces, subagents, cloud terminal backends and research tooling make it the reference for an agent that learns procedures and works across coding, knowledge work and messaging.
+- **OpenClaw** is the strongest **messaging-first personal assistant**. Its Gateway, native apps, 20+ channels, plugin SDK, ClawHub ecosystem and multiplayer/security story make it the one to beat when the assistant should live in chat apps and shared spaces.
+- **GRID** is the **local-first life and field-ops specialist**. It is the one with a built-in **Life** layer (identity, goals, commitments, heartbeat, diary and a visible iLog), a purpose-built **OSINT + network + REA + SDR + satellite + microcontroller + vision** stack, native Compose Desktop + Android clients, and **DNA Level 2** — a human-approved skill-evolution loop with staging, tests, diffs, Request changes and generation records. It is not trying to out-skill Hermes or out-message OpenClaw; it is trying to be a local agent that lives, works the field, and grows only with your approval.
 
-**Bottom line:** Hermes grows with you. OpenClaw lives in your chats. **GRID recons the world.** If your work touches networks, airwaves, orbit, or physical devices — and you want it local-first with a native desktop/Android UI — GRID is the one to reach for.
+**Bottom line:** Hermes grows with you. OpenClaw lives in your chats. **GRID lives locally, recons the world, and evolves with your approval.**
+
+*Sources: the official Hermes Agent and OpenClaw repositories/docs, plus this README. This is a December 2026 snapshot; all three projects move quickly.*
 
 ---
 
