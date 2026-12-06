@@ -74,6 +74,29 @@ internal data class DnaRoom(
     val generation: Int,
     val messageCount: Int,
     val updatedAt: String,
+    val archived: Boolean,
+    val turns: Int,
+    val tokens: Int,
+    val turnBudget: Int,
+    val tokenBudget: Int,
+)
+
+internal data class DnaGeneration(
+    val generation: Int,
+    val name: String,
+    val kind: String,
+    val createdAt: String,
+    val approver: String,
+    val proposalId: String,
+    val verificationOk: Boolean,
+    val testsOk: Boolean,
+    val rolledBack: Boolean,
+)
+
+internal data class DnaDiffFile(
+    val path: String,
+    val isNew: Boolean,
+    val diff: String,
 )
 
 internal data class DnaMessage(
@@ -343,8 +366,13 @@ internal fun postLifeAction(
     postJson(baseUrl, token, "/api/v1/life/$action", body)
 }
 
-internal fun fetchDnaRooms(baseUrl: String, token: String): List<DnaRoom> {
-    val root = getJson(baseUrl, token, "/api/v1/dna/rooms")
+internal fun fetchDnaRooms(
+    baseUrl: String,
+    token: String,
+    includeArchived: Boolean = false,
+): List<DnaRoom> {
+    val suffix = if (includeArchived) "?include_archived=1" else ""
+    val root = getJson(baseUrl, token, "/api/v1/dna/rooms$suffix")
     val array = root.optJSONArray("rooms") ?: return emptyList()
     return (0 until array.length()).mapNotNull { index ->
         dnaRoomFrom(array.optJSONObject(index))
@@ -448,7 +476,7 @@ internal fun postDnaDecision(
     postJson(baseUrl, token, "/api/v1/dna/proposals/$proposalId/$action", body)
 }
 
-private fun dnaRoomFrom(item: JSONObject?): DnaRoom? {
+internal fun dnaRoomFrom(item: JSONObject?): DnaRoom? {
     item ?: return null
     val id = item.optString("id").takeIf { it.isNotBlank() } ?: return null
     return DnaRoom(
@@ -458,10 +486,15 @@ private fun dnaRoomFrom(item: JSONObject?): DnaRoom? {
         generation = item.optInt("generation"),
         messageCount = item.optInt("message_count"),
         updatedAt = item.optString("updated_at"),
+        archived = item.optBoolean("archived"),
+        turns = item.optInt("turns"),
+        tokens = item.optInt("tokens"),
+        turnBudget = item.optInt("turn_budget"),
+        tokenBudget = item.optInt("token_budget"),
     )
 }
 
-private fun dnaMessageFrom(item: JSONObject?): DnaMessage? {
+internal fun dnaMessageFrom(item: JSONObject?): DnaMessage? {
     item ?: return null
     val id = item.optInt("id", -1)
     if (id < 0) return null
@@ -473,6 +506,158 @@ private fun dnaMessageFrom(item: JSONObject?): DnaMessage? {
         timestamp = item.optString("timestamp"),
         meta = item.optJSONObject("meta"),
     )
+}
+
+internal fun postDnaChanges(
+    baseUrl: String,
+    token: String,
+    proposalId: String,
+    notes: String,
+) {
+    val body = JSONObject().put("notes", notes)
+    postJson(
+        baseUrl,
+        token,
+        "/api/v1/dna/proposals/$proposalId/request-changes",
+        body,
+    )
+}
+
+internal fun postDnaStop(baseUrl: String, token: String, roomId: String) {
+    postJson(baseUrl, token, "/api/v1/dna/rooms/$roomId/stop", JSONObject())
+}
+
+internal fun postDnaArchive(
+    baseUrl: String,
+    token: String,
+    roomId: String,
+    archived: Boolean,
+) {
+    val action = if (archived) "archive" else "unarchive"
+    postJson(baseUrl, token, "/api/v1/dna/rooms/$roomId/$action", JSONObject())
+}
+
+internal fun postDnaDelete(baseUrl: String, token: String, roomId: String) {
+    postJson(baseUrl, token, "/api/v1/dna/rooms/$roomId/delete", JSONObject())
+}
+
+internal fun fetchDnaGenerations(
+    baseUrl: String,
+    token: String,
+): List<DnaGeneration> {
+    val root = getJson(baseUrl, token, "/api/v1/dna/generations")
+    val array = root.optJSONArray("generations") ?: return emptyList()
+    return (0 until array.length()).mapNotNull { index ->
+        val item = array.optJSONObject(index) ?: return@mapNotNull null
+        DnaGeneration(
+            generation = item.optInt("generation"),
+            name = item.optString("name", "?"),
+            kind = item.optString("kind", "?"),
+            createdAt = item.optString("created_at"),
+            approver = item.optString("approver"),
+            proposalId = item.optString("proposal_id"),
+            verificationOk = item.optBoolean("verification_ok"),
+            testsOk = item.optBoolean("tests_ok"),
+            rolledBack = item.optBoolean("rolled_back"),
+        )
+    }
+}
+
+internal fun fetchDnaDiff(
+    baseUrl: String,
+    token: String,
+    proposalId: String,
+): List<DnaDiffFile> {
+    val root = getJson(
+        baseUrl,
+        token,
+        "/api/v1/dna/proposals/$proposalId/diff",
+    )
+    val array = root.optJSONArray("files") ?: return emptyList()
+    return (0 until array.length()).mapNotNull { index ->
+        val item = array.optJSONObject(index) ?: return@mapNotNull null
+        val path = item.optString("path").takeIf { it.isNotBlank() }
+            ?: return@mapNotNull null
+        DnaDiffFile(
+            path = path,
+            isNew = item.optBoolean("new"),
+            diff = item.optString("diff"),
+        )
+    }
+}
+
+internal data class DnaStreamEvent(
+    val kind: String,
+    val data: String,
+)
+
+internal fun streamDnaRoom(
+    baseUrl: String,
+    token: String,
+    roomId: String,
+    after: Int,
+    onEvent: (DnaStreamEvent) -> Unit,
+) {
+    var last = after
+    while (!Thread.currentThread().isInterrupted) {
+        val connection = URL(
+            "$baseUrl/api/v1/dna/rooms/$roomId/events?after=$last"
+        ).openConnection() as HttpURLConnection
+        connection.requestMethod = "GET"
+        connection.setRequestProperty("Authorization", "Bearer $token")
+        connection.setRequestProperty("Accept", "text/event-stream")
+        connection.connectTimeout = 3000
+        connection.readTimeout = 35000
+        try {
+            if (connection.responseCode !in 200..299) {
+                Thread.sleep(2000)
+                continue
+            }
+            val reader = connection.inputStream.bufferedReader()
+            var event = ""
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (line.startsWith("event: ")) {
+                    event = line.removePrefix("event: ").trim()
+                } else if (line.startsWith("data: ")) {
+                    val data = line.removePrefix("data: ")
+                    if (event == "message") {
+                        val parsed = runCatching { JSONObject(data) }.getOrNull()
+                        last = parsed?.optInt("id", last) ?: last
+                    }
+                    onEvent(DnaStreamEvent(event, data))
+                }
+            }
+        } catch (_: SocketTimeoutException) {
+            // Heartbeats arrive every 15 seconds; reconnect after a quiet read.
+        } catch (_: Exception) {
+            try {
+                Thread.sleep(1500)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return
+            }
+        } finally {
+            connection.disconnect()
+        }
+        if (Thread.currentThread().isInterrupted) return
+        try {
+            Thread.sleep(300)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return
+        }
+    }
+}
+
+internal fun dnaRoomFromEvent(data: String): DnaRoom? {
+    val root = runCatching { JSONObject(data) }.getOrNull() ?: return null
+    return dnaRoomFrom(root.optJSONObject("room"))
+}
+
+internal fun dnaMessageFromEvent(data: String): DnaMessage? {
+    val root = runCatching { JSONObject(data) }.getOrNull() ?: return null
+    return dnaMessageFrom(root)
 }
 
 internal fun fetchProviderInfo(baseUrl: String, token: String): ProviderInfo {

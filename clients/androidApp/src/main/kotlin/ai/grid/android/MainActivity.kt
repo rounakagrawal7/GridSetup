@@ -2,6 +2,8 @@ package ai.grid.android
 
 import ai.grid.shared.GridAgentClient
 import ai.grid.shared.GridEvent
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -76,6 +78,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -83,6 +86,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -102,6 +106,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val store = TokenStore(this)
+        DnaAlertWorker.schedule(this)
+        if (
+            Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                1001,
+            )
+        }
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -367,16 +384,26 @@ private fun DnaScreen(
     var error by remember { mutableStateOf("") }
     var showRooms by remember { mutableStateOf(false) }
     var copiedAll by remember { mutableStateOf(false) }
+    var showArchived by remember { mutableStateOf(false) }
+    var generations by remember { mutableStateOf<List<DnaGeneration>>(emptyList()) }
+    var changesProposal by remember { mutableStateOf("") }
+    var changesNotes by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<DnaRoom?>(null) }
+    var diffs by remember { mutableStateOf<Map<String, List<DnaDiffFile>>>(emptyMap()) }
+    var diffLoading by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val lifecycleOwner = LocalLifecycleOwner.current
     val clipboard = LocalClipboardManager.current
 
+    fun ingestMessage(message: DnaMessage) {
+        if (messages.none { it.id == message.id }) {
+            messages.add(message)
+        }
+    }
+
     fun ingest(payload: DnaRoomPayload) {
         room = payload.room
-        val known = messages.map { it.id }.toSet()
-        payload.messages.forEach { message ->
-            if (message.id !in known) messages.add(message)
-        }
+        payload.messages.forEach { ingestMessage(it) }
     }
 
     suspend fun runAction(block: () -> Unit): Throwable? =
@@ -517,8 +544,138 @@ private fun DnaScreen(
         }
     }
 
-    fun createAndOpen() {
+    fun stopRoom() {
+        val id = room?.id ?: return
         if (busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            val failure = runAction { postDnaStop(baseUrl, token, id) }
+            if (failure != null) {
+                error = "Could not stop: ${failure.message ?: failure.javaClass.simpleName}"
+            }
+            loadDelta(id)
+            busy = false
+        }
+    }
+
+    fun submitChanges() {
+        val proposalId = changesProposal
+        if (proposalId.isBlank() || busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            val failure = runAction {
+                postDnaChanges(baseUrl, token, proposalId, changesNotes)
+            }
+            if (failure != null) {
+                error = "Could not request changes: ${failure.message ?: failure.javaClass.simpleName}"
+            } else {
+                room?.id?.let { loadDelta(it) }
+            }
+            changesProposal = ""
+            changesNotes = ""
+            busy = false
+        }
+    }
+
+    fun loadDiff(proposalId: String) {
+        if (proposalId.isBlank() || diffLoading == proposalId) return
+        diffLoading = proposalId
+        error = ""
+        scope.launch {
+            val files = withContext(Dispatchers.IO) {
+                try {
+                    fetchDnaDiff(baseUrl, token, proposalId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (files == null) {
+                error = "Could not load the proposal diff."
+            } else {
+                diffs = diffs + (proposalId to files)
+            }
+            diffLoading = ""
+        }
+    }
+
+    fun refreshRooms() {
+        scope.launch {
+            val found = withContext(Dispatchers.IO) {
+                try {
+                    fetchDnaRooms(baseUrl, token, showArchived)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (found != null) rooms = found
+        }
+    }
+
+    fun setArchived(target: DnaRoom, archived: Boolean) {
+        if (busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            val failure = runAction {
+                postDnaArchive(baseUrl, token, target.id, archived)
+            }
+            if (failure != null) {
+                error = "Could not archive: ${failure.message ?: failure.javaClass.simpleName}"
+            }
+            refreshRooms()
+            if (!archived && target.id == room?.id) loadDelta(target.id)
+            busy = false
+        }
+    }
+
+    fun deleteRoom(target: DnaRoom) {
+        if (busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            val failure = runAction { postDnaDelete(baseUrl, token, target.id) }
+            if (failure != null) {
+                error = "Could not delete: ${failure.message ?: failure.javaClass.simpleName}"
+            } else {
+                rooms = rooms.filterNot { it.id == target.id }
+                if (room?.id == target.id) {
+                    val next = rooms.firstOrNull()
+                    if (next != null) {
+                        openRoom(next)
+                    } else {
+                        room = null
+                        messages.clear()
+                    }
+                }
+            }
+            deleteTarget = null
+            busy = false
+        }
+    }
+
+    fun openManage() {
+        showRooms = true
+        refreshRooms()
+        scope.launch {
+            generations = withContext(Dispatchers.IO) {
+                try {
+                    fetchDnaGenerations(baseUrl, token)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+        }
+    }
+
+    fun createAndOpen() {
         busy = true
         error = ""
         scope.launch {
@@ -584,9 +741,27 @@ private fun DnaScreen(
     LaunchedEffect(room?.id, lifecycleOwner) {
         val id = room?.id ?: return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) {
-                delay(1500)
-                loadDelta(id)
+            val stream = Channel<DnaStreamEvent>(Channel.UNLIMITED)
+            val producer = launch(Dispatchers.IO) {
+                streamDnaRoom(
+                    baseUrl,
+                    token,
+                    id,
+                    messages.lastOrNull()?.id ?: 0,
+                ) { event -> stream.trySend(event) }
+            }
+            try {
+                for (event in stream) {
+                    when (event.kind) {
+                        "room" -> dnaRoomFromEvent(event.data)?.let { room = it }
+                        "message" -> dnaMessageFromEvent(event.data)?.let {
+                            ingestMessage(it)
+                        }
+                    }
+                }
+            } finally {
+                producer.cancel()
+                stream.close()
             }
         }
     }
@@ -608,12 +783,57 @@ private fun DnaScreen(
         DnaRoomsDialog(
             rooms = rooms,
             activeId = room?.id.orEmpty(),
+            generations = generations,
+            showArchived = showArchived,
+            onToggleArchived = {
+                showArchived = !showArchived
+                refreshRooms()
+            },
             onSelect = { selected ->
                 showRooms = false
                 if (selected.id != room?.id) openRoom(selected)
             },
             onCreate = { createAndOpen() },
+            onArchive = { target, archived -> setArchived(target, archived) },
+            onDelete = { target -> deleteTarget = target },
+            onRefreshGenerations = { openManage() },
             onDismiss = { showRooms = false },
+        )
+    }
+    if (changesProposal.isNotBlank()) {
+        DnaChangesDialog(
+            proposalId = changesProposal,
+            notes = changesNotes,
+            onNotesChange = { changesNotes = it },
+            onSubmit = { submitChanges() },
+            onDismiss = {
+                changesProposal = ""
+                changesNotes = ""
+            },
+        )
+    }
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Delete DNA room?", color = Danger) },
+            text = {
+                Text(
+                    "${target.title} and all of its messages will be removed. " +
+                        "This cannot be undone.",
+                    color = Muted,
+                    fontSize = 12.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { deleteRoom(target) }) {
+                    Text("Delete", color = Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) {
+                    Text("Cancel", color = Muted)
+                }
+            },
         )
     }
 
@@ -635,6 +855,19 @@ private fun DnaScreen(
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace,
             )
+            if (room?.status in listOf("thinking", "proposing", "stopping")) {
+                TextButton(
+                    onClick = { stopRoom() },
+                    enabled = !busy,
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                ) {
+                    Text(
+                        if (room?.status == "stopping") "Stopping" else "Stop",
+                        color = Danger,
+                        fontSize = 10.sp,
+                    )
+                }
+            }
             Spacer(Modifier.weight(1f))
             TextButton(
                 onClick = {
@@ -672,8 +905,14 @@ private fun DnaScreen(
                 fontSize = 9.sp,
                 fontFamily = FontFamily.Monospace,
             )
+            Text(
+                budgetText(room),
+                color = Muted,
+                fontSize = 9.sp,
+                fontFamily = FontFamily.Monospace,
+            )
             TextButton(
-                onClick = { showRooms = true },
+                onClick = { openManage() },
                 contentPadding = PaddingValues(horizontal = 6.dp),
             ) { Text("Rooms", fontSize = 10.sp) }
         }
@@ -711,8 +950,15 @@ private fun DnaScreen(
                         DnaMessageCard(
                             message = message,
                             canDecide = room?.status == "review",
+                            diff = diffs[message.proposalId],
+                            loadingDiff = diffLoading == message.proposalId,
+                            onLoadDiff = { proposalId -> loadDiff(proposalId) },
                             onDecision = { proposalId, approve ->
                                 decideProposal(proposalId, approve)
+                            },
+                            onRequestChanges = { proposalId ->
+                                changesProposal = proposalId
+                                changesNotes = ""
                             },
                             onGapAsk = { gap -> askGap(gap) },
                         )
@@ -781,7 +1027,11 @@ private fun DnaScreen(
 private fun DnaMessageCard(
     message: DnaMessage,
     canDecide: Boolean,
+    diff: List<DnaDiffFile>?,
+    loadingDiff: Boolean,
+    onLoadDiff: (String) -> Unit,
     onDecision: (String, Boolean) -> Unit,
+    onRequestChanges: (String) -> Unit,
     onGapAsk: (DnaMessage) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -905,6 +1155,10 @@ private fun DnaMessageCard(
                     ) {
                         if (canDecide) {
                             TextButton(
+                                onClick = { onRequestChanges(message.proposalId) },
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                            ) { Text("Changes", color = Warning, fontSize = 10.sp) }
+                            TextButton(
                                 onClick = {
                                     onDecision(message.proposalId, true)
                                 },
@@ -978,6 +1232,47 @@ private fun DnaMessageCard(
                                     modifier = Modifier.padding(top = 4.dp),
                                 )
                             }
+                            Text(
+                                "Diff",
+                                color = GridGreenDim,
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                            if (diff == null) {
+                                TextButton(
+                                    onClick = { onLoadDiff(message.proposalId) },
+                                    contentPadding = PaddingValues(horizontal = 0.dp),
+                                ) {
+                                    Text(
+                                        if (loadingDiff) {
+                                            "Loading diff…"
+                                        } else {
+                                            "Load file diff"
+                                        },
+                                        color = Muted,
+                                        fontSize = 9.sp,
+                                    )
+                                }
+                            } else {
+                                diff.forEach { file ->
+                                    Text(
+                                        (if (file.isNew) "new · " else "modified · ") +
+                                            file.path,
+                                        color = Muted,
+                                        fontSize = 9.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        modifier = Modifier.padding(top = 3.dp),
+                                    )
+                                    Text(
+                                        file.diff.take(4000),
+                                        color = Color.White,
+                                        fontSize = 9.sp,
+                                        lineHeight = 13.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -987,22 +1282,60 @@ private fun DnaMessageCard(
 }
 
 @Composable
+private fun budgetText(room: DnaRoom?): String {
+    room ?: return ""
+    val turns = if (room.turnBudget > 0) {
+        "${room.turns}/${room.turnBudget}"
+    } else {
+        "${room.turns}/∞"
+    }
+    val tokens = if (room.tokenBudget > 0) {
+        "~${room.tokens}/${room.tokenBudget}"
+    } else {
+        "~${room.tokens}/∞"
+    }
+    return "turns $turns · tokens $tokens"
+}
+
+@Composable
 private fun DnaRoomsDialog(
     rooms: List<DnaRoom>,
     activeId: String,
+    generations: List<DnaGeneration>,
+    showArchived: Boolean,
+    onToggleArchived: () -> Unit,
     onSelect: (DnaRoom) -> Unit,
     onCreate: () -> Unit,
+    onArchive: (DnaRoom, Boolean) -> Unit,
+    onDelete: (DnaRoom) -> Unit,
+    onRefreshGenerations: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("DNA rooms", color = GridGreen) },
+        title = { Text("DNA rooms & history", color = GridGreen) },
         text = {
             Column(
                 Modifier
-                    .heightIn(max = 380.dp)
+                    .heightIn(max = 460.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "ROOMS",
+                        color = GridGreenDim,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onToggleArchived) {
+                        Text(
+                            if (showArchived) "Hide archived" else "Show archived",
+                            color = Muted,
+                            fontSize = 9.sp,
+                        )
+                    }
+                }
                 if (rooms.isEmpty()) {
                     Text("No rooms yet.", color = Muted, fontSize = 12.sp)
                 }
@@ -1016,10 +1349,80 @@ private fun DnaRoomsDialog(
                             .clickable { onSelect(item) },
                     ) {
                         Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                            Text(item.title, color = Color.White, fontSize = 12.sp)
                             Text(
-                                "${item.status} · generation ${item.generation} · " +
-                                    "${item.messageCount} messages",
+                                item.title + if (item.archived) " (archived)" else "",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                            )
+                            Text(
+                                "${item.status} · gen ${item.generation} · " +
+                                    "${item.messageCount} msg · ${budgetText(item)}",
+                                color = Muted,
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                            Row(horizontalArrangement = Arrangement.End) {
+                                TextButton(
+                                    onClick = { onArchive(item, !item.archived) },
+                                    contentPadding = PaddingValues(horizontal = 4.dp),
+                                ) {
+                                    Text(
+                                        if (item.archived) "Restore" else "Archive",
+                                        color = Warning,
+                                        fontSize = 9.sp,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { onDelete(item) },
+                                    contentPadding = PaddingValues(horizontal = 4.dp),
+                                ) { Text("Delete", color = Danger, fontSize = 9.sp) }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onCreate,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("New room", fontSize = 11.sp) }
+                HorizontalDivider(
+                    color = Panel,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "GENERATIONS",
+                        color = GridGreenDim,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onRefreshGenerations) {
+                        Text("Refresh", color = Muted, fontSize = 9.sp)
+                    }
+                }
+                if (generations.isEmpty()) {
+                    Text("No generations yet.", color = Muted, fontSize = 11.sp)
+                }
+                generations.forEach { row ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "gen ${row.generation}",
+                            color = if (row.rolledBack) Muted else GridGreen,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.width(52.dp),
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "${row.name} · ${row.kind}",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                            )
+                            Text(
+                                (if (row.rolledBack) "rolled back" else "active") +
+                                    " · tests ${if (row.testsOk) "pass" else "fail"}" +
+                                    " · ${row.proposalId}",
                                 color = Muted,
                                 fontSize = 9.sp,
                                 fontFamily = FontFamily.Monospace,
@@ -1027,15 +1430,54 @@ private fun DnaRoomsDialog(
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onCreate,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("New room", fontSize = 11.sp) }
             }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("Close", color = Muted) }
+        },
+    )
+}
+
+@Composable
+private fun DnaChangesDialog(
+    proposalId: String,
+    notes: String,
+    onNotesChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Request changes", color = Warning) },
+        text = {
+            Column {
+                Text(
+                    proposalId,
+                    color = Muted,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = onNotesChange,
+                    placeholder = {
+                        Text("What should OpenCode change?", color = Muted)
+                    },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onSubmit,
+                enabled = notes.trim().isNotEmpty(),
+            ) { Text("Send", color = GridGreen) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = Muted) }
         },
     )
 }
