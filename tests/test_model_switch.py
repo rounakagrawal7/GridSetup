@@ -55,6 +55,7 @@ class ThinkOptionTests(unittest.TestCase):
         backend._client = FakeOllamaClient()
         backend.chat([{"role": "user", "content": "hi"}])
         self.assertIs(backend._client.kwargs["think"], False)
+        self.assertEqual(backend.stream_timeout, 900)
 
     def test_think_can_be_enabled(self):
         with mock.patch(

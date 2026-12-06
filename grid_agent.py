@@ -350,10 +350,10 @@ class LLMBackend:
         self.think = bool(cfg.get("think", False))
         try:
             self.stream_timeout = max(
-                30, int(cfg.get("stream_timeout_seconds", 300))
+                30, int(cfg.get("stream_timeout_seconds", 900))
             )
         except (TypeError, ValueError):
-            self.stream_timeout = 300
+            self.stream_timeout = 900
         self._init_client()
 
     def reset_usage(self):

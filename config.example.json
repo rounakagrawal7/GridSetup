@@ -3,7 +3,7 @@
   "base_url": "http://localhost:11434",
   "model": "gemma4:e2b",
   "think": false,
-  "stream_timeout_seconds": 300,
+  "stream_timeout_seconds": 900,
   "dna": {
     "wake": true,
     "opencode_model": "",
