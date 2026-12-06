@@ -2,6 +2,16 @@
 
 ## v3.2 - authorized reverse-engineering (in progress)
 
+- DNA Level 2 polish: proposals now support **Request changes** with reviewer
+  notes, a lazy-loaded unified file diff, and a room/generation history dialog.
+  Rooms can be archived, restored, or deleted with confirmation. Each room has a
+  turn/token budget and a cooperative **Stop** control that terminates the
+  OpenCode subprocess or discards a late GRID reply. The DNA bus now streams
+  over SSE instead of 1.5 s polling, and OpenCode/CLI can use the scoped
+  `run/dna_token` credential. Genome records now include the DNA system-prompt
+  hashes, `config.example.json` schema hash, `grid_db.py` memory-schema hash and
+  live tool-registry count. Android posts a local notification when a room is
+  waiting for review, checked by WorkManager in the background.
 - Terminal `/life` output is now mirrored to PocketBase `conversations` as a
   user/assistant pair, so status, log, goals and identity actions are auditable
   and shareable. The pair is skipped when PocketBase is unavailable, capped at

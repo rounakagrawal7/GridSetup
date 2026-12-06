@@ -47,7 +47,14 @@ class APITestCase(unittest.TestCase):
         self.orch = FakeOrchestrator()
         self.server = GridAPIServer(
             self.orch,
-            config={"permissions": {"mode": "read_only"}},
+            config={
+                "permissions": {"mode": "read_only"},
+                "dna": {
+                    "token_file": str(self.root / "dna_token"),
+                    "max_turns_per_room": 5,
+                    "token_budget_per_room": 100_000,
+                },
+            },
             token="test-token",
             host="127.0.0.1",
             port=0,
@@ -59,6 +66,10 @@ class APITestCase(unittest.TestCase):
         self.assertTrue(self.server.start())
         self.base = f"http://127.0.0.1:{self.server.port}/api/v1"
         self.headers = {"Authorization": "Bearer test-token"}
+        self.dna_token = (self.root / "dna_token").read_text(
+            encoding="utf-8"
+        ).strip()
+        self.dna_headers = {"Authorization": f"Bearer {self.dna_token}"}
 
     def tearDown(self):
         self.server.stop()
@@ -164,7 +175,270 @@ class APITestCase(unittest.TestCase):
         )
         self.assertEqual(bad.status_code, 400)
 
-    def test_dna_ask_runs_on_host(self):
+    def test_dna_token_is_scoped(self):
+        dna_rooms = requests.get(
+            f"{self.base}/dna/rooms",
+            headers=self.dna_headers,
+            timeout=5,
+        )
+        self.assertEqual(dna_rooms.status_code, 200)
+        self.assertEqual(
+            requests.get(
+                f"{self.base}/health",
+                headers=self.dna_headers,
+                timeout=5,
+            ).status_code,
+            401,
+        )
+        self.assertEqual(
+            requests.get(
+                f"{self.base}/health",
+                headers=self.headers,
+                timeout=5,
+            ).status_code,
+            200,
+        )
+
+    def test_dna_archive_delete_and_budget(self):
+        created = requests.post(
+            f"{self.base}/dna/rooms",
+            json={"title": "Archive test"},
+            headers=self.headers,
+            timeout=5,
+        ).json()
+        room_id = created["room"]["id"]
+        self.assertEqual(created["room"]["turn_budget"], 5)
+
+        archived = requests.post(
+            f"{self.base}/dna/rooms/{room_id}/archive",
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(archived.status_code, 200)
+        self.assertTrue(archived.json()["room"]["archived"])
+        rooms = requests.get(
+            f"{self.base}/dna/rooms",
+            headers=self.headers,
+            timeout=5,
+        ).json()["rooms"]
+        self.assertNotIn(room_id, [room["id"] for room in rooms])
+        rooms = requests.get(
+            f"{self.base}/dna/rooms?include_archived=1",
+            headers=self.headers,
+            timeout=5,
+        ).json()["rooms"]
+        self.assertIn(room_id, [room["id"] for room in rooms])
+
+        unarchived = requests.post(
+            f"{self.base}/dna/rooms/{room_id}/unarchive",
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(unarchived.status_code, 200)
+
+        self.server.dna.consume_budget(room_id, turns=5)
+        blocked = requests.post(
+            f"{self.base}/dna/rooms/{room_id}/ask",
+            json={"prompt": "budget check"},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(blocked.status_code, 429)
+
+        deleted = requests.post(
+            f"{self.base}/dna/rooms/{room_id}/delete",
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(deleted.status_code, 200)
+        missing = requests.get(
+            f"{self.base}/dna/rooms/{room_id}",
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(missing.status_code, 404)
+
+    def test_dna_request_changes(self):
+        created = requests.post(
+            f"{self.base}/dna/rooms",
+            json={"title": "Changes test"},
+            headers=self.headers,
+            timeout=5,
+        ).json()
+        room_id = created["room"]["id"]
+        proposal = {
+            "id": "prop-changes",
+            "room_id": room_id,
+            "status": "proposed",
+            "report": {"ok": True, "name": "demo", "kind": "procedure"},
+        }
+        with mock.patch("grid_api.load_proposal", return_value=proposal), \
+                mock.patch("grid_api.save_proposal") as save:
+            response = requests.post(
+                f"{self.base}/dna/proposals/prop-changes/request-changes",
+                json={"notes": "Add an error-path test."},
+                headers=self.headers,
+                timeout=5,
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "changes_requested")
+        self.assertTrue(save.called)
+        payload = requests.get(
+            f"{self.base}/dna/rooms/{room_id}",
+            headers=self.headers,
+            timeout=5,
+        ).json()
+        self.assertEqual(payload["room"]["status"], "changes_requested")
+        self.assertEqual(payload["messages"][-1]["kind"], "changes")
+        self.assertIn("error-path", payload["messages"][-1]["content"])
+
+    def test_dna_stop_discards_late_reply(self):
+        created = requests.post(
+            f"{self.base}/dna/rooms",
+            json={"title": "Stop test"},
+            headers=self.headers,
+            timeout=5,
+        ).json()
+        room_id = created["room"]["id"]
+
+        class BlockingBackend(FakeBackend):
+            def __init__(self):
+                self.started = threading.Event()
+                self.release = threading.Event()
+
+            def chat(self, messages, temperature=0.3):
+                self.started.set()
+                self.release.wait(5)
+                return "late answer"
+
+        blocking = BlockingBackend()
+        old_backend = self.orch.backend
+        self.orch.backend = blocking
+        result = {}
+        try:
+            thread = threading.Thread(
+                target=lambda: result.setdefault(
+                    "response",
+                    requests.post(
+                        f"{self.base}/dna/rooms/{room_id}/ask",
+                        json={"prompt": "slow question"},
+                        headers=self.headers,
+                        timeout=10,
+                    ),
+                )
+            )
+            thread.start()
+            self.assertTrue(blocking.started.wait(5))
+            stopped = requests.post(
+                f"{self.base}/dna/rooms/{room_id}/stop",
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(stopped.status_code, 202)
+            self.assertEqual(stopped.json()["status"], "stopping")
+            blocking.release.set()
+            thread.join(10)
+        finally:
+            self.orch.backend = old_backend
+        deadline = time.time() + 5
+        payload = {}
+        while time.time() < deadline:
+            payload = requests.get(
+                f"{self.base}/dna/rooms/{room_id}",
+                headers=self.headers,
+                timeout=5,
+            ).json()
+            if payload["room"]["status"] != "stopping":
+                break
+            time.sleep(0.1)
+        self.assertEqual(payload["room"]["status"], "idle")
+        contents = [message["content"] for message in payload["messages"]]
+        self.assertNotIn("late answer", contents)
+        self.assertTrue(
+            any("discarded" in content for content in contents)
+        )
+
+    def test_dna_sse_initial_and_live_message(self):
+        created = requests.post(
+            f"{self.base}/dna/rooms",
+            json={"title": "SSE test"},
+            headers=self.headers,
+            timeout=5,
+        ).json()
+        room_id = created["room"]["id"]
+
+        def push():
+            time.sleep(0.5)
+            requests.post(
+                f"{self.base}/dna/rooms/{room_id}/messages",
+                json={"sender": "user", "kind": "chat", "content": "live push"},
+                headers=self.headers,
+                timeout=5,
+            )
+
+        threading.Thread(target=push, daemon=True).start()
+        response = requests.get(
+            f"{self.base}/dna/rooms/{room_id}/events",
+            headers=self.headers,
+            stream=True,
+            timeout=8,
+        )
+        try:
+            self.assertEqual(response.status_code, 200)
+            events = []
+            data = []
+            deadline = time.time() + 6
+            for line in response.iter_lines(decode_unicode=True):
+                if time.time() > deadline:
+                    break
+                if line.startswith("event: "):
+                    events.append(line[7:].strip())
+                elif line.startswith("data: "):
+                    data.append(line[6:])
+                    if "live push" in data[-1]:
+                        break
+            self.assertIn("room", events)
+            self.assertTrue(any("live push" in item for item in data))
+        finally:
+            response.close()
+
+    def test_dna_diff_and_generations(self):
+        staging = self.root / "staging" / "prop-diff"
+        package = staging / "demo"
+        package.mkdir(parents=True)
+        (package / "SKILL.md").write_text("# Demo\n", encoding="utf-8")
+        proposal = {
+            "id": "prop-diff",
+            "room_id": "dna-diff",
+            "status": "proposed",
+            "report": {
+                "ok": True,
+                "name": "demo",
+                "kind": "procedure",
+                "package_root": str(package),
+                "files": {"demo/SKILL.md": "hash"},
+            },
+        }
+        with mock.patch("grid_api.load_proposal", return_value=proposal), \
+                mock.patch("grid_api.proposal_dir", return_value=staging):
+            diff = requests.get(
+                f"{self.base}/dna/proposals/prop-diff/diff",
+                headers=self.headers,
+                timeout=5,
+            )
+        self.assertEqual(diff.status_code, 200)
+        self.assertEqual(diff.json()["files"][0]["path"], "demo/SKILL.md")
+        self.assertIn("+# Demo", diff.json()["files"][0]["diff"])
+
+        generations = requests.get(
+            f"{self.base}/dna/generations",
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(generations.status_code, 200)
+        self.assertIsInstance(generations.json()["generations"], list)
+
+
         created = requests.post(
             f"{self.base}/dna/rooms",
             json={"title": "DNA ask"},

@@ -9,7 +9,10 @@
     "gap_per_hour": 3,
     "gap_per_day": 10,
     "gap_cooldown_seconds": 300,
-    "gap_room": ""
+    "gap_room": "",
+    "max_turns_per_room": 40,
+    "token_budget_per_room": 200000,
+    "token_file": "run/dna_token"
   },
   "openai_api_key": "",
   "openrouter_api_key": "",

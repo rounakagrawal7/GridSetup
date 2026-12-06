@@ -13,10 +13,12 @@ Security:
 
 from __future__ import annotations
 
+import difflib
 import hmac
 import hashlib
 import json
 import os
+import queue
 import re
 import secrets
 import shutil
@@ -34,7 +36,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlparse
 
 from grid_permissions import PermissionPolicy
-from grid_dna import DnaError, DnaNotFound, DnaStore
+from grid_dna import DnaBudgetExceeded, DnaError, DnaNotFound, DnaStore
 from grid_dna_skills import (
     STAGING_DIR,
     apply_package,
@@ -62,6 +64,7 @@ DNA_PROPOSAL_PER_HOUR = 5
 OPENCODE_BIN = os.environ.get("OPENCODE_BIN", "opencode")
 PAIR_MAX_ATTEMPTS = 5
 DEFAULT_TOKEN_FILE = RUN_DIR / "api_token"
+DEFAULT_DNA_TOKEN_FILE = RUN_DIR / "dna_token"
 DEFAULT_THREAD_FILE = RUN_DIR / "api_threads.json"
 PROTOCOL_VERSION = "1.0"
 MAX_BODY_BYTES = 2_000_000
@@ -137,6 +140,19 @@ def ensure_token(path: Optional[Path] = None) -> str:
     if override:
         return override
     target = Path(path) if path else DEFAULT_TOKEN_FILE
+    return _load_or_create_token(target)
+
+
+def ensure_dna_token(path: Optional[Path] = None) -> str:
+    """A scoped token that can only reach /api/v1/dna/*."""
+    override = os.environ.get("GRID_DNA_TOKEN")
+    if override:
+        return override
+    target = Path(path) if path else DEFAULT_DNA_TOKEN_FILE
+    return _load_or_create_token(target)
+
+
+def _load_or_create_token(target: Path) -> str:
     try:
         if target.exists():
             token = target.read_text(encoding="utf-8").strip()
@@ -478,6 +494,21 @@ class GridAPIServer:
         dna_cfg = dna_cfg if isinstance(dna_cfg, dict) else {}
         self.dna_wake_enabled = bool(enable_dna_wake) and bool(dna_cfg.get("wake", True))
         self.dna_opencode_model = str(dna_cfg.get("opencode_model") or "").strip()
+        self.dna_turn_budget = max(0, int(dna_cfg.get("max_turns_per_room", 40)))
+        self.dna_token_budget = max(
+            0, int(dna_cfg.get("token_budget_per_room", 200_000))
+        )
+        dna_token_path = str(dna_cfg.get("token_file") or "").strip()
+        if dna_token_path:
+            candidate = Path(os.path.expanduser(dna_token_path))
+            if not candidate.is_absolute():
+                candidate = HERE / candidate
+        else:
+            candidate = DEFAULT_DNA_TOKEN_FILE
+        self.dna_token = ensure_dna_token(candidate)
+        self.dna_token_file = str(candidate)
+        self._dna_stops: Dict[str, threading.Event] = {}
+        self._dna_stop_lock = threading.Lock()
         self._dna_wake_rooms: set = set()
         self._dna_wake_lock = threading.Lock()
         self._dna_wake_last: Dict[str, float] = {}
@@ -563,7 +594,14 @@ class GridAPIServer:
 
     def _dna_create(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
         try:
-            return 200, {"ok": True, "room": self.dna.create_room(str(body.get("title") or "DNA room"))}
+            return 200, {
+                "ok": True,
+                "room": self.dna.create_room(
+                    str(body.get("title") or "DNA room"),
+                    turn_budget=self.dna_turn_budget,
+                    token_budget=self.dna_token_budget,
+                ),
+            }
         except DnaError as exc:
             return 400, {"ok": False, "error": str(exc)}
 
@@ -623,21 +661,39 @@ class GridAPIServer:
             if room_id in self._dna_asks:
                 return 409, {"ok": False, "error": "GRID is already replying in this room"}
             try:
+                self.dna.consume_budget(
+                    room_id,
+                    turns=1,
+                    tokens=self._estimate_tokens(prompt, 2000),
+                )
+            except DnaBudgetExceeded as exc:
+                return 429, {"ok": False, "error": str(exc)}
+            try:
                 self.dna.add_message(room_id, "user", "chat", prompt)
                 self.dna.set_status(room_id, "thinking")
             except (DnaError, DnaNotFound) as exc:
                 return 400, {"ok": False, "error": str(exc)}
+            stop_event = self._dna_stop_event(room_id, reset=True)
             self._dna_asks.add(room_id)
         threading.Thread(
             target=self._dna_ask_worker,
-            args=(room_id,),
+            args=(room_id, stop_event),
             name=f"grid-dna-{room_id}",
             daemon=True,
         ).start()
         return 202, {"ok": True, "status": "thinking"}
 
-    def _dna_ask_worker(self, room_id: str) -> None:
+    def _dna_ask_worker(
+        self,
+        room_id: str,
+        stop_event: Optional[threading.Event] = None,
+    ) -> None:
         try:
+            if stop_event is not None and stop_event.is_set():
+                self.dna.add_message(
+                    room_id, "system", "status", "Stopped before GRID replied."
+                )
+                return
             _room, messages = self.dna.get_room(room_id, 0)
             conversation = [
                 message
@@ -673,6 +729,14 @@ class GridAPIServer:
                     temperature=0.3,
                 )
             reply = str(reply or "").strip()
+            if stop_event is not None and stop_event.is_set():
+                self.dna.add_message(
+                    room_id,
+                    "system",
+                    "status",
+                    "Stopped; GRID's reply was discarded.",
+                )
+                return
             cleaner = getattr(self.runtime, "strip_markdown", None)
             if callable(cleaner):
                 reply = cleaner(reply)
@@ -739,6 +803,24 @@ class GridAPIServer:
         self._wake_opencode(room_id)
 
     def _wake_opencode(self, room_id: str, prompt: str = "") -> bool:
+        if not prompt:
+            try:
+                _room, messages = self.dna.get_room(room_id, 0)
+            except Exception:
+                return False
+            latest = next(
+                (
+                    message
+                    for message in reversed(messages)
+                    if message.get("sender") in ("user", "grid")
+                    and message.get("kind") in ("chat", "question")
+                ),
+                None,
+            )
+            prompt = str((latest or {}).get("content") or "").strip()
+        prompt = prompt.strip()
+        if not prompt:
+            return False
         now = time.time()
         with self._dna_wake_lock:
             if room_id in self._dna_wake_rooms:
@@ -763,17 +845,35 @@ class GridAPIServer:
                 except Exception:
                     pass
                 return False
+            try:
+                self.dna.consume_budget(
+                    room_id,
+                    turns=1,
+                    tokens=self._estimate_tokens(prompt, 1200),
+                )
+            except DnaBudgetExceeded as exc:
+                try:
+                    self.dna.add_message(
+                        room_id,
+                        "system",
+                        "status",
+                        f"OpenCode wake blocked: {exc}",
+                    )
+                except Exception:
+                    pass
+                return False
             times.append(now)
             self._dna_wake_times[room_id] = times
             self._dna_wake_last[room_id] = now
             self._dna_wake_rooms.add(room_id)
+            stop_event = self._dna_stop_event(room_id, reset=True)
         try:
             self.dna.set_status(room_id, "thinking")
         except Exception:
             pass
         threading.Thread(
             target=self._opencode_wake_worker,
-            args=(room_id, prompt),
+            args=(room_id, prompt, stop_event),
             name=f"grid-dna-opencode-{room_id}",
             daemon=True,
         ).start()
@@ -848,9 +948,258 @@ class GridAPIServer:
             proposal_busy = room_id in self._dna_proposals
         if not grid_busy and not opencode_busy and not proposal_busy:
             try:
+                room, _messages = self.dna.get_room(room_id, 0)
+                if room.get("archived"):
+                    return
                 self.dna.set_status(room_id, "idle")
             except Exception:
                 pass
+            with self._dna_stop_lock:
+                self._dna_stops.pop(room_id, None)
+
+    def _dna_room_busy(self, room_id: str) -> bool:
+        with self._dna_ask_lock:
+            if room_id in self._dna_asks:
+                return True
+        with self._dna_wake_lock:
+            if room_id in self._dna_wake_rooms:
+                return True
+        with self._dna_proposal_lock:
+            if room_id in self._dna_proposals:
+                return True
+        return False
+
+    def _dna_stop_event(self, room_id: str, reset: bool = False) -> threading.Event:
+        with self._dna_stop_lock:
+            event = self._dna_stops.get(room_id)
+            if event is None or reset:
+                event = threading.Event()
+                self._dna_stops[room_id] = event
+            return event
+
+    def _dna_stop(self, room_id: str) -> Tuple[int, Dict[str, Any]]:
+        try:
+            self.dna.get_room(room_id, 0)
+        except DnaNotFound as exc:
+            return 404, {"ok": False, "error": str(exc)}
+        except DnaError as exc:
+            return 400, {"ok": False, "error": str(exc)}
+        if not self._dna_room_busy(room_id):
+            return 200, {"ok": True, "status": "idle"}
+        event = self._dna_stop_event(room_id)
+        already = event.is_set()
+        event.set()
+        try:
+            self.dna.set_status(room_id, "stopping")
+            if not already:
+                self.dna.add_message(
+                    room_id,
+                    "system",
+                    "status",
+                    "Stop requested; waiting for the current turn to finish.",
+                )
+        except Exception:
+            pass
+        return 202, {"ok": True, "status": "stopping"}
+
+    def _dna_archive(
+        self,
+        room_id: str,
+        archived: bool,
+    ) -> Tuple[int, Dict[str, Any]]:
+        try:
+            if self._dna_room_busy(room_id):
+                return 409, {
+                    "ok": False,
+                    "error": "room is busy; stop it first",
+                }
+            room = self.dna.archive_room(room_id, archived)
+            return 200, {"ok": True, "room": room}
+        except DnaNotFound as exc:
+            return 404, {"ok": False, "error": str(exc)}
+        except DnaError as exc:
+            return 400, {"ok": False, "error": str(exc)}
+
+    def _dna_delete(self, room_id: str) -> Tuple[int, Dict[str, Any]]:
+        try:
+            if self._dna_room_busy(room_id):
+                return 409, {
+                    "ok": False,
+                    "error": "room is busy; stop it first",
+                }
+            self.dna.delete_room(room_id)
+            return 200, {"ok": True, "status": "deleted"}
+        except DnaNotFound as exc:
+            return 404, {"ok": False, "error": str(exc)}
+        except DnaError as exc:
+            return 400, {"ok": False, "error": str(exc)}
+
+    @staticmethod
+    def _estimate_tokens(*texts: Any) -> int:
+        size = sum(len(str(text or "")) for text in texts)
+        return max(1, size // 4)
+
+    def _dna_generations(self) -> List[Dict[str, Any]]:
+        rows: List[Dict[str, Any]] = []
+        root = HERE / "refs" / "dna" / "generations"
+        if not root.exists():
+            return rows
+        for path in root.glob("*/genome.json"):
+            try:
+                genome = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(genome, dict):
+                continue
+            skill = genome.get("skill") or {}
+            tests = genome.get("tests") or {}
+            verification = genome.get("verification") or {}
+            rows.append(
+                {
+                    "generation": genome.get("generation"),
+                    "name": skill.get("name"),
+                    "kind": skill.get("kind"),
+                    "created_at": genome.get("created_at"),
+                    "approver": genome.get("approver"),
+                    "proposal_id": genome.get("proposal_id"),
+                    "room_id": genome.get("room_id"),
+                    "verification_ok": bool(verification.get("ok")),
+                    "tests_ok": bool(tests.get("ok")),
+                    "rolled_back": bool(genome.get("rolled_back")),
+                    "parent": genome.get("parent", ""),
+                    "path": str(path),
+                }
+            )
+        rows.sort(key=lambda row: int(row.get("generation") or 0), reverse=True)
+        return rows
+
+    def _dna_diff(self, proposal_id: str) -> Tuple[int, Dict[str, Any]]:
+        try:
+            proposal = load_proposal(proposal_id)
+        except Exception as exc:
+            return 404, {"ok": False, "error": str(exc)}
+        report = proposal.get("report") or {}
+        if not isinstance(report, dict) or not report.get("ok"):
+            return 400, {"ok": False, "error": "proposal has no valid report"}
+        name = str(report.get("name") or "")
+        package_root = Path(str(report.get("package_root") or ""))
+        staging = proposal_dir(proposal_id)
+        skills_root = HERE / "skills"
+        files = report.get("files") or {}
+        entries: List[Dict[str, Any]] = []
+        total = 0
+        for key in sorted(files):
+            key = str(key)
+            if key.startswith(f"{name}/"):
+                rel = key.split("/", 1)[1]
+                staged_path = package_root / rel
+                applied_path = skills_root / name / rel
+            elif key.startswith("../"):
+                rel = key.split("/", 1)[1]
+                staged_path = staging / rel
+                applied_path = skills_root / rel
+            else:
+                continue
+            try:
+                new_text = staged_path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            try:
+                old_text = applied_path.read_text(encoding="utf-8")
+            except OSError:
+                old_text = ""
+            diff = list(
+                difflib.unified_diff(
+                    old_text.splitlines(),
+                    new_text.splitlines(),
+                    fromfile=str(applied_path) if old_text else "/dev/null",
+                    tofile=str(staged_path),
+                    lineterm="",
+                )
+            )
+            text = "\n".join(diff)
+            total += len(text)
+            if total > 240_000:
+                entries.append(
+                    {
+                        "path": key,
+                        "new": not bool(old_text),
+                        "diff": "(diff truncated; package is large)",
+                    }
+                )
+                break
+            entries.append(
+                {
+                    "path": key,
+                    "new": not bool(old_text),
+                    "diff": text or "(no changes)",
+                }
+            )
+        return 200, {
+            "ok": True,
+            "proposal_id": proposal_id,
+            "name": name,
+            "files": entries,
+        }
+
+    def _dna_events(self, handler, room_id: str, after: int) -> None:
+        try:
+            room, messages = self.dna.get_room(room_id, after)
+        except DnaNotFound as exc:
+            self._json(handler, 404, {"ok": False, "error": str(exc)})
+            return
+        except DnaError as exc:
+            self._json(handler, 400, {"ok": False, "error": str(exc)})
+            return
+        handler.close_connection = True
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        handler.send_header("Cache-Control", "no-cache")
+        handler.send_header("Connection", "close")
+        handler.send_header("X-Accel-Buffering", "no")
+        handler.end_headers()
+        pending: "queue.Queue" = queue.Queue()
+
+        def on_message(rid: str, message: Dict[str, Any]) -> None:
+            if rid == room_id:
+                pending.put(("message", message))
+
+        def on_room(rid: str, value: Dict[str, Any]) -> None:
+            if rid == room_id:
+                pending.put(("room", value))
+
+        self.dna.add_listener(on_message)
+        self.dna.add_room_listener(on_room)
+        try:
+            self._sse_send(handler, "room", json.dumps({"room": room}))
+            for message in messages:
+                self._sse_send(handler, "message", json.dumps(message))
+            last_ping = time.time()
+            while not self.shutdown_event.is_set():
+                try:
+                    kind, payload = pending.get(timeout=5)
+                except queue.Empty:
+                    if time.time() - last_ping >= 15:
+                        handler.wfile.write(b": ping\n\n")
+                        handler.wfile.flush()
+                        last_ping = time.time()
+                    continue
+                self._sse_send(
+                    handler,
+                    kind,
+                    json.dumps(payload, ensure_ascii=False),
+                )
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            self.dna.remove_listener(on_message)
+            self.dna.remove_room_listener(on_room)
+
+    @staticmethod
+    def _sse_send(handler, event: str, data: str) -> None:
+        raw = f"event: {event}\ndata: {data}\n\n".encode("utf-8")
+        handler.wfile.write(raw)
+        handler.wfile.flush()
 
     @staticmethod
     def _extract_propose(reply: str) -> str:
@@ -884,8 +1233,63 @@ class GridAPIServer:
         )
         return "\n".join(lines)[:4000]
 
-    def _opencode_wake_worker(self, room_id: str, prompt: str = "") -> None:
+    def _run_opencode(
+        self,
+        command: List[str],
+        timeout: int,
+        stop_event: Optional[threading.Event] = None,
+    ) -> subprocess.CompletedProcess:
+        process = subprocess.Popen(
+            command,
+            cwd=str(HERE),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        deadline = time.time() + max(1, int(timeout))
         try:
+            while process.poll() is None:
+                if stop_event is not None and stop_event.is_set():
+                    process.terminate()
+                    try:
+                        process.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                    raise DnaError("stopped")
+                if time.time() > deadline:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                    raise subprocess.TimeoutExpired(command, timeout)
+                time.sleep(0.2)
+            stdout, stderr = process.communicate()
+            return subprocess.CompletedProcess(
+                command,
+                process.returncode,
+                stdout,
+                stderr,
+            )
+        finally:
+            if process.poll() is None:
+                try:
+                    process.kill()
+                except Exception:
+                    pass
+
+    def _opencode_wake_worker(
+        self,
+        room_id: str,
+        prompt: str = "",
+        stop_event: Optional[threading.Event] = None,
+    ) -> None:
+        try:
+            if stop_event is not None and stop_event.is_set():
+                self.dna.add_message(
+                    room_id, "system", "status", "Stopped before OpenCode started."
+                )
+                return
             _room, messages = self.dna.get_room(room_id, 0)
             if not prompt:
                 latest = next(
@@ -901,12 +1305,10 @@ class GridAPIServer:
             prompt = prompt.strip()
             if not prompt:
                 raise RuntimeError("no room message to answer")
-            completed = subprocess.run(
+            completed = self._run_opencode(
                 self._opencode_command(room_id, prompt),
-                cwd=str(HERE),
-                capture_output=True,
-                text=True,
-                timeout=DNA_WAKE_TIMEOUT_SECONDS,
+                DNA_WAKE_TIMEOUT_SECONDS,
+                stop_event,
             )
             if completed.returncode != 0:
                 detail = (completed.stderr or completed.stdout or "").strip()[-600:]
@@ -915,6 +1317,14 @@ class GridAPIServer:
             if not reply:
                 error_text = self._opencode_error(completed.stdout)
                 raise RuntimeError(error_text or "OpenCode returned no text")
+            if stop_event is not None and stop_event.is_set():
+                self.dna.add_message(
+                    room_id,
+                    "system",
+                    "status",
+                    "Stopped; OpenCode's reply was discarded.",
+                )
+                return
             cleaner = getattr(self.runtime, "strip_markdown", None)
             if callable(cleaner):
                 reply = cleaner(reply)
@@ -969,12 +1379,20 @@ class GridAPIServer:
                         )
         except Exception as exc:
             try:
-                self.dna.add_message(
-                    room_id,
-                    "system",
-                    "status",
-                    f"OpenCode wake failed: {exc}",
-                )
+                if stop_event is not None and stop_event.is_set():
+                    self.dna.add_message(
+                        room_id,
+                        "system",
+                        "status",
+                        "OpenCode wake stopped.",
+                    )
+                else:
+                    self.dna.add_message(
+                        room_id,
+                        "system",
+                        "status",
+                        f"OpenCode wake failed: {exc}",
+                    )
             except Exception:
                 pass
         finally:
@@ -1165,6 +1583,14 @@ class GridAPIServer:
                     "ok": False,
                     "error": "Level 2 proposal limit reached for this hour",
                 }
+            try:
+                self.dna.consume_budget(
+                    room_id,
+                    turns=1,
+                    tokens=self._estimate_tokens(request, 3000),
+                )
+            except DnaBudgetExceeded as exc:
+                return 429, {"ok": False, "error": str(exc)}
             proposal_id = "prop-" + uuid.uuid4().hex[:12]
             staging = proposal_dir(proposal_id)
             staging.mkdir(parents=True, exist_ok=True)
@@ -1185,6 +1611,7 @@ class GridAPIServer:
             times.append(now)
             self._dna_proposal_times[room_id] = times
             self._dna_proposals.add(room_id)
+            stop_event = self._dna_stop_event(room_id, reset=True)
 
         if post_user:
             try:
@@ -1203,7 +1630,7 @@ class GridAPIServer:
             pass
         threading.Thread(
             target=self._dna_propose_worker,
-            args=(room_id, proposal_id, request),
+            args=(room_id, proposal_id, request, stop_event),
             name=f"grid-dna-proposal-{proposal_id}",
             daemon=True,
         ).start()
@@ -1218,8 +1645,11 @@ class GridAPIServer:
         room_id: str,
         proposal_id: str,
         request: str,
+        stop_event: Optional[threading.Event] = None,
     ) -> None:
         try:
+            if stop_event is not None and stop_event.is_set():
+                raise DnaError("stopped")
             staging = proposal_dir(proposal_id)
             base_prompt = (
                 "Build a Level 2 GRID skill package in this staging directory:\n"
@@ -1251,13 +1681,13 @@ class GridAPIServer:
                         "touch GRID core. Reply briefly."
                     )
                 command = self._opencode_command(room_id, prompt, builder=True)
-                completed = subprocess.run(
+                completed = self._run_opencode(
                     command,
-                    cwd=str(HERE),
-                    capture_output=True,
-                    text=True,
-                    timeout=DNA_PROPOSAL_TIMEOUT_SECONDS,
+                    DNA_PROPOSAL_TIMEOUT_SECONDS,
+                    stop_event,
                 )
+                if stop_event is not None and stop_event.is_set():
+                    raise DnaError("stopped")
                 if completed.returncode != 0:
                     detail = (
                         completed.stderr or completed.stdout or ""
@@ -1344,9 +1774,10 @@ class GridAPIServer:
             )
             self.dna.set_status(room_id, "review")
         except Exception as exc:
+            stopped = stop_event is not None and stop_event.is_set()
             try:
                 proposal = load_proposal(proposal_id)
-                proposal["status"] = "failed"
+                proposal["status"] = "stopped" if stopped else "failed"
                 proposal["error"] = str(exc)
                 save_proposal(proposal)
             except Exception:
@@ -1356,7 +1787,9 @@ class GridAPIServer:
                     room_id,
                     "system",
                     "status",
-                    f"Level 2 builder failed: {exc}",
+                    "Level 2 builder stopped."
+                    if stopped
+                    else f"Level 2 builder failed: {exc}",
                 )
                 self.dna.set_status(room_id, "idle")
             except Exception:
@@ -1364,13 +1797,18 @@ class GridAPIServer:
         finally:
             with self._dna_proposal_lock:
                 self._dna_proposals.discard(room_id)
+            with self._dna_stop_lock:
+                self._dna_stops.pop(room_id, None)
 
     def _dna_decision(
         self,
         proposal_id: str,
-        approve: bool,
+        decision: str,
         body: Dict[str, Any],
     ) -> Tuple[int, Dict[str, Any]]:
+        decision = str(decision or "").strip().lower()
+        if decision not in ("approve", "reject", "changes"):
+            return 400, {"ok": False, "error": "invalid decision"}
         try:
             proposal = load_proposal(proposal_id)
         except Exception as exc:
@@ -1381,7 +1819,34 @@ class GridAPIServer:
                 "ok": False,
                 "error": f"proposal is {proposal.get('status') or 'not ready'}",
             }
-        if not approve:
+        if decision == "changes":
+            notes = str(body.get("notes") or "").strip()[:4000]
+            proposal["status"] = "changes_requested"
+            proposal["decided_at"] = datetime.now().isoformat(timespec="seconds")
+            proposal["change_notes"] = notes
+            save_proposal(proposal)
+            detail = "Changes requested for Level 2 proposal " + proposal_id
+            if notes:
+                detail += ":\n" + notes
+            self.dna.add_message(
+                room_id,
+                "system",
+                "changes",
+                detail,
+                {
+                    "proposal_id": proposal_id,
+                    "approved": False,
+                    "changes_requested": True,
+                    "notes": notes,
+                },
+            )
+            self.dna.set_status(room_id, "changes_requested")
+            return 200, {
+                "ok": True,
+                "status": "changes_requested",
+                "proposal_id": proposal_id,
+            }
+        if decision == "reject":
             proposal["status"] = "rejected"
             proposal["decided_at"] = datetime.now().isoformat(timespec="seconds")
             save_proposal(proposal)
@@ -1428,6 +1893,7 @@ class GridAPIServer:
                 approver,
                 applied,
                 verification,
+                tools=tools,
             )
         except Exception as exc:
             remove_applied(report.get("name", ""), tools)
@@ -2640,11 +3106,18 @@ class GridAPIServer:
             def log_message(self, *_args):
                 return
 
-            def _authorized(self) -> bool:
+            def _authorized(self, allow_dna: bool = False) -> bool:
                 header = self.headers.get("Authorization", "")
                 if not header.startswith("Bearer "):
                     return False
-                return hmac.compare_digest(header[7:].strip(), server.token)
+                token = header[7:].strip()
+                if hmac.compare_digest(token, server.token):
+                    return True
+                return bool(
+                    allow_dna
+                    and server.dna_token
+                    and hmac.compare_digest(token, server.dna_token)
+                )
 
             def _read_json(self) -> Dict[str, Any]:
                 try:
@@ -2660,10 +3133,11 @@ class GridAPIServer:
                 return payload if isinstance(payload, dict) else {}
 
             def do_GET(self):
-                if not self._authorized():
+                path = urlparse(self.path).path.rstrip("/")
+                allow_dna = path == "/api/v1/dna" or path.startswith("/api/v1/dna/")
+                if not self._authorized(allow_dna=allow_dna):
                     server._json(self, 401, {"ok": False, "error": "unauthorized"})
                     return
-                path = urlparse(self.path).path.rstrip("/")
                 if path == "/api/v1/health":
                     server._json(self, 200, server._payload())
                 elif path == "/api/v1/model":
@@ -2684,13 +3158,47 @@ class GridAPIServer:
                         },
                     )
                 elif path == "/api/v1/dna/rooms":
+                    query = parse_qs(urlparse(self.path).query)
+                    include_archived = str(
+                        query.get("include_archived", ["0"])[0]
+                    ).lower() in ("1", "true", "yes")
                     server._json(
                         self,
                         200,
-                        {"ok": True, "rooms": server.dna.list_rooms()},
+                        {
+                            "ok": True,
+                            "rooms": server.dna.list_rooms(
+                                include_archived=include_archived
+                            ),
+                        },
                     )
+                elif path == "/api/v1/dna/generations":
+                    server._json(
+                        self,
+                        200,
+                        {"ok": True, "generations": server._dna_generations()},
+                    )
+                elif path.startswith("/api/v1/dna/proposals/"):
+                    rest = unquote(path[len("/api/v1/dna/proposals/"):])
+                    if rest.endswith("/diff"):
+                        proposal_id = rest[: -len("/diff")]
+                        code, payload = server._dna_diff(proposal_id)
+                        server._json(self, code, payload)
+                    else:
+                        server._json(self, 404, {"ok": False, "error": "not found"})
                 elif path.startswith("/api/v1/dna/rooms/"):
                     rest = unquote(path[len("/api/v1/dna/rooms/"):])
+                    if rest.endswith("/events"):
+                        room_id = rest[: -len("/events")]
+                        try:
+                            after = int(
+                                parse_qs(urlparse(self.path).query)
+                                .get("after", ["0"])[0]
+                            )
+                        except (TypeError, ValueError):
+                            after = 0
+                        server._dna_events(self, room_id, after)
+                        return
                     if "/" in rest:
                         server._json(self, 404, {"ok": False, "error": "not found"})
                         return
@@ -2772,7 +3280,7 @@ class GridAPIServer:
                     code, payload = server._pair_device(body, self.client_address[0])
                     server._json(self, code, payload)
                     return
-                if not self._authorized():
+                if not self._authorized(allow_dna=path.startswith("/api/v1/dna/")):
                     server._json(self, 401, {"ok": False, "error": "unauthorized"})
                     return
                 if path == "/api/v1/dna/rooms":
@@ -2800,14 +3308,21 @@ class GridAPIServer:
                     if rest.endswith("/approve"):
                         proposal_id = rest[: -len("/approve")]
                         code, payload = server._dna_decision(
-                            proposal_id, True, self._read_json()
+                            proposal_id, "approve", self._read_json()
                         )
                         server._json(self, code, payload)
                         return
                     if rest.endswith("/reject"):
                         proposal_id = rest[: -len("/reject")]
                         code, payload = server._dna_decision(
-                            proposal_id, False, self._read_json()
+                            proposal_id, "reject", self._read_json()
+                        )
+                        server._json(self, code, payload)
+                        return
+                    if rest.endswith("/request-changes"):
+                        proposal_id = rest[: -len("/request-changes")]
+                        code, payload = server._dna_decision(
+                            proposal_id, "changes", self._read_json()
                         )
                         server._json(self, code, payload)
                         return
@@ -2848,6 +3363,26 @@ class GridAPIServer:
                         code, payload = server._dna_status(
                             room_id, self._read_json()
                         )
+                        server._json(self, code, payload)
+                        return
+                    if rest.endswith("/stop"):
+                        room_id = rest[: -len("/stop")]
+                        code, payload = server._dna_stop(room_id)
+                        server._json(self, code, payload)
+                        return
+                    if rest.endswith("/archive"):
+                        room_id = rest[: -len("/archive")]
+                        code, payload = server._dna_archive(room_id, True)
+                        server._json(self, code, payload)
+                        return
+                    if rest.endswith("/unarchive"):
+                        room_id = rest[: -len("/unarchive")]
+                        code, payload = server._dna_archive(room_id, False)
+                        server._json(self, code, payload)
+                        return
+                    if rest.endswith("/delete"):
+                        room_id = rest[: -len("/delete")]
+                        code, payload = server._dna_delete(room_id)
                         server._json(self, code, payload)
                         return
                     server._json(self, 404, {"ok": False, "error": "not found"})

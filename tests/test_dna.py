@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from grid_dna import DnaError, DnaNotFound, DnaStore
+from grid_dna import DnaBudgetExceeded, DnaError, DnaNotFound, DnaStore
 
 
 class DnaStoreTests(unittest.TestCase):
@@ -75,6 +75,42 @@ class DnaStoreTests(unittest.TestCase):
         self.store.add_message(room["id"], "user", "chat", "hello")
         self.store.add_message(room["id"], "opencode", "answer", "hi")
         self.assertEqual(seen, [(room["id"], 1), (room["id"], 2)])
+
+    def test_budget_archive_and_delete(self):
+        room = self.store.create_room(
+            "Budgeted",
+            turn_budget=2,
+            token_budget=100,
+        )
+        counted = self.store.consume_budget(room["id"], turns=1, tokens=40)
+        self.assertEqual(counted["turns"], 1)
+        self.assertEqual(counted["tokens"], 40)
+        with self.assertRaises(DnaBudgetExceeded):
+            self.store.consume_budget(room["id"], turns=2)
+        with self.assertRaises(DnaBudgetExceeded):
+            self.store.consume_budget(room["id"], tokens=100)
+
+        archived = self.store.archive_room(room["id"], True)
+        self.assertTrue(archived["archived"])
+        self.assertEqual(self.store.list_rooms(), [])
+        self.assertEqual(len(self.store.list_rooms(include_archived=True)), 1)
+        self.store.archive_room(room["id"], False)
+        self.assertEqual(len(self.store.list_rooms()), 1)
+
+        self.store.delete_room(room["id"])
+        with self.assertRaises(DnaNotFound):
+            self.store.get_room(room["id"])
+
+    def test_room_listener_receives_status_and_budget_changes(self):
+        seen = []
+        self.store.add_room_listener(
+            lambda room_id, room: seen.append(room.get("status"))
+        )
+        room = self.store.create_room()
+        self.store.set_status(room["id"], "review")
+        self.store.consume_budget(room["id"], turns=1)
+        self.assertIn("review", seen)
+        self.assertEqual(len(seen), 2)
 
 
 if __name__ == "__main__":

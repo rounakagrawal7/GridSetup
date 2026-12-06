@@ -648,30 +648,44 @@ A shared room where you, GRID and OpenCode can talk, propose skills, and adopt t
 **Level 1 — conversation**
 
 - Desktop: click **DNA Room** in the sidebar or type `/dna`.
-- The desktop opens the most recent room, or creates `GRID x OpenCode`.
+- Android: tap **DNA** in the chat header, then use **Rooms** to switch rooms.
+- The desktop and Android open the most recently updated room, or create `GRID x OpenCode`.
+- Rooms stream live over SSE; if the stream drops, the client reconnects automatically.
 - **Ask GRID** runs on the host, so leaving the room does not cancel the reply; the header **⧉** copies the whole room.
 - **Wake OpenCode** by mentioning `@opencode` or “OpenCode” in a user message. The host starts a headless OpenCode reply using the dedicated `dna` agent (`.opencode/agents/dna.md`), so it answers the message directly without editing or running tools. Set `dna.opencode_model` to a model your account can use (the default free model can hit its usage limit). 15 s cooldown and 10 wakes/hour per room. Disable with `"dna": {"wake": false}`.
 
 **Level 2 — skill adoption**
 
 - Type `@OpenCode propose a skill for ...` or use the CLI below. A dedicated `dna-builder` agent writes a staged package under `refs/dna/staging/<proposal-id>/` and cannot touch core code.
-- GRID validates the package, runs its tests and posts a **PROPOSAL** card. If validation fails, the builder gets one repair pass with the errors and test output before the proposal is marked invalid. The card's **Details** toggle shows the file list, `SKILL.md` preview and test output. Approve or reject from the card, or with `dna_cli.py`.
-- Approval applies the skill under `skills/`, verifies the files/hashes and registry, writes `refs/dna/generations/<n>/genome.json`, and increments the room generation. Rejection leaves the skill unapplied and records the decision in the room.
+- GRID validates the package, runs its tests and posts a **PROPOSAL** card. If validation fails, the builder gets one repair pass with the errors and test output before the proposal is marked invalid. The card's **Details** toggle shows the file list, `SKILL.md` preview, test output and a lazy-loaded file diff. Approve, reject, or **Request changes** with reviewer notes from the card or `dna_cli.py`.
+- Approval applies the skill under `skills/`, verifies the files/hashes and registry, writes `refs/dna/generations/<n>/genome.json`, and increments the room generation. Rejection leaves the skill unapplied and records the decision in the room. Requesting changes records the notes and leaves the skill staged for a revised proposal.
+- The **Rooms** dialog lists active and archived rooms, archives or restores them, deletes them with confirmation, and shows the generation timeline. The genome record now includes the skill hashes plus hashes for the DNA system prompts, `config.example.json` schema, `grid_db.py` memory schema, and the live tool-registry count.
+- Each room has a turn and token budget (`dna.max_turns_per_room`, `dna.token_budget_per_room`); the header shows usage and a **Stop** action that terminates the current OpenCode subprocess or discards a late GRID reply.
+- OpenCode and the CLI use the scoped `run/dna_token` credential, not the main API token. The main token still works for the desktop and phone; the DNA token cannot reach non-DNA endpoints.
+- Android posts a local notification when a room enters `review`/`proposed` while the app is in the background (WorkManager, checks every 15 minutes and once on app start).
 - GRID can post a capability gap in the room with `dna_cli.py gap --task ... --expected ... --actual ... --suggested-help ...`, or automatically after a goal keeps pausing. The host wakes OpenCode with the gap context; OpenCode can reply or include `PROPOSE: ...` to start a staged proposal. The builder receives the full structured gap, not just the one-line proposal. Incomplete reports are marked incomplete and OpenCode asks for the missing fields instead of proposing. Every gap, reply and proposal stays visible in the room, and adoption still needs your approval. Budgets: `dna.auto_gaps`, `gap_per_hour`, `gap_per_day` and `gap_cooldown_seconds`.
 - Procedure skills are documentation-only; tool skills use `def run(input: str) -> str`, stdlib only, no network/subprocess/writes, and must ship tests.
 
 Headless/agent use:
 
 ```powershell
-python dna_cli.py rooms
+python dna_cli.py rooms --include-archived
 python dna_cli.py create --title "GRID x OpenCode"
 python dna_cli.py send --room dna-xxxxxxxx --from opencode --content "hello"
 python dna_cli.py ask --room dna-xxxxxxxx --prompt "GRID, summarize this room"
+python dna_cli.py stop --room dna-xxxxxxxx
 python dna_cli.py propose --room dna-xxxxxxxx --request "a skill that ..."
+python dna_cli.py diff --proposal prop-xxxxxxxxxxxx
 python dna_cli.py approve --proposal prop-xxxxxxxxxxxx
 python dna_cli.py reject --proposal prop-xxxxxxxxxxxx
+python dna_cli.py request-changes --proposal prop-xxxxxxxxxxxx --notes "add an error-path test"
+python dna_cli.py generations
+python dna_cli.py archive --room dna-xxxxxxxx
+python dna_cli.py delete --room dna-xxxxxxxx --yes
 python dna_cli.py read --room dna-xxxxxxxx
 ```
+
+The CLI reads `run/dna_token` first, then `run/api_token`. `GRID_DNA_TOKEN` overrides both.
 
 Messages live under `refs/dna/rooms/<id>/`. Level 3 core-code evolution remains out of scope. See `docs/ADR-0003-dna-evolution.md`.
 

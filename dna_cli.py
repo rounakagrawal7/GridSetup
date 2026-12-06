@@ -20,6 +20,7 @@ from typing import Any, Dict, Optional
 import requests
 
 ROOT = Path(__file__).resolve().parent
+DNA_TOKEN_FILE = ROOT / "run" / "dna_token"
 TOKEN_FILE = ROOT / "run" / "api_token"
 CONFIG_FILE = ROOT / "config.json"
 
@@ -44,10 +45,13 @@ def _base_url(override: str = "") -> str:
 def _token(override: str = "") -> str:
     if override:
         return override.strip()
-    if os.environ.get("GRID_API_TOKEN"):
-        return os.environ["GRID_API_TOKEN"].strip()
-    if TOKEN_FILE.exists():
-        return TOKEN_FILE.read_text(encoding="utf-8").strip()
+    for env_name in ("GRID_DNA_TOKEN", "GRID_API_TOKEN"):
+        value = os.environ.get(env_name)
+        if value:
+            return value.strip()
+    for path in (DNA_TOKEN_FILE, TOKEN_FILE):
+        if path.exists():
+            return path.read_text(encoding="utf-8").strip()
     return ""
 
 
@@ -59,7 +63,9 @@ def _request(
     body: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     if not token:
-        raise SystemExit(f"API token not found at {TOKEN_FILE}")
+        raise SystemExit(
+            f"DNA token not found at {DNA_TOKEN_FILE} or {TOKEN_FILE}"
+        )
     response = requests.request(
         method,
         f"{base_url}{path}",
@@ -100,7 +106,8 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="print raw JSON")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("rooms", help="list DNA rooms")
+    rooms = sub.add_parser("rooms", help="list DNA rooms")
+    rooms.add_argument("--include-archived", action="store_true")
 
     create = sub.add_parser("create", help="create a room")
     create.add_argument("--title", default="GRID x OpenCode")
@@ -108,6 +115,24 @@ def main() -> int:
     read = sub.add_parser("read", help="read room messages")
     read.add_argument("--room", required=True)
     read.add_argument("--after", type=int, default=0)
+
+    sub.add_parser("generations", help="list recorded generations")
+
+    diff = sub.add_parser("diff", help="show a proposal's file diff")
+    diff.add_argument("--proposal", required=True)
+
+    stop = sub.add_parser("stop", help="stop the current room turn")
+    stop.add_argument("--room", required=True)
+
+    archive = sub.add_parser("archive", help="archive a room")
+    archive.add_argument("--room", required=True)
+
+    unarchive = sub.add_parser("unarchive", help="restore an archived room")
+    unarchive.add_argument("--room", required=True)
+
+    delete = sub.add_parser("delete", help="delete a room and its messages")
+    delete.add_argument("--room", required=True)
+    delete.add_argument("--yes", action="store_true", help="confirm deletion")
 
     send = sub.add_parser("send", help="send a message")
     send.add_argument("--room", required=True)
@@ -129,6 +154,7 @@ def main() -> int:
             "proposal",
             "verification",
             "approval",
+            "changes",
             "status",
         ],
     )
@@ -161,6 +187,13 @@ def main() -> int:
     reject = sub.add_parser("reject", help="reject a proposal")
     reject.add_argument("--proposal", required=True)
 
+    changes = sub.add_parser(
+        "request-changes",
+        help="send a proposal back for changes",
+    )
+    changes.add_argument("--proposal", required=True)
+    changes.add_argument("--notes", default="", help="what must change")
+
     status = sub.add_parser("status", help="set room status")
     status.add_argument("--room", required=True)
     status.add_argument("--status", required=True)
@@ -171,7 +204,10 @@ def main() -> int:
     token = _token(args.token)
 
     if args.command == "rooms":
-        payload = _request("GET", "/api/v1/dna/rooms", base_url, token)
+        suffix = "?include_archived=1" if args.include_archived else ""
+        payload = _request(
+            "GET", f"/api/v1/dna/rooms{suffix}", base_url, token
+        )
         if args.json:
             print(json.dumps(payload, indent=2))
         else:
@@ -181,6 +217,73 @@ def main() -> int:
                     f"gen {room.get('generation')}  "
                     f"{room.get('message_count')} msg  {room.get('title')}"
                 )
+        return 0
+
+    if args.command == "generations":
+        payload = _request(
+            "GET", "/api/v1/dna/generations", base_url, token
+        )
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            for row in payload.get("generations", []):
+                mark = "rolled-back" if row.get("rolled_back") else "active"
+                print(
+                    f"gen {row.get('generation')}  {row.get('name')} "
+                    f"({row.get('kind')})  {mark}  "
+                    f"tests={'ok' if row.get('tests_ok') else 'fail'}"
+                )
+        return 0
+
+    if args.command == "diff":
+        payload = _request(
+            "GET",
+            f"/api/v1/dna/proposals/{args.proposal}/diff",
+            base_url,
+            token,
+        )
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            for entry in payload.get("files", []):
+                print(entry.get("diff", ""))
+                print()
+        return 0
+
+    if args.command == "stop":
+        payload = _request(
+            "POST",
+            f"/api/v1/dna/rooms/{args.room}/stop",
+            base_url,
+            token,
+            {},
+        )
+        print(payload.get("status", "stopping"))
+        return 0
+
+    if args.command in ("archive", "unarchive"):
+        payload = _request(
+            "POST",
+            f"/api/v1/dna/rooms/{args.room}/{args.command}",
+            base_url,
+            token,
+            {},
+        )
+        room = payload.get("room") or {}
+        print(f"{room.get('id')} archived={room.get('archived')}")
+        return 0
+
+    if args.command == "delete":
+        if not args.yes:
+            raise SystemExit("Refusing to delete a room without --yes")
+        payload = _request(
+            "POST",
+            f"/api/v1/dna/rooms/{args.room}/delete",
+            base_url,
+            token,
+            {},
+        )
+        print(payload.get("status", "deleted"))
         return 0
 
     if args.command == "create":
@@ -297,14 +400,19 @@ def main() -> int:
             )
         return 0
 
-    if args.command in ("approve", "reject"):
+    if args.command in ("approve", "reject", "request-changes"):
+        if args.command == "request-changes":
+            action = "request-changes"
+            body = {"notes": args.notes}
+        else:
+            action = args.command
+            body = {"approver": "user"}
         payload = _request(
             "POST",
-            f"/api/v1/dna/proposals/{args.proposal}/"
-            + ("approve" if args.command == "approve" else "reject"),
+            f"/api/v1/dna/proposals/{args.proposal}/{action}",
             base_url,
             token,
-            {"approver": "user"},
+            body,
         )
         if args.json:
             print(json.dumps(payload, indent=2))

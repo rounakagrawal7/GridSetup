@@ -9,6 +9,7 @@ from grid_dna_skills import (
     apply_package,
     validate_package,
     verify_applied,
+    write_genome,
 )
 from grid_skilldocs import SkillDocManager
 
@@ -149,6 +150,31 @@ class DnaSkillTests(unittest.TestCase):
         )
         verification = verify_applied(report, tools, self.skills)
         self.assertTrue(verification["ok"], verification["errors"])
+
+    def test_genome_records_context_hashes(self):
+        write_skill(self.staging, "context_skill")
+        report = validate_package(self.staging)
+        self.assertTrue(report["ok"], report["errors"])
+        tools = FakeTools(self.skills)
+        applied = apply_package(report, tools, self.skills)
+        verification = verify_applied(report, tools, self.skills)
+        tools.registry["existing_tool"] = "already registered"
+        result = write_genome(
+            report,
+            "prop-context",
+            "dna-context",
+            "user",
+            applied,
+            verification,
+            generations_dir=self.root / "generations",
+            tools=tools,
+        )
+        genome = result["genome"]
+        self.assertEqual(genome["tool_registry_count"], 1)
+        self.assertTrue(genome["system_prompt"]["sha256"])
+        self.assertIn("dna.md", genome["system_prompt"]["files"])
+        self.assertTrue(genome["config_schema"]["sha256"])
+        self.assertTrue(genome["memory_schema"]["sha256"])
 
 
 if __name__ == "__main__":

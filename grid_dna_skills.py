@@ -147,6 +147,50 @@ def _files(root: Path) -> Dict[str, str]:
     return rows
 
 
+def _hash_text(text: str) -> str:
+    return hashlib.sha256(str(text).encode("utf-8")).hexdigest()
+
+
+def genome_context(tools: Any = None) -> Dict[str, Any]:
+    """Hashes for the non-skill parts of the DNA manifest."""
+    prompts: Dict[str, str] = {}
+    for name in ("dna.md", "dna-builder.md"):
+        path = BASE_DIR / ".opencode" / "agents" / name
+        if path.is_file():
+            prompts[name] = _sha256(path)
+    config_schema = ""
+    config_path = BASE_DIR / "config.example.json"
+    if config_path.is_file():
+        try:
+            data = json.loads(config_path.read_text(encoding="utf-8"))
+            config_schema = _hash_text(
+                json.dumps(data, sort_keys=True, separators=(",", ":"))
+            )
+        except (OSError, json.JSONDecodeError):
+            config_schema = _sha256(config_path)
+    memory_schema = ""
+    db_path = BASE_DIR / "grid_db.py"
+    if db_path.is_file():
+        memory_schema = _sha256(db_path)
+    return {
+        "system_prompt": {
+            "files": prompts,
+            "sha256": _hash_text(json.dumps(prompts, sort_keys=True)),
+        },
+        "config_schema": {
+            "file": "config.example.json",
+            "sha256": config_schema,
+        },
+        "tool_registry_count": len(getattr(tools, "registry", {}) or {})
+        if tools is not None
+        else 0,
+        "memory_schema": {
+            "file": "grid_db.py",
+            "sha256": memory_schema,
+        },
+    }
+
+
 def find_package(staging: Path) -> Path:
     staging = Path(staging)
     candidates = [
@@ -445,6 +489,7 @@ def write_genome(
     applied: Dict[str, Any],
     verification: Dict[str, Any],
     generations_dir: Optional[Path] = None,
+    tools: Any = None,
 ) -> Dict[str, Any]:
     generations_dir = Path(generations_dir or GENERATIONS_DIR)
     generations_dir.mkdir(parents=True, exist_ok=True)
@@ -498,6 +543,7 @@ def write_genome(
             "errors": verification.get("errors", []),
         },
         "tests": report.get("tests", {}),
+        **genome_context(tools),
     }
     path = generations_dir / str(generation) / "genome.json"
     path.parent.mkdir(parents=True, exist_ok=True)
