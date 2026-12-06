@@ -279,6 +279,10 @@ If `--check` fails, fix the FAIL lines it prints. Do not launch until all requir
 
 If the model says it has no tools, make sure Ollama is running and the model supports at least a 16k context. GRID sets `num_ctx=16384`; a smaller context truncates the 82-tool schema.
 
+To switch models in the terminal, use `/model` for the picker or `/model <name>` to switch directly. A unique substring works too: `/model 12b` resolves to `gemma4:12b-it-qat` if that is the only match. Local thinking is off by default for predictable tool calls; set `"think": true` in `config.json` to enable it. If a large CPU model needs longer than the default 300-second stream timeout, raise `"stream_timeout_seconds"`.
+
+Only one GRID process can own `grid_data.duckdb`. Close the desktop app or stop the `--api` host before starting the terminal; otherwise the terminal exits with `Cannot open grid_data.duckdb ... used by another process`.
+
 ### Chat input
 
 **Terminal:** type `/` and press **Tab** to complete a slash command. Subcommands complete too (`/persona ` shows `set` and `clear`; `/life ` shows its admin subcommands, and `/life goal ` shows `add` and `done`). **Up/Down** walks prompt history, and matching history appears as grey inline text.

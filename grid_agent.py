@@ -339,9 +339,21 @@ class LLMBackend:
         self.model = model
         self.base_url = base_url.rstrip("/")
         self.last_usage = {"input": 0, "output": 0}
+        cfg = load_config()
         self.compress_context = bool(
-            (load_config().get("life") or {}).get("compress_context", False)
+            (cfg.get("life") or {}).get("compress_context", False)
         )
+        # Gemma 4 and some other local models default to a long thinking
+        # phase. GRID's tool-calling prompt is large, so thinking can push a
+        # normal turn past the stream timeout. Off by default; opt in with
+        # "think": true.
+        self.think = bool(cfg.get("think", False))
+        try:
+            self.stream_timeout = max(
+                30, int(cfg.get("stream_timeout_seconds", 300))
+            )
+        except (TypeError, ValueError):
+            self.stream_timeout = 300
         self._init_client()
 
     def reset_usage(self):
@@ -416,6 +428,7 @@ class LLMBackend:
             resp = self._client.chat(
                 model=self.model, messages=messages,
                 options={"temperature": temperature, "num_ctx": OLLAMA_NUM_CTX},
+                think=self.think,
             )
             self._add_usage(
                 resp.get("prompt_eval_count", 0),
@@ -454,6 +467,7 @@ class LLMBackend:
                         model=self.model, messages=messages,
                         options={"temperature": temperature, "num_ctx": OLLAMA_NUM_CTX},
                         stream=True,
+                        think=self.think,
                     )
                     prompt_tokens = 0
                     output_tokens = 0
@@ -473,9 +487,13 @@ class LLMBackend:
 
         t = threading.Thread(target=_run, daemon=True)
         t.start()
-        t.join(timeout=300)
+        t.join(timeout=self.stream_timeout)
         if t.is_alive():
-            yield "[Stream Error: LLM response timed out (300s). Try a smaller/faster model.]"
+            yield (
+                f"[Stream Error: LLM response timed out "
+                f"({self.stream_timeout}s). Try a smaller/faster model, "
+                "set \"think\": false, or raise stream_timeout_seconds.]"
+            )
             return
         if result_container["error"]:
             yield f"[Stream Error: {result_container['error']}]"
@@ -5469,6 +5487,20 @@ def export_history(memory: Memory, fmt: str) -> str:
 # 8. Backend Setup UI
 # ═══════════════════════════════════════════════════════════════
 
+def _match_model_name(requested: str, models: List[str]):
+    """Resolve an exact name or a unique substring; return (match, matches)."""
+    requested = str(requested or "").strip()
+    if not requested:
+        return None, []
+    exact = [m for m in models if m.lower() == requested.lower()]
+    if len(exact) == 1:
+        return exact[0], []
+    partial = [m for m in models if requested.lower() in m.lower()]
+    if len(partial) == 1:
+        return partial[0], []
+    return None, partial
+
+
 def _pick_model(backend_type: str, base_url: str) -> str:
     models = LLMBackend.fetch_models(backend_type, base_url)
 
@@ -5821,7 +5853,7 @@ SLASH_COMMANDS = {
     "/life": "Start autopilot (Esc twice returns to manual)",
     "/memory": "View, recall or clear layered memory",
     "/menu": "Return to main menu",
-    "/model": "Switch LLM model",
+    "/model": "Switch LLM model (`/model <name>` or picker)",
     "/pb": "PocketBase: start/stop/install/sync",
     "/persona": "Set/view/clear your GRID identity",
     "/plan": "Toggle planner mode (step-by-step)",
@@ -6767,6 +6799,7 @@ def main(argv=None):
                     user_input = read_input(f"[bold {M}]You[/]")
                     if not user_input:
                         continue
+                    raw_input = user_input.strip()
                     cmd = user_input.lower().strip()
                     if cmd == "/exit":
                         memory.save()
@@ -6784,10 +6817,39 @@ def main(argv=None):
                             Tools.pb.sync_memory(memory.history, "grid")
                         break
 
-                    if cmd == "/model":
-                        console.print()
-                        console.print(f"[bold {M}]── Switch Model ──[/]")
-                        new_model = _pick_model(backend.type, backend.base_url)
+                    if cmd == "/model" or cmd.startswith("/model "):
+                        requested = raw_input[len("/model"):].strip()
+                        if requested:
+                            models = LLMBackend.fetch_models(
+                                backend.type, backend.base_url
+                            )
+                            if models:
+                                new_model, matches = _match_model_name(
+                                    requested, models
+                                )
+                                if not new_model:
+                                    console.print(
+                                        f"  [red]Model '{requested}' is not installed.[/]"
+                                    )
+                                    if matches:
+                                        console.print(
+                                            "  Matches: " + ", ".join(matches[:12])
+                                        )
+                                    else:
+                                        console.print(
+                                            "  Available: " + ", ".join(models[:12])
+                                        )
+                                    if backend.type == "ollama":
+                                        console.print(
+                                            f"  Install it with: ollama pull {requested}"
+                                        )
+                                    continue
+                            else:
+                                new_model = requested
+                        else:
+                            console.print()
+                            console.print(f"[bold {M}]── Switch Model ──[/]")
+                            new_model = _pick_model(backend.type, backend.base_url)
                         backend.model = new_model
                         cfg = load_config()
                         cfg["model"] = new_model
