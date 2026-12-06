@@ -9,6 +9,11 @@
       "description": "Deterministic tool that converts text into a lowercase ASCII URL slug with words separated by single hyphens and punctuation removed.",
       "input_desc": "varies (see SKILL.md)",
       "enabled": true
+    },
+    "goal_contract": {
+      "description": "Restates a vague goal as a goal contract with measurable acceptance criteria, required evidence and a verification step before task tool calls are made.",
+      "input_desc": "varies (see SKILL.md)",
+      "enabled": true
     }
   }
 }

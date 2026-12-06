@@ -1,0 +1,21 @@
+{
+  "name": "goal_contract",
+  "version": "0.1.0",
+  "kind": "tool",
+  "description": "Restates a vague goal as a goal contract with measurable acceptance criteria, required evidence and a verification step before task tool calls are made.",
+  "permissions": [],
+  "dependencies": [],
+  "inputs": {
+    "goal": {
+      "type": "string",
+      "required": true,
+      "description": "The goal exactly as the user stated it."
+    }
+  },
+  "outputs": {
+    "contract": {
+      "type": "string",
+      "description": "Markdown goal contract scaffold with the restated goal, acceptance criteria table, verification step and completion gate."
+    }
+  }
+}
