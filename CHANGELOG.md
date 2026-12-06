@@ -71,6 +71,10 @@
   Start/Pause/Resume/Stop controls, live feed and Status/Goals/Diary tabs over
   the LAN. Back returns to chat; the screen polls every 2 seconds and reports
   `stopping` until the current model call finishes.
+- Android DNA room: the chat header now opens a room switcher, live message
+  list, Send / Ask GRID composer, gap cards with an Ask OpenCode action, and
+  Level 2 proposal cards with Approve / Reject and expandable file/test
+  details. Copy-all writes the room transcript to the clipboard.
 - Life autopilot falls back to a concrete goal after two empty self-proposals,
   retries tool errors instead of pausing immediately, and rejects answers that
   say "couldn't", "not available" or "do not have access", or claim a code/file

@@ -67,6 +67,71 @@ internal data class LifeStatus(
     val error: String,
 )
 
+internal data class DnaRoom(
+    val id: String,
+    val title: String,
+    val status: String,
+    val generation: Int,
+    val messageCount: Int,
+    val updatedAt: String,
+)
+
+internal data class DnaMessage(
+    val id: Int,
+    val sender: String,
+    val kind: String,
+    val content: String,
+    val timestamp: String,
+    val meta: JSONObject?,
+) {
+    val proposalId: String get() = meta?.optString("proposal_id").orEmpty()
+    val proposalName: String get() = meta?.optString("name").orEmpty()
+    val proposalKind: String get() = meta?.optString("kind").orEmpty()
+    val proposalFiles: Int get() = meta?.optInt("files") ?: 0
+    val proposalFileList: List<String>
+        get() {
+            val array = meta?.optJSONArray("file_list") ?: return emptyList()
+            return (0 until array.length()).mapNotNull { index ->
+                array.optString(index).takeIf { it.isNotBlank() }
+            }
+        }
+    val proposalPreview: String get() = meta?.optString("preview").orEmpty()
+    val proposalTestsOutput: String get() = meta?.optString("tests_output").orEmpty()
+    val proposalRepaired: Boolean
+        get() = (meta?.optInt("attempts") ?: 1) > 1
+    val proposalTests: String
+        get() = when {
+            meta?.optBoolean("tests_ran") != true -> "none"
+            meta?.optBoolean("tests_ok") == true -> "pass"
+            else -> "fail"
+        }
+    val gapTask: String
+        get() = meta?.optString("task").orEmpty()
+            .ifBlank { meta?.optString("trigger").orEmpty() }
+    val gapExpected: String get() = meta?.optString("expected").orEmpty()
+    val gapActual: String
+        get() = meta?.optString("actual").orEmpty()
+            .ifBlank { meta?.optString("evidence").orEmpty() }
+    val gapTool: String get() = meta?.optString("tool").orEmpty()
+    val gapAttempts: Int get() = meta?.optInt("attempts") ?: 0
+    val gapSuggested: String
+        get() = meta?.optString("suggested_help").orEmpty()
+            .ifBlank { meta?.optString("request").orEmpty() }
+    val gapComplete: Boolean
+        get() = if (meta?.has("complete") == true && !meta.isNull("complete")) {
+            meta.optBoolean("complete")
+        } else {
+            gapExpected.isNotBlank() && gapActual.isNotBlank() && gapSuggested.isNotBlank()
+        }
+    val gapCorrelation: String get() = meta?.optString("correlation").orEmpty()
+    val gapAuto: Boolean get() = meta?.optBoolean("auto") ?: false
+}
+
+internal data class DnaRoomPayload(
+    val room: DnaRoom,
+    val messages: List<DnaMessage>,
+)
+
 internal fun normalizePairingCode(raw: String): String =
     raw.filter { it.isDigit() }.take(6)
 
@@ -276,6 +341,138 @@ internal fun postLifeAction(
         JSONObject()
     }
     postJson(baseUrl, token, "/api/v1/life/$action", body)
+}
+
+internal fun fetchDnaRooms(baseUrl: String, token: String): List<DnaRoom> {
+    val root = getJson(baseUrl, token, "/api/v1/dna/rooms")
+    val array = root.optJSONArray("rooms") ?: return emptyList()
+    return (0 until array.length()).mapNotNull { index ->
+        dnaRoomFrom(array.optJSONObject(index))
+    }
+}
+
+internal fun createDnaRoom(
+    baseUrl: String,
+    token: String,
+    title: String,
+): DnaRoom {
+    val body = JSONObject().put("title", title)
+    val root = postJson(baseUrl, token, "/api/v1/dna/rooms", body)
+    return dnaRoomFrom(root.optJSONObject("room"))
+        ?: throw IllegalStateException("The host did not return the new room.")
+}
+
+internal fun fetchDnaRoom(
+    baseUrl: String,
+    token: String,
+    roomId: String,
+    after: Int,
+): DnaRoomPayload {
+    val root = getJson(
+        baseUrl,
+        token,
+        "/api/v1/dna/rooms/$roomId?after=$after",
+    )
+    val room = dnaRoomFrom(root.optJSONObject("room"))
+        ?: throw IllegalStateException("The host did not return the room.")
+    val array = root.optJSONArray("messages")
+    val messages = if (array == null) {
+        emptyList()
+    } else {
+        (0 until array.length()).mapNotNull { index ->
+            dnaMessageFrom(array.optJSONObject(index))
+        }
+    }
+    return DnaRoomPayload(room, messages)
+}
+
+internal fun postDnaMessage(
+    baseUrl: String,
+    token: String,
+    roomId: String,
+    sender: String,
+    kind: String,
+    content: String,
+) {
+    val body = JSONObject()
+        .put("sender", sender)
+        .put("kind", kind)
+        .put("content", content)
+    postJson(baseUrl, token, "/api/v1/dna/rooms/$roomId/messages", body)
+}
+
+internal fun postDnaAsk(
+    baseUrl: String,
+    token: String,
+    roomId: String,
+    prompt: String,
+) {
+    val body = JSONObject().put("prompt", prompt)
+    postJson(baseUrl, token, "/api/v1/dna/rooms/$roomId/ask", body)
+}
+
+internal fun postDnaGap(
+    baseUrl: String,
+    token: String,
+    roomId: String,
+    task: String,
+    expected: String,
+    actual: String,
+    tool: String,
+    attempts: Int,
+    evidence: String,
+    suggestedHelp: String,
+    wake: Boolean = true,
+) {
+    val body = JSONObject()
+        .put("task", task)
+        .put("expected", expected)
+        .put("actual", actual)
+        .put("tool", tool)
+        .put("attempts", attempts)
+        .put("evidence", evidence)
+        .put("suggested_help", suggestedHelp)
+        .put("auto", false)
+        .put("wake", wake)
+    postJson(baseUrl, token, "/api/v1/dna/rooms/$roomId/gap", body)
+}
+
+internal fun postDnaDecision(
+    baseUrl: String,
+    token: String,
+    proposalId: String,
+    approve: Boolean,
+) {
+    val body = JSONObject().put("approver", "user")
+    val action = if (approve) "approve" else "reject"
+    postJson(baseUrl, token, "/api/v1/dna/proposals/$proposalId/$action", body)
+}
+
+private fun dnaRoomFrom(item: JSONObject?): DnaRoom? {
+    item ?: return null
+    val id = item.optString("id").takeIf { it.isNotBlank() } ?: return null
+    return DnaRoom(
+        id = id,
+        title = item.optString("title", "DNA room"),
+        status = item.optString("status", "idle"),
+        generation = item.optInt("generation"),
+        messageCount = item.optInt("message_count"),
+        updatedAt = item.optString("updated_at"),
+    )
+}
+
+private fun dnaMessageFrom(item: JSONObject?): DnaMessage? {
+    item ?: return null
+    val id = item.optInt("id", -1)
+    if (id < 0) return null
+    return DnaMessage(
+        id = id,
+        sender = item.optString("sender", "system"),
+        kind = item.optString("kind", "chat"),
+        content = item.optString("content"),
+        timestamp = item.optString("timestamp"),
+        meta = item.optJSONObject("meta"),
+    )
 }
 
 internal fun fetchProviderInfo(baseUrl: String, token: String): ProviderInfo {

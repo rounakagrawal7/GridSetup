@@ -265,6 +265,8 @@ GRID v3 adds a persistent local life layer: identity, goals, commitments, a hear
 
 **Android Life workspace:** after pairing, tap **Life** in the chat header. The phone shows the same Start / Pause / Resume / Stop controls, live feed, and Status / Goals / Diary tabs over the LAN. Android back returns to chat.
 
+**Android DNA room:** tap **DNA** in the chat header. The phone lists your rooms, shows live messages, and lets you Send into the room or Ask GRID for a reply. Gap cards can ask OpenCode, and Level 2 proposal cards show Approve / Reject plus file and test details.
+
 | Command | Action |
 |---|---|
 | `/life` | Start autopilot (stays awake) |

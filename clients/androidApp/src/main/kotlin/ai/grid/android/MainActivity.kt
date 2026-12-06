@@ -11,6 +11,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -124,6 +125,7 @@ private fun GridRoot(store: TokenStore) {
     var token by remember { mutableStateOf(store.loadToken()) }
     var editing by remember { mutableStateOf(token.isBlank()) }
     var showLife by remember { mutableStateOf(false) }
+    var showDna by remember { mutableStateOf(false) }
 
     if (editing) {
         SetupScreen(
@@ -143,12 +145,19 @@ private fun GridRoot(store: TokenStore) {
             token = token,
             onBack = { showLife = false },
         )
+    } else if (showDna) {
+        DnaScreen(
+            baseUrl = baseUrl,
+            token = token,
+            onBack = { showDna = false },
+        )
     } else {
         ChatScreen(
             baseUrl = baseUrl,
             token = token,
             onSettings = { editing = true },
             onLife = { showLife = true },
+            onDna = { showDna = true },
         )
     }
 }
@@ -340,6 +349,707 @@ private fun SetupScreen(
         )
     }
 }
+
+@Composable
+private fun DnaScreen(
+    baseUrl: String,
+    token: String,
+    onBack: () -> Unit,
+) {
+    BackHandler { onBack() }
+    val scope = rememberCoroutineScope()
+    var rooms by remember { mutableStateOf<List<DnaRoom>>(emptyList()) }
+    var room by remember { mutableStateOf<DnaRoom?>(null) }
+    val messages = remember { mutableStateListOf<DnaMessage>() }
+    var input by remember { mutableStateOf(TextFieldValue("")) }
+    var busy by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf("") }
+    var showRooms by remember { mutableStateOf(false) }
+    var copiedAll by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val clipboard = LocalClipboardManager.current
+
+    fun ingest(payload: DnaRoomPayload) {
+        room = payload.room
+        val known = messages.map { it.id }.toSet()
+        payload.messages.forEach { message ->
+            if (message.id !in known) messages.add(message)
+        }
+    }
+
+    suspend fun runAction(block: () -> Unit): Throwable? =
+        withContext(Dispatchers.IO) {
+            try {
+                block()
+                null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                failure
+            }
+        }
+
+    suspend fun loadDelta(id: String) {
+        val after = messages.lastOrNull()?.id ?: 0
+        val payload = withContext(Dispatchers.IO) {
+            try {
+                fetchDnaRoom(baseUrl, token, id, after)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+        if (payload != null) ingest(payload)
+    }
+
+    fun openRoom(selected: DnaRoom) {
+        room = selected
+        messages.clear()
+        loading = true
+        error = ""
+        scope.launch {
+            val payload = withContext(Dispatchers.IO) {
+                try {
+                    fetchDnaRoom(baseUrl, token, selected.id, 0)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (payload != null) {
+                ingest(payload)
+                loading = false
+            } else {
+                error = "Could not open ${selected.title}."
+                loading = false
+            }
+        }
+    }
+
+    fun sendUserMessage() {
+        val id = room?.id ?: return
+        val text = input.text.trim()
+        if (text.isEmpty() || busy || room?.status == "thinking") return
+        input = TextFieldValue("")
+        busy = true
+        error = ""
+        scope.launch {
+            val failure = runAction {
+                postDnaMessage(baseUrl, token, id, "user", "chat", text)
+            }
+            if (failure != null) {
+                error = "Could not send: ${failure.message ?: failure.javaClass.simpleName}"
+            } else {
+                loadDelta(id)
+            }
+            busy = false
+        }
+    }
+
+    fun askGrid() {
+        val id = room?.id ?: return
+        val text = input.text.trim()
+        if (text.isEmpty() || busy || room?.status == "thinking") return
+        input = TextFieldValue("")
+        busy = true
+        error = ""
+        scope.launch {
+            val failure = runAction {
+                postDnaAsk(baseUrl, token, id, text)
+            }
+            if (failure != null) {
+                error = "GRID could not start replying: ${failure.message ?: failure.javaClass.simpleName}"
+            } else {
+                loadDelta(id)
+            }
+            busy = false
+        }
+    }
+
+    fun askGap(message: DnaMessage) {
+        val id = room?.id ?: return
+        if (busy || !message.gapComplete || message.gapCorrelation.isBlank()) return
+        busy = true
+        error = ""
+        scope.launch {
+            val failure = runAction {
+                postDnaGap(
+                    baseUrl = baseUrl,
+                    token = token,
+                    roomId = id,
+                    task = message.gapTask,
+                    expected = message.gapExpected,
+                    actual = message.gapActual,
+                    tool = message.gapTool,
+                    attempts = message.gapAttempts,
+                    evidence = message.gapActual,
+                    suggestedHelp = message.gapSuggested,
+                )
+            }
+            if (failure != null) {
+                error = "Could not ask OpenCode: ${failure.message ?: failure.javaClass.simpleName}"
+            } else {
+                loadDelta(id)
+            }
+            busy = false
+        }
+    }
+
+    fun decideProposal(proposalId: String, approve: Boolean) {
+        val id = room?.id ?: return
+        if (proposalId.isBlank() || busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            val failure = runAction {
+                postDnaDecision(baseUrl, token, proposalId, approve)
+            }
+            if (failure != null) {
+                error = "Could not submit the decision: ${failure.message ?: failure.javaClass.simpleName}"
+            } else {
+                loadDelta(id)
+            }
+            busy = false
+        }
+    }
+
+    fun createAndOpen() {
+        if (busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            val created = withContext(Dispatchers.IO) {
+                try {
+                    createDnaRoom(baseUrl, token, "GRID x OpenCode")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (created != null) {
+                rooms = rooms + created
+                showRooms = false
+                openRoom(created)
+            } else {
+                error = "Could not create a DNA room."
+            }
+            busy = false
+        }
+    }
+
+    LaunchedEffect(baseUrl, token) {
+        val found = withContext(Dispatchers.IO) {
+            try {
+                fetchDnaRooms(baseUrl, token)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+        if (found == null) {
+            error = "Could not load DNA rooms. Is the host running?"
+            loading = false
+            return@LaunchedEffect
+        }
+        rooms = found
+        val active = found.firstOrNull()
+        if (active != null) {
+            openRoom(active)
+        } else {
+            val created = withContext(Dispatchers.IO) {
+                try {
+                    createDnaRoom(baseUrl, token, "GRID x OpenCode")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (created == null) {
+                error = "Could not create a DNA room."
+                loading = false
+            } else {
+                rooms = listOf(created)
+                openRoom(created)
+            }
+        }
+    }
+
+    LaunchedEffect(room?.id, lifecycleOwner) {
+        val id = room?.id ?: return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(1500)
+                loadDelta(id)
+            }
+        }
+    }
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+
+    LaunchedEffect(copiedAll) {
+        if (copiedAll) {
+            delay(1500)
+            copiedAll = false
+        }
+    }
+
+    if (showRooms) {
+        DnaRoomsDialog(
+            rooms = rooms,
+            activeId = room?.id.orEmpty(),
+            onSelect = { selected ->
+                showRooms = false
+                if (selected.id != room?.id) openRoom(selected)
+            },
+            onCreate = { createAndOpen() },
+            onDismiss = { showRooms = false },
+        )
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("DNA", color = GridGreen, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                (room?.status ?: "idle").uppercase(),
+                color = if (room?.status == "review") Warning else GridGreenDim,
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+            Spacer(Modifier.weight(1f))
+            TextButton(
+                onClick = {
+                    clipboard.setText(
+                        AnnotatedString(dnaTranscript(room, messages))
+                    )
+                    copiedAll = true
+                },
+                contentPadding = PaddingValues(horizontal = 4.dp),
+            ) {
+                Text(
+                    if (copiedAll) "Copied" else "Copy",
+                    color = if (copiedAll) GridGreen else Muted,
+                    fontSize = 10.sp,
+                )
+            }
+            TextButton(
+                onClick = onBack,
+                contentPadding = PaddingValues(horizontal = 6.dp),
+            ) { Text("Back", fontSize = 11.sp) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                room?.let { "${it.title} · ${it.id}" } ?: "Opening room…",
+                color = Muted,
+                fontSize = 9.sp,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "gen ${room?.generation ?: 0}",
+                color = GridGreenDim,
+                fontSize = 9.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+            TextButton(
+                onClick = { showRooms = true },
+                contentPadding = PaddingValues(horizontal = 6.dp),
+            ) { Text("Rooms", fontSize = 10.sp) }
+        }
+        Spacer(Modifier.height(6.dp))
+        Box(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (loading) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = GridGreen,
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text("Opening the DNA room…", color = Muted, fontSize = 12.sp)
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (messages.isEmpty()) {
+                        item {
+                            Text(
+                                "No messages yet. Send one or ask GRID.",
+                                color = Muted,
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                    itemsIndexed(messages) { _, message ->
+                        DnaMessageCard(
+                            message = message,
+                            canDecide = room?.status == "review",
+                            onDecision = { proposalId, approve ->
+                                decideProposal(proposalId, approve)
+                            },
+                            onGapAsk = { gap -> askGap(gap) },
+                        )
+                    }
+                }
+            }
+        }
+        if (error.isNotBlank()) {
+            Text(
+                error,
+                color = Danger,
+                fontSize = 10.sp,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        if (room?.status == "thinking") {
+            Row(
+                Modifier.padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(12.dp),
+                    color = GridGreen,
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("GRID is replying into the room…", color = GridGreenDim, fontSize = 10.sp)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(
+            value = input,
+            onValueChange = { input = it },
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("Message the room…", color = Muted, fontSize = 12.sp) },
+            maxLines = 3,
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Button(
+                onClick = { sendUserMessage() },
+                enabled = !busy && room?.status != "thinking" && input.text.isNotBlank(),
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PanelRaised,
+                    contentColor = GridGreen,
+                ),
+            ) { Text("Send", fontSize = 11.sp) }
+            Button(
+                onClick = { askGrid() },
+                enabled = !busy && room?.status != "thinking" && input.text.isNotBlank(),
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = GridGreen,
+                    contentColor = Color.Black,
+                ),
+            ) { Text("Ask GRID", fontSize = 11.sp) }
+        }
+    }
+}
+
+@Composable
+private fun DnaMessageCard(
+    message: DnaMessage,
+    canDecide: Boolean,
+    onDecision: (String, Boolean) -> Unit,
+    onGapAsk: (DnaMessage) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val senderColor = when (message.sender) {
+        "user" -> GridGreen
+        "grid" -> GridGreenDim
+        "opencode" -> Warning
+        else -> Muted
+    }
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = if (message.sender == "user") {
+            Arrangement.End
+        } else {
+            Arrangement.Start
+        },
+    ) {
+        Surface(
+            color = if (message.sender == "user") Color(0xFF123326) else PanelRaised,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth(0.92f),
+        ) {
+            Column(Modifier.padding(start = 10.dp, end = 5.dp, top = 6.dp, bottom = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        message.sender.uppercase(),
+                        color = senderColor,
+                        fontSize = 9.sp,
+                        letterSpacing = 1.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    if (message.kind != "chat") {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            message.kind.uppercase(),
+                            color = Warning,
+                            fontSize = 8.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        message.timestamp.takeLast(8),
+                        color = Muted,
+                        fontSize = 8.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    CopyButton(message.content)
+                }
+                Text(
+                    message.content,
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                )
+                if (message.kind == "gap") {
+                    HorizontalDivider(
+                        color = Panel,
+                        modifier = Modifier.padding(vertical = 7.dp),
+                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "gap ${message.gapCorrelation} · " +
+                                (if (message.gapComplete) "complete" else "incomplete") +
+                                (if (message.gapAuto) " · auto" else ""),
+                            color = if (message.gapComplete) Muted else Warning,
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (message.gapComplete && message.gapCorrelation.isNotBlank()) {
+                            TextButton(
+                                onClick = { onGapAsk(message) },
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                            ) {
+                                Text(
+                                    "Ask OpenCode",
+                                    color = Warning,
+                                    fontSize = 10.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (message.kind == "proposal" && message.proposalId.isNotBlank()) {
+                    HorizontalDivider(
+                        color = Panel,
+                        modifier = Modifier.padding(vertical = 7.dp),
+                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "${message.proposalKind.ifBlank { "skill" }} · " +
+                                "${message.proposalFiles} files · " +
+                                "tests ${message.proposalTests}",
+                            color = Muted,
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = { expanded = !expanded },
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                        ) {
+                            Text(
+                                if (expanded) "Hide" else "Details",
+                                color = GridGreenDim,
+                                fontSize = 9.sp,
+                            )
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (canDecide) {
+                            TextButton(
+                                onClick = {
+                                    onDecision(message.proposalId, true)
+                                },
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                            ) { Text("Approve", color = GridGreen, fontSize = 10.sp) }
+                            TextButton(
+                                onClick = {
+                                    onDecision(message.proposalId, false)
+                                },
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                            ) { Text("Reject", color = Danger, fontSize = 10.sp) }
+                        } else {
+                            Text("Reviewed", color = Muted, fontSize = 9.sp)
+                        }
+                    }
+                    if (expanded) {
+                        Column(Modifier.padding(top = 6.dp)) {
+                            if (message.proposalFileList.isNotEmpty()) {
+                                Text(
+                                    "Files",
+                                    color = GridGreenDim,
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                                message.proposalFileList.forEach { file ->
+                                    Text(
+                                        "  $file",
+                                        color = Muted,
+                                        fontSize = 9.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                            }
+                            if (message.proposalPreview.isNotBlank()) {
+                                Text(
+                                    "SKILL.md",
+                                    color = GridGreenDim,
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                                Text(
+                                    message.proposalPreview.take(1400),
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    lineHeight = 13.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                            if (message.proposalTestsOutput.isNotBlank()) {
+                                Text(
+                                    "Test output",
+                                    color = GridGreenDim,
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                                Text(
+                                    message.proposalTestsOutput.take(1800),
+                                    color = Muted,
+                                    fontSize = 9.sp,
+                                    lineHeight = 13.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                            if (message.proposalRepaired) {
+                                Text(
+                                    "Repaired after validation",
+                                    color = Warning,
+                                    fontSize = 9.sp,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DnaRoomsDialog(
+    rooms: List<DnaRoom>,
+    activeId: String,
+    onSelect: (DnaRoom) -> Unit,
+    onCreate: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("DNA rooms", color = GridGreen) },
+        text = {
+            Column(
+                Modifier
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                if (rooms.isEmpty()) {
+                    Text("No rooms yet.", color = Muted, fontSize = 12.sp)
+                }
+                rooms.forEach { item ->
+                    Surface(
+                        color = if (item.id == activeId) Color(0xFF173B27) else PanelRaised,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                            .clickable { onSelect(item) },
+                    ) {
+                        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                            Text(item.title, color = Color.White, fontSize = 12.sp)
+                            Text(
+                                "${item.status} · generation ${item.generation} · " +
+                                    "${item.messageCount} messages",
+                                color = Muted,
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onCreate,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("New room", fontSize = 11.sp) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = Muted) }
+        },
+    )
+}
+
+private fun dnaTranscript(room: DnaRoom?, messages: List<DnaMessage>): String =
+    buildString {
+        appendLine("DNA room: ${room?.title ?: "?"} (${room?.id ?: "?"})")
+        appendLine("Status: ${room?.status ?: "idle"} · generation ${room?.generation ?: 0}")
+        appendLine()
+        messages.forEach { message ->
+            appendLine("[${message.sender}] ${message.content}")
+            appendLine()
+        }
+    }
 
 @Composable
 private fun LifeScreen(
@@ -606,6 +1316,7 @@ private fun ChatScreen(
     token: String,
     onSettings: () -> Unit,
     onLife: () -> Unit,
+    onDna: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val items = remember { mutableStateListOf<Item>() }
@@ -1053,6 +1764,10 @@ private fun ChatScreen(
                     onClick = onLife,
                     contentPadding = PaddingValues(horizontal = 6.dp),
                 ) { Text("Life", fontSize = 11.sp) }
+                TextButton(
+                    onClick = onDna,
+                    contentPadding = PaddingValues(horizontal = 6.dp),
+                ) { Text("DNA", fontSize = 11.sp) }
                 TextButton(
                     onClick = {
                         threadId = GridAgentClient.newThreadId()
