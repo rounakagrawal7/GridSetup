@@ -4,7 +4,7 @@
 
 ### General Reconnaissance & Intelligence Dashboard
 
-*Local-first AI agent with a native Compose Desktop app, Android companion, persistent Life loop, human-approved DNA skill evolution, and an 82-tool reconnaissance stack.*
+*Local-first AI agent with **GRID Life** — a persistent agent with goals, a diary and a heartbeat — plus human-approved DNA skill evolution, an 82-tool reconnaissance stack, and Compose Desktop/Android clients.*
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/) [![Tools](https://img.shields.io/badge/82%20Tools-Recon%2FRadio%2FSAT%2FIoT-orange.svg)](README.md) [![Desktop + Android](https://img.shields.io/badge/Desktop%20%2B%20Android-Compose%20Multiplatform-7F52FF.svg)](clients/) [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00FF88.svg)](docs/ADR-0002-kmp-agent-ui.md) [![Local-First](https://img.shields.io/badge/Local--First-Optional%20Sync-green.svg)](README.md) [![User Manual](https://img.shields.io/badge/User%20Manual-GRID_Tools_Test_Guide-blueviolet.svg)](GRID_Tools_Test_Guide.docx)
 
@@ -25,6 +25,23 @@ GRID is a self-aware agent that runs locally and can operate from three surfaces
 It combines **16 capability groups** — OSINT, network recon, authorized REA, SDR/radio, satellite tracking, microcontroller IoT, computer vision, agent platforms, automation and more — under one conversational interface. Use a local **Ollama** model, **LM Studio**, **OpenRouter**, or **OpenAI**; switching providers does not restart the host.
 
 Memory is layered and local: a durable user profile, DuckDB atoms/scenarios, raw transcript, and offloaded tool refs. The desktop adds persisted threads, native tool surfaces, token/time meters, copy buttons, a stop control, and slash-command + subcommand autocomplete.
+
+## 🌱 GRID Life at a glance
+
+GRID Life is the persistent-agent layer: it keeps its own clock, goals and history between conversations.
+
+| Capability | What it does |
+|---|---|
+| **Identity** | A named persona with voice, values and boundaries, stored locally. |
+| **Goals & commitments** | Self-directed goals, one-shot or ongoing, plus promises with due dates. |
+| **Heartbeat** | Wakes on a timer, works through goals, rests during quiet hours. |
+| **iLog & diary** | Every action is logged, and GRID writes a first-person diary about what it did. |
+| **Messages** | Questions and updates wait for you instead of disappearing. |
+| **Desktop + Android controls** | Start, Pause/Resume and Stop, with a live feed and Status/Goals/Diary tabs. |
+| **Autonomy policy** | Normal tools run without prompts; deletion, disk/format and shutdown still ask first. |
+| **Model tiers** | e2b for chat, e4b for life, 35B+ for full autonomy. |
+
+The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the [full Life guide](#grid-life) for commands, permissions, resident mode and autostart.
 
 ### New in this build
 
