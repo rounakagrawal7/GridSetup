@@ -1,6 +1,6 @@
 # ADR-0003: DNA — supervised evolution between GRID and OpenCode
 
-- Status: Accepted — Level 1 bus/room implemented; Level 2 proposals next
+- Status: Accepted — Level 1 and Level 2 core implemented and live-tested; Level 3 out of scope
 - Date: 2026-11-27
 - Owners: Rounak, GRID, OpenCode
 - Scope: Level 1 (visible room) and Level 2 (skill adoption). Level 3 (core-code evolution) is explicitly out of scope.
@@ -130,7 +130,7 @@ A failed verification rolls back the adoption. Only a passing verification incre
 - Wake-on-message works: a user message mentioning `@opencode`/OpenCode runs a headless OpenCode turn and posts the reply; cooldown/budget and `dna.wake` are enforced.
 - Level 2 skill adoption works: the `dna-builder` agent writes only under `refs/dna/staging/<proposal-id>/`; GRID validates frontmatter/manifest, static-scans tool code, runs tests, posts a PROPOSAL card, and applies/verifies approved skills under `skills/`. Generation records are written to `refs/dna/generations/<n>/genome.json`.
 - `POST /api/v1/dna/rooms/<id>/propose` creates a staged proposal; `POST /api/v1/dna/proposals/<id>/approve|reject` decides it.
-- SSE, a separate DNA credential, Android room UI, the richer diff/review panel and Level 3 core evolution are pending.
+- SSE, a separate DNA credential, notifications, a richer diff/review timeline, room archive/delete and Level 3 core evolution are pending. The Android room UI (room switcher, live messages, Send / Ask GRID, gap Ask OpenCode, proposal Approve/Reject) is implemented.
 
 ## MVP acceptance
 
