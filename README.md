@@ -397,11 +397,27 @@ and description are loaded into the prompt; the procedure is loaded on demand:
 - `skill_read <name>/references/file.md` — read a referenced file
 
 Four MIT skills ship in `skill_library/`: `daily-brief`, `osint-report`,
-`local-recon` and `skill-authoring`. Drop an Anthropic or community skill into
-`skills/<name>/SKILL.md` or `skill_library/<name>/`; GRID validates the
-frontmatter and name. Keep the skill’s license, and review any `scripts/`
-before running it. `/life` sees the same skill list and can load them during
-autopilot.
+`local-recon` and `skill-authoring`. Import an Anthropic or community skill
+into the local external root:
+
+```powershell
+python skill_cli.py import C:\path\to\skill
+python skill_cli.py list
+python skill_cli.py validate
+```
+
+Imported skills live under `skill_library/external/<name>/`, which is
+gitignored; keep their license and review any `scripts/` before use. Export a
+procedure to the portable layout with:
+
+```powershell
+python skill_cli.py export <name> C:\path\to\export
+```
+
+GRID-only tool skills such as `text_stats` and `goal_contract` use underscores
+because Python tool modules require identifiers. Their procedures can be
+exported, but the executable file stays in `skills/<name>.py`; the CLI warns
+about that. `/life` sees the same skill list and can load them during autopilot.
 
 ### Documents
 
@@ -823,6 +839,8 @@ The `email` section must already have working SMTP settings. With `mode: "auto"`
 | `grid_micro.py` | Microcontroller IoT (ESP32, Arduino, LoRa) |
 | `grid_skills.py` | Self-authored Python skills |
 | `grid_skilldocs.py` | Agent Skills (`SKILL.md`) discovery, validation and loading |
+| `grid_skill_portability.py` | Agent Skills import/export and external-root validation |
+| `skill_cli.py` | CLI for listing, validating, importing and exporting Agent Skills |
 | `skill_library/` | Built-in SKILL.md procedures (MIT) |
 | `grid_life.py` | Persistent identity, goals, commitments, heartbeat and iLog |
 | `grid_awake.py` | Autopilot, step display and double-Esc cancel |

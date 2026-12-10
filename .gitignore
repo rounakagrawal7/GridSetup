@@ -26,6 +26,9 @@ pb_migrations/
 run/
 logs/
 
+# Imported Agent Skills (local, third-party, may be licensed separately)
+skill_library/external/
+
 # Kotlin/Gradle clients
 clients/.gradle/
 clients/.kotlin/

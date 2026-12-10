@@ -2,6 +2,13 @@
 
 ## v3.2 - authorized reverse-engineering (in progress)
 
+- Agent Skills portability: `skill_cli.py` imports validated `SKILL.md`
+  packages into the gitignored `skill_library/external/` root, validates all
+  discovered skills, and exports procedures without GRID's `manifest.json`.
+  The loader now labels external imports separately. Import enforces Agent
+  Skills hyphen names; GRID tool skills with underscores are flagged as
+  GRID-native. Covered by 9 tests.
+
 - DNA Level 2 polish: proposals now support **Request changes** with reviewer
   notes, a lazy-loaded unified file diff, and a room/generation history dialog.
   Rooms can be archived, restored, or deleted with confirmation. Each room has a

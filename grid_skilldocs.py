@@ -21,7 +21,12 @@ MAX_READ_BYTES = 128 * 1024
 MAX_LOAD_CHARS = 16_000
 
 BASE_DIR = Path(__file__).parent
-DEFAULT_ROOTS = [BASE_DIR / "skills", BASE_DIR / "skill_library"]
+DEFAULT_ROOTS = [
+    BASE_DIR / "skills",
+    BASE_DIR / "skill_library" / "external",
+    BASE_DIR / "skill_library",
+]
+SOURCE_LABELS = ["user", "external", "builtin"]
 
 
 @dataclass
@@ -47,7 +52,11 @@ class SkillDocManager:
     def discover(self) -> Dict[str, SkillDoc]:
         self.skills = {}
         for index, root in enumerate(self.roots):
-            source = "user" if index == 0 else "builtin"
+            source = (
+                SOURCE_LABELS[index]
+                if index < len(SOURCE_LABELS)
+                else "builtin"
+            )
             if not root.exists():
                 continue
             for skill_file in sorted(root.glob("*/SKILL.md")):
