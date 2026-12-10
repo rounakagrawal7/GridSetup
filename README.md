@@ -319,6 +319,9 @@ The status bar shows the model, backend, tool count, tokens, Life state, DNA roo
 | `/dna` | DNA tab; `/dna new\|refresh` |
 | `/tools` | Tools tab |
 | `/palette` | Command palette |
+| `/new` | Start a new host thread (host mode) |
+| `/threads` | List host threads (host mode) |
+| `/thread <id>` | Resume a host thread (host mode) |
 | `/model` | List installed models |
 | `/model <name>` | Switch model; a unique substring works |
 | `/status` | Model, backend, tools, turns, queue |
@@ -330,6 +333,22 @@ The status bar shows the model, backend, tool count, tokens, Life state, DNA roo
 **Life in the TUI:** Start runs the same local autopilot as the desktop host. Normal work runs without prompts; destructive actions are blocked while Life runs. Chat is paused while Life is running, because both share the same tool policy and cancellation token — stop Life to talk again.
 
 **DNA decisions:** the DNA tab reads rooms directly and lists proposals from `refs/dna/staging`. Approve applies a staged Level 2 skill, runs verification and records a genome generation — the same path as the desktop/API approval.
+
+#### Host mode (shared sessions)
+
+The TUI can attach to a running host instead of opening the database. Start the host once, then connect from the terminal:
+
+```powershell
+# terminal 1: one host owns the database and serves desktop, Android and TUI
+.\.venv\Scripts\python.exe grid_agent.py --api --no-input
+
+# terminal 2: terminal client, no database lock
+.\.venv\Scripts\python.exe grid_tui.py --connect
+```
+
+`--connect` defaults to `http://127.0.0.1:8771` and reads the token from `run/api_token`. Use `--connect http://host:8771 --token <token>` for another machine, or set `GRID_API_TOKEN`. The TUI then shares threads with the desktop and Android clients: `/threads` lists them, `/thread <id>` replays one, and `/new` starts another. `Life`, `DNA`, model switching and approvals go through the host API. Host mode keeps the Tools tab read-only; run tools through chat or use the local TUI.
+
+The local TUI still works without `--connect` and owns the database as before.
 
 The TUI runs in-process like `grid_agent.py`, so it owns `grid_data.duckdb`. Stop the desktop app or the `--api` host first. `grid_agent.py` remains the classic terminal and the host; the TUI is another front-end over the same runtime, not a replacement.
 

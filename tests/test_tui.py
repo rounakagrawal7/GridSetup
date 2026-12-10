@@ -19,10 +19,8 @@ try:
     from grid_tui import (
         ApprovalScreen,
         ConfirmScreen,
-        DnaPane,
         GridPalette,
         GridTuiApp,
-        LifePane,
         PromptScreen,
         ToolsPane,
     )
@@ -30,8 +28,8 @@ try:
     HAS_TEXTUAL = True
 except (ImportError, SystemExit):
     Input = None
-    ApprovalScreen = ConfirmScreen = DnaPane = GridPalette = None
-    GridTuiApp = LifePane = PromptScreen = ToolsPane = None
+    ApprovalScreen = ConfirmScreen = GridPalette = None
+    GridTuiApp = PromptScreen = ToolsPane = None
     HAS_TEXTUAL = False
 
 
@@ -135,6 +133,194 @@ class FakeLifeRunner:
         self.started.set()
         if self.stop_event is not None:
             self.stop_event.wait(timeout=5)
+
+
+class FakeHost:
+    base_url = "http://host"
+
+    def __init__(self, approval=False):
+        self.approval = approval
+        self.life_running = False
+        self.life_paused = False
+        self.life_calls = []
+        self.actions = []
+        self.decisions = []
+        self.approvals = []
+        self.commands = []
+        self.runs = []
+        self.model = "host-model"
+        self.cancelled = False
+
+    def health(self):
+        return {"ok": True, "backend": "ollama", "model": self.model}
+
+    def model_info(self):
+        return {
+            "ok": True,
+            "model": self.model,
+            "backend": "ollama",
+            "models": [self.model, "other-model"],
+        }
+
+    def tools(self):
+        return {
+            "ok": True,
+            "count": 1,
+            "tools": [
+                {
+                    "name": "echo_tool",
+                    "description": "Echo from the host",
+                    "enabled": True,
+                }
+            ],
+        }
+
+    def life_status(self):
+        return {
+            "ok": True,
+            "running": self.life_running,
+            "paused": self.life_paused,
+            "status": "paused" if self.life_paused else (
+                "running" if self.life_running else "idle"
+            ),
+            "started_at": "2026-12-11T09:00:00" if self.life_running else "",
+            "goal": "Review the DNA room" if self.life_running else "",
+            "events": ["Life started"] if self.life_running else [],
+            "status_text": "GRID Life - status\n  State: awake",
+            "goals_text": "No active goals.",
+            "diary_text": "GRID Life - diary\n(empty)",
+            "error": "",
+        }
+
+    def life_action(self, action):
+        self.life_calls.append(action)
+        if action == "start":
+            self.life_running = True
+        elif action == "stop":
+            self.life_running = False
+        elif action == "pause":
+            self.life_paused = True
+        elif action == "resume":
+            self.life_paused = False
+        return {"ok": True, "message": f"Life {action} requested."}
+
+    def dna_rooms(self):
+        return {
+            "ok": True,
+            "rooms": [
+                {"id": "dna-1", "title": "Host DNA room", "status": "idle"}
+            ],
+        }
+
+    def dna_room(self, room_id, after=0):
+        return {
+            "ok": True,
+            "room": {"id": room_id, "title": "Host DNA room", "status": "idle"},
+            "messages": [
+                {
+                    "id": 1,
+                    "timestamp": "2026-12-11T09:00:00",
+                    "sender": "user",
+                    "kind": "chat",
+                    "content": "hello from the host room",
+                    "meta": {},
+                },
+                {
+                    "id": 2,
+                    "timestamp": "2026-12-11T09:01:00",
+                    "sender": "opencode",
+                    "kind": "proposal",
+                    "content": "staged a skill",
+                    "meta": {
+                        "proposal_id": "prop-abcdef123456",
+                        "name": "host-skill",
+                        "kind": "skill",
+                        "files": 2,
+                        "tests": "pass",
+                    },
+                },
+            ],
+        }
+
+    def dna_create(self, title):
+        self.actions.append(("create", title))
+        return {"ok": True, "room": {"id": "dna-2", "title": title}}
+
+    def dna_archive(self, room_id):
+        self.actions.append(("archive", room_id))
+        return {"ok": True}
+
+    def dna_decision(self, proposal_id, decision, notes=""):
+        self.decisions.append((proposal_id, decision, notes))
+        return {"ok": True, "status": "rejected"}
+
+    def command(self, command):
+        self.commands.append(command)
+        return {"ok": True, "output": "host command output"}
+
+    def threads(self):
+        return {
+            "threads": [
+                {
+                    "id": "thr-old",
+                    "title": "Previous session",
+                    "message_count": 3,
+                    "updated_at": "2026-12-11T09:00:00",
+                }
+            ]
+        }
+
+    def thread(self, thread_id):
+        return {
+            "thread": {
+                "id": thread_id,
+                "messages": [
+                    {"role": "user", "content": "old question"},
+                    {"role": "assistant", "content": "old answer"},
+                ],
+            }
+        }
+
+    def approve(self, approval_id, decision):
+        self.approvals.append((approval_id, decision))
+        return {"ok": True}
+
+    def cancel(self):
+        self.cancelled = True
+
+    def set_model(self, model):
+        self.model = model
+        return {"ok": True, "model": model}
+
+    def run(self, prompt, thread_id, on_event):
+        self.runs.append((prompt, thread_id))
+        if self.approval:
+            on_event(
+                {
+                    "type": "CUSTOM",
+                    "name": "grid.approval_required",
+                    "value": {
+                        "approvalId": "apr-1",
+                        "tool": "delete_file",
+                        "input": "C:/tmp/x",
+                        "risk": "high",
+                    },
+                }
+            )
+        on_event({"type": "TEXT_MESSAGE_CONTENT", "delta": f"host reply: {prompt}"})
+        on_event(
+            {
+                "type": "CUSTOM",
+                "name": "grid.stats",
+                "value": {
+                    "inputTokens": 12,
+                    "outputTokens": 7,
+                    "totalTokens": 19,
+                    "model": self.model,
+                },
+            }
+        )
+        on_event({"type": "RUN_FINISHED", "threadId": thread_id})
 
 
 @unittest.skipUnless(HAS_TEXTUAL, "textual is not installed")
@@ -514,6 +700,205 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
         await self.pilot.press("escape")
         await self.pilot.pause()
         self.assertEqual(result.get("value"), "n")
+
+
+@unittest.skipUnless(HAS_TEXTUAL, "textual is not installed")
+class HostModeTests(unittest.IsolatedAsyncioTestCase):
+    async def _wait(self, pilot, predicate, loops=500):
+        for _ in range(loops):
+            await pilot.pause()
+            await asyncio.sleep(0.01)
+            if predicate():
+                return True
+        return bool(predicate())
+
+    async def test_host_startup_chat_and_stats(self):
+        host = FakeHost()
+        app = GridTuiApp(host=host)
+        async with app.run_test(size=(120, 40)) as pilot:
+            self.assertTrue(await self._wait(pilot, lambda: app.ready))
+            status = str(app.query_one("#status").render())
+            self.assertIn("host", status)
+            self.assertIn("host-model", status)
+            self.assertIn("1 tools", status)
+            self.assertTrue(app.query_one("#tool-run").disabled)
+
+            composer = app.query_one("#composer")
+            composer.value = "hello host"
+            await pilot.press("enter")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: not app.busy
+                    and "host reply: hello host"
+                    in log_text(app.query_one("#chat")),
+                )
+            )
+            self.assertEqual(app.backend.last_usage, {"input": 12, "output": 7})
+            self.assertEqual(host.runs[0][1], app.host_thread_id)
+            self.assertIn(
+                "19 tok", str(app.query_one("#status").render())
+            )
+
+    async def test_host_command_and_new_thread(self):
+        host = FakeHost()
+        app = GridTuiApp(host=host)
+        async with app.run_test(size=(120, 40)) as pilot:
+            self.assertTrue(await self._wait(pilot, lambda: app.ready))
+            composer = app.query_one("#composer")
+            composer.value = "/memory"
+            await pilot.press("enter")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "host command output"
+                    in log_text(app.query_one("#chat")),
+                )
+            )
+            self.assertEqual(host.commands, ["/memory"])
+
+            old_thread = app.host_thread_id
+            composer.value = "/new"
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertNotEqual(app.host_thread_id, old_thread)
+
+    async def test_host_threads_and_resume(self):
+        host = FakeHost()
+        app = GridTuiApp(host=host)
+        async with app.run_test(size=(120, 40)) as pilot:
+            self.assertTrue(await self._wait(pilot, lambda: app.ready))
+            composer = app.query_one("#composer")
+            composer.value = "/threads"
+            await pilot.press("enter")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "thr-old" in log_text(app.query_one("#chat"))
+                    and "Previous session" in log_text(app.query_one("#chat")),
+                )
+            )
+            composer.value = "/thread thr-old"
+            await pilot.press("enter")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "old answer" in log_text(app.query_one("#chat")),
+                )
+            )
+            self.assertEqual(app.host_thread_id, "thr-old")
+            self.assertIn("thr-old", str(app.query_one("#status").render()))
+
+    async def test_host_life_controls(self):
+        host = FakeHost()
+        app = GridTuiApp(host=host)
+        async with app.run_test(size=(120, 40)) as pilot:
+            self.assertTrue(await self._wait(pilot, lambda: app.ready))
+            app.switch_tab("life")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "State: idle"
+                    in static_text(app.query_one("#life-summary")),
+                )
+            )
+            app.start_life()
+            self.assertTrue(
+                await self._wait(pilot, lambda: "start" in host.life_calls)
+            )
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "running"
+                    in static_text(app.query_one("#life-summary")),
+                )
+            )
+            app.toggle_life_pause()
+            self.assertTrue(
+                await self._wait(pilot, lambda: "pause" in host.life_calls)
+            )
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "paused"
+                    in static_text(app.query_one("#life-summary")),
+                )
+            )
+            app.stop_life()
+            self.assertTrue(
+                await self._wait(pilot, lambda: "stop" in host.life_calls)
+            )
+
+    async def test_host_dna_room_and_reject(self):
+        host = FakeHost()
+        app = GridTuiApp(host=host)
+        async with app.run_test(size=(120, 40)) as pilot:
+            self.assertTrue(await self._wait(pilot, lambda: app.ready))
+            app.switch_tab("dna")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "hello from the host room"
+                    in log_text(app.query_one("#dna-transcript")),
+                )
+            )
+            self.assertEqual(len(app.dna_proposals), 1)
+            proposal_id = app.dna_proposals[0]["id"]
+            self.assertEqual(proposal_id, "prop-abcdef123456")
+
+            app.decide_dna("reject")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, ConfirmScreen)
+            await pilot.press("y")
+            self.assertTrue(
+                await self._wait(pilot, lambda: bool(host.decisions))
+            )
+            self.assertEqual(host.decisions[0][0], proposal_id)
+            self.assertEqual(host.decisions[0][1], "reject")
+
+    async def test_host_approval_modal(self):
+        host = FakeHost(approval=True)
+        app = GridTuiApp(host=host)
+        async with app.run_test(size=(120, 40)) as pilot:
+            self.assertTrue(await self._wait(pilot, lambda: app.ready))
+            composer = app.query_one("#composer")
+            composer.value = "needs approval"
+            await pilot.press("enter")
+            self.assertTrue(
+                await self._wait(
+                    pilot, lambda: isinstance(app.screen, ApprovalScreen)
+                )
+            )
+            self.assertEqual(
+                len(list(app.screen.query("#always"))), 0
+            )
+            await pilot.press("a")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: not app.busy
+                    and "host reply: needs approval"
+                    in log_text(app.query_one("#chat")),
+                )
+            )
+            self.assertEqual(host.approvals, [("apr-1", "approve")])
+
+    async def test_host_model_switch(self):
+        host = FakeHost()
+        app = GridTuiApp(host=host)
+        async with app.run_test(size=(120, 40)) as pilot:
+            self.assertTrue(await self._wait(pilot, lambda: app.ready))
+            app.switch_model("other")
+            self.assertTrue(
+                await self._wait(pilot, lambda: host.model == "other-model")
+            )
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "other-model"
+                    in str(app.query_one("#status").render()),
+                )
+            )
 
 
 if __name__ == "__main__":

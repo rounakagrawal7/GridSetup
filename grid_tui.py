@@ -14,6 +14,7 @@ import io
 import sys
 import threading
 import time
+import uuid
 from collections import deque
 from datetime import datetime
 from typing import Any, Optional
@@ -113,7 +114,6 @@ class TuiStepLog(list):
 
 class TuiLifeConsole:
     """Render Life autopilot output into the Life feed instead of stdout."""
-
     encoding = "utf-8"
 
     def __init__(self, app: "GridTuiApp"):
@@ -161,11 +161,18 @@ class ApprovalScreen(ModalScreen[str]):
         ("d", "deny", "Deny"),
     ]
 
-    def __init__(self, tool_name: str, tool_input: str, risk: str):
+    def __init__(
+        self,
+        tool_name: str,
+        tool_input: str,
+        risk: str,
+        allow_always: bool = True,
+    ):
         super().__init__()
         self.tool_name = tool_name
         self.tool_input = tool_input
         self.risk = risk
+        self.allow_always = allow_always
 
     def compose(self) -> ComposeResult:
         with Vertical(id="approval-dialog"):
@@ -179,7 +186,8 @@ class ApprovalScreen(ModalScreen[str]):
             )
             with Horizontal(id="approval-actions"):
                 yield Button("Allow once", id="allow", variant="success")
-                yield Button("Always", id="always", variant="primary")
+                if self.allow_always:
+                    yield Button("Always", id="always", variant="primary")
                 yield Button("Deny", id="deny", variant="error")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
@@ -395,7 +403,13 @@ class LifePane(Vertical):
         if action is not None:
             action()
 
-    def set_running(self, running: bool, paused: bool, stopping: bool = False) -> None:
+    def set_running(
+        self,
+        running: bool,
+        paused: bool,
+        stopping: bool = False,
+        allow_tick: bool = True,
+    ) -> None:
         start = self.query_one("#life-start", Button)
         pause = self.query_one("#life-pause", Button)
         stop = self.query_one("#life-stop", Button)
@@ -403,7 +417,7 @@ class LifePane(Vertical):
         start.disabled = running
         pause.disabled = not running
         stop.disabled = not running or stopping
-        tick.disabled = running
+        tick.disabled = running or not allow_tick
         pause.label = "Resume" if paused else "Pause"
 
     def set_summary(self, text: str) -> None:
@@ -428,6 +442,13 @@ class LifePane(Vertical):
         self._events.clear()
         try:
             self.query_one("#life-feed", Static).update("")
+        except Exception:
+            pass
+
+    def set_events(self, events: list[str]) -> None:
+        self._events = [str(item) for item in events][-250:]
+        try:
+            self.query_one("#life-feed", Static).update("\n".join(self._events))
         except Exception:
             pass
 
@@ -529,6 +550,10 @@ class DnaPane(Vertical):
 class ToolsPane(Vertical):
     """Searchable registry browser with a detail pane and run action."""
 
+    def __init__(self):
+        super().__init__()
+        self.read_only = False
+
     def compose(self) -> ComposeResult:
         yield Input(placeholder="Filter tools by name or description…", id="tool-filter")
         with Horizontal(id="tools-body"):
@@ -619,6 +644,75 @@ class ToolsPane(Vertical):
         log = self.query_one("#tool-detail", RichLog)
         log.clear()
         log.write(Text(text[-8000:] if len(text) > 8000 else text))
+
+    def set_read_only(self, read_only: bool) -> None:
+        self.read_only = bool(read_only)
+        try:
+            self.query_one("#tool-run", Button).disabled = self.read_only
+        except Exception:
+            pass
+
+
+def _format_dna_messages(messages: list[dict], limit: int = 250) -> str:
+    lines = []
+    for message in messages[-limit:]:
+        stamp = str(message.get("timestamp") or "")[:19]
+        lines.append(
+            f"[{stamp}] {message.get('sender') or '?'} / "
+            f"{message.get('kind') or '?'}\n{message.get('content') or ''}\n"
+        )
+    return "\n".join(lines)
+
+
+class HostBackend:
+    """Backend metadata exposed by a remote GRID host."""
+
+    def __init__(self, health: dict, model_info: dict):
+        self.type = str(health.get("backend") or model_info.get("backend") or "host")
+        self.model = str(health.get("model") or model_info.get("model") or "")
+        self.base_url = ""
+        self.last_usage = {"input": 0, "output": 0}
+
+
+class HostTools:
+    """Registry facade for /api/v1/tools; host mode is read-only."""
+
+    def __init__(self, rows: list[dict]):
+        self.rows = rows
+        self.registry = {
+            str(row.get("name") or ""): {
+                "desc": str(row.get("description") or ""),
+                "input_desc": "",
+                "enabled": bool(row.get("enabled", True)),
+            }
+            for row in rows
+            if row.get("name")
+        }
+
+    def set_rows(self, rows: list[dict]) -> None:
+        self.rows = rows
+        self.registry = {
+            str(row.get("name") or ""): {
+                "desc": str(row.get("description") or ""),
+                "input_desc": "",
+                "enabled": bool(row.get("enabled", True)),
+            }
+            for row in rows
+            if row.get("name")
+        }
+
+
+def match_model_name(requested: str, models: list[str]) -> tuple[Optional[str], list[str]]:
+    requested = str(requested or "").strip()
+    if not requested:
+        return None, []
+    exact = [model for model in models if model.lower() == requested.lower()]
+    if len(exact) == 1:
+        return exact[0], []
+    partial = [model for model in models if requested.lower() in model.lower()]
+    if len(partial) == 1:
+        return partial[0], []
+    return None, partial
 
 
 class GridTuiApp(App):
@@ -883,9 +977,18 @@ class GridTuiApp(App):
         ("f1", "help", "Help"),
     ]
 
-    def __init__(self, auto_start: bool = True):
+    def __init__(self, auto_start: bool = True, host=None):
         super().__init__()
         self.auto_start = auto_start
+        self.host = host
+        self.host_thread_id = f"thr-{uuid.uuid4().hex[:16]}"
+        self.host_health: dict = {}
+        self.host_life: dict = {}
+        self.host_life_paused = False
+        self.host_life_polling = False
+        self.host_life_events_cache: list[str] = []
+        self.host_run_error = ""
+        self.host_stats: dict = {}
         self.backend = None
         self.memory = None
         self.orchestrator = None
@@ -962,6 +1065,9 @@ class GridTuiApp(App):
 
     @work(thread=True, exclusive=True, group="startup")
     def initialize(self) -> None:
+        if self.host is not None:
+            self._initialize_host()
+            return
         try:
             import grid_agent
             from grid_agent import (
@@ -1049,12 +1155,27 @@ class GridTuiApp(App):
     def _startup_done(self) -> None:
         self.ready = True
         self.refresh_status()
+        target = self.host.base_url if self.host is not None else "local"
         self.write_activity(
-            f"[{M_DIM}]Ready.[/] {self.backend.type} · {self.backend.model}\n"
+            f"[{M_DIM}]Ready.[/] {self.backend.type} · {self.backend.model} · "
+            f"{target}\n"
         )
         self.refresh_life_view()
         self.refresh_dna_rooms()
+        self.query_one(ToolsPane).set_read_only(self.host is not None)
         self.query_one(ToolsPane).refresh_tools()
+
+    def _initialize_host(self) -> None:
+        try:
+            health = self.host.health()
+            info = self.host.model_info()
+            rows = self.host.tools()
+            self.host_health = health
+            self.backend = HostBackend(health, info)
+            self.tools = HostTools(rows.get("tools") or [])
+            self.call_from_thread(self._startup_done)
+        except Exception as exc:
+            self._post_fail(f"Host connection failed: {exc}")
 
     def _post_fail(self, message: str) -> None:
         try:
@@ -1129,20 +1250,31 @@ class GridTuiApp(App):
         usage = getattr(self.backend, "last_usage", {}) or {}
         tokens = int(usage.get("input", 0)) + int(usage.get("output", 0))
         life = "Life: idle"
-        try:
-            if self.tools and self.tools.life:
-                paused = self.tools.life.is_paused()
-                running = self._life_running()
-                if running:
-                    life = "Life: paused" if paused else "Life: running"
-                else:
-                    life = "Life: paused" if paused else "Life: ready"
-        except Exception:
-            pass
+        if self.host is not None:
+            if self.host_life:
+                state = str(self.host_life.get("status") or "idle")
+                if self.host_life.get("paused"):
+                    state = "paused" if state != "stopping" else state
+                life = f"Life: {state}"
+            else:
+                life = "Life: -"
+        else:
+            try:
+                if self.tools and self.tools.life:
+                    paused = self.tools.life.is_paused()
+                    running = self._life_running()
+                    if running:
+                        life = "Life: paused" if paused else "Life: running"
+                    else:
+                        life = "Life: paused" if paused else "Life: ready"
+            except Exception:
+                pass
         dna = f"DNA: {self.dna_label}"
+        mode = "host" if self.host is not None else "local"
+        thread = f" · {self.host_thread_id}" if self.host is not None else ""
         self.set_status(
-            f"GRID · {model} · {backend} · {tools} tools · {tokens} tok · "
-            f"{life} · {dna} · {self._elapsed()}"
+            f"GRID · {mode} · {model} · {backend} · {tools} tools · {tokens} tok · "
+            f"{life} · {dna} · {self._elapsed()}{thread}"
         )
 
     def _elapsed(self) -> str:
@@ -1204,6 +1336,8 @@ class GridTuiApp(App):
             ("tools-run", "Tools: run selected", "tools run execute"),
             ("tools-refresh", "Tools: refresh", "tools registry"),
             ("model-list", "Model: list installed", "model switch ollama"),
+            ("threads-list", "Host: list threads", "threads sessions history"),
+            ("threads-resume", "Host: resume thread…", "threads sessions resume"),
             ("status", "Show status", "status info tokens model"),
             ("help", "Show help", "help keys commands"),
             ("clear", "Clear chat and memory", "clear reset"),
@@ -1244,6 +1378,8 @@ class GridTuiApp(App):
             "tools-run": self.query_one(ToolsPane).run_selected,
             "tools-refresh": self.query_one(ToolsPane).refresh_tools,
             "model-list": lambda: self.switch_model(""),
+            "threads-list": self.list_host_threads,
+            "threads-resume": self.prompt_resume_thread,
             "status": lambda: self.handle_command("/status"),
             "help": self.action_help,
             "clear": self.clear_session,
@@ -1316,6 +1452,9 @@ class GridTuiApp(App):
             pass
 
     def refresh_life_view(self) -> None:
+        if self.host is not None:
+            self._host_refresh_life()
+            return
         try:
             pane = self.query_one(LifePane)
         except Exception:
@@ -1352,7 +1491,89 @@ class GridTuiApp(App):
                 pane.set_section(name, text)
         self.refresh_status()
 
+    @work(thread=True, group="host-life")
+    def _host_refresh_life(self) -> None:
+        if self.host_life_polling:
+            return
+        self.host_life_polling = True
+        try:
+            payload = self.host.life_status()
+        except Exception as exc:
+            payload = {"ok": False, "error": str(exc)}
+        finally:
+            self.host_life_polling = False
+        try:
+            self.call_from_thread(self._host_life_ready, payload)
+        except RuntimeError:
+            pass
+
+    def _host_life_ready(self, payload: dict) -> None:
+        try:
+            pane = self.query_one(LifePane)
+        except Exception:
+            return
+        if not payload.get("ok"):
+            pane.set_summary(
+                f"Host Life unavailable: {payload.get('error') or 'unknown error'}"
+            )
+            pane.set_running(False, False, allow_tick=False)
+            return
+        self.host_life = payload
+        self.host_life_paused = bool(payload.get("paused"))
+        running = bool(payload.get("running"))
+        state = str(payload.get("status") or "idle")
+        goal = str(payload.get("goal") or "").strip()
+        summary = f"State: {state}"
+        if goal:
+            summary += f" · goal: {goal[:80]}"
+        if payload.get("started_at") and running:
+            summary += f" · started {payload['started_at']}"
+        error = str(payload.get("error") or "").strip()
+        if error:
+            summary += f" · error: {error[:100]}"
+        pane.set_summary(summary)
+        pane.set_running(
+            running, self.host_life_paused, state == "stopping", allow_tick=False
+        )
+
+        events = [str(item) for item in (payload.get("events") or [])]
+        if events != self.host_life_events_cache:
+            self.host_life_events_cache = events
+            pane.set_events(events)
+        sections = {
+            "status": str(payload.get("status_text") or ""),
+            "goals": str(payload.get("goals_text") or ""),
+            "diary": str(payload.get("diary_text") or ""),
+        }
+        for name, text in sections.items():
+            if self._life_cache.get(name) != text:
+                self._life_cache[name] = text
+                pane.set_section(name, text)
+        self.refresh_status()
+
+    def _host_life_action(self, action: str) -> None:
+        self._host_life_action_worker(action)
+
+    @work(thread=True, group="host-life-action")
+    def _host_life_action_worker(self, action: str) -> None:
+        try:
+            payload = self.host.life_action(action)
+            message = str(payload.get("message") or f"Life {action} requested.")
+        except Exception as exc:
+            message = f"[life error] {exc}"
+        try:
+            self.call_from_thread(self._host_life_action_done, message)
+        except RuntimeError:
+            pass
+
+    def _host_life_action_done(self, message: str) -> None:
+        self.post_life(message)
+        self._host_refresh_life()
+
     def start_life(self) -> None:
+        if self.host is not None:
+            self._host_life_action("start")
+            return
         if not self.ready or not self.tools or not self.tools.life:
             self.write_activity(f"[{M_WARN}]Life needs DuckDB and a local runtime.[/]")
             return
@@ -1437,6 +1658,9 @@ class GridTuiApp(App):
         self.refresh_life_view()
 
     def stop_life(self) -> None:
+        if self.host is not None:
+            self._host_life_action("stop")
+            return
         if not self._life_running():
             self.write_activity(f"[{M_DIM}]Life is not running.[/]")
             return
@@ -1453,6 +1677,10 @@ class GridTuiApp(App):
         self.refresh_life_view()
 
     def toggle_life_pause(self) -> None:
+        if self.host is not None:
+            action = "resume" if self.host_life_paused else "pause"
+            self._host_life_action(action)
+            return
         if not self.tools or not self.tools.life:
             self.write_activity(f"[{M_WARN}]Life is unavailable.[/]")
             return
@@ -1465,6 +1693,12 @@ class GridTuiApp(App):
         self.refresh_life_view()
 
     def tick_life_once(self) -> None:
+        if self.host is not None:
+            self.write_activity(
+                f"[{M_WARN}]A manual heartbeat is only available in local mode; "
+                "use Start/Stop in host mode.[/]"
+            )
+            return
         if not self.ready or not self.tools or not self.tools.life:
             self.write_activity(f"[{M_WARN}]Life is unavailable.[/]")
             return
@@ -1512,7 +1746,165 @@ class GridTuiApp(App):
                 self.write_activity(f"[{M_ERROR}]DNA unavailable:[/] {exc}")
         return self.dna_store
 
+    @work(thread=True, group="host-dna")
+    def _host_refresh_dna_rooms(self) -> None:
+        try:
+            payload = self.host.dna_rooms()
+            rooms = list(payload.get("rooms") or [])
+            selected = self.dna_room_id
+            ids = [str(room.get("id") or "") for room in rooms]
+            if selected not in ids:
+                selected = ids[0] if ids else ""
+            self.call_from_thread(self._host_rooms_ready, rooms, selected)
+        except Exception as exc:
+            try:
+                self.call_from_thread(
+                    self._host_dna_error, f"Could not load DNA rooms: {exc}"
+                )
+            except RuntimeError:
+                pass
+
+    def _host_rooms_ready(self, rooms: list[dict], selected: str) -> None:
+        try:
+            pane = self.query_one(DnaPane)
+        except Exception:
+            return
+        self.dna_rooms = rooms
+        self.dna_label = f"{len(rooms)} rooms"
+        options = [
+            (
+                str(room.get("id") or ""),
+                f"{room.get('status') or 'idle'} · {room.get('title') or 'room'}",
+            )
+            for room in rooms
+        ]
+        pane.set_rooms(options, selected)
+        if selected:
+            self.open_dna_room(selected)
+        else:
+            self.dna_room_id = ""
+            self.dna_room = None
+            self.dna_messages = []
+            pane.set_room_title("No DNA rooms on the host.")
+            pane.set_transcript("Create a room to start a DNA conversation.")
+            self._host_sync_proposals()
+        self.refresh_status()
+
+    @work(thread=True, group="host-dna")
+    def _host_open_dna_room(self, room_id: str) -> None:
+        try:
+            payload = self.host.dna_room(room_id)
+            room = payload.get("room") or {}
+            messages = list(payload.get("messages") or [])
+            self.call_from_thread(self._host_room_ready, room, messages)
+        except Exception as exc:
+            try:
+                self.call_from_thread(
+                    self._host_dna_error, f"Could not open the DNA room: {exc}"
+                )
+            except RuntimeError:
+                pass
+
+    def _host_room_ready(self, room: dict, messages: list[dict]) -> None:
+        try:
+            pane = self.query_one(DnaPane)
+        except Exception:
+            return
+        self.dna_room_id = str(room.get("id") or self.dna_room_id)
+        self.dna_room = room
+        self.dna_messages = messages
+        pane.set_room_title(
+            f"{room.get('title') or self.dna_room_id} · "
+            f"{room.get('status') or 'idle'} · {len(messages)} message(s)"
+        )
+        pane.set_transcript(
+            _format_dna_messages(messages) or "No messages in this room yet."
+        )
+        self._host_sync_proposals()
+        self.refresh_status()
+
+    def _host_sync_proposals(self) -> None:
+        try:
+            pane = self.query_one(DnaPane)
+        except Exception:
+            return
+        proposals: dict[str, dict] = {}
+        for message in self.dna_messages:
+            meta = message.get("meta") or {}
+            if not isinstance(meta, dict):
+                continue
+            proposal_id = str(meta.get("proposal_id") or "")
+            if not proposal_id:
+                continue
+            entry = proposals.setdefault(
+                proposal_id,
+                {
+                    "id": proposal_id,
+                    "room_id": self.dna_room_id,
+                    "status": "proposed",
+                    "report": {},
+                },
+            )
+            kind = str(message.get("kind") or "")
+            if kind == "proposal":
+                files = meta.get("files")
+                tests = meta.get("tests")
+                tests_text = str(tests).strip().lower() if tests is not None else ""
+                entry["report"] = {
+                    "name": str(meta.get("name") or proposal_id),
+                    "kind": str(meta.get("kind") or "skill"),
+                    "tests": {
+                        "ok": tests is True
+                        or tests_text in ("pass", "passed", "ok")
+                        or tests_text.startswith("pass")
+                    },
+                    "files": files if isinstance(files, dict) else {},
+                    "file_count": files if isinstance(files, int) else 0,
+                }
+            elif kind == "changes":
+                entry["status"] = "changes_requested"
+            elif kind == "approval":
+                entry["status"] = "adopted" if meta.get("approved") else "rejected"
+            elif kind == "verification" and not meta.get("ok"):
+                entry["status"] = "failed"
+        rows = sorted(
+            proposals.values(),
+            key=lambda item: (
+                0 if item.get("status") == "proposed" else 1,
+                item.get("id") or "",
+            ),
+        )
+        self.dna_proposals = rows
+        options = [
+            (
+                str(item.get("id") or ""),
+                f"{item.get('status') or '?'} · "
+                f"{(item.get('report') or {}).get('name') or item.get('id')}",
+            )
+            for item in rows
+        ]
+        selected = self.dna_selected_proposal
+        if not any(pid == selected for pid, _label in options):
+            selected = options[0][0] if options else ""
+        pane.set_proposals(options, selected)
+        if selected:
+            self.select_dna_proposal(selected)
+        else:
+            self.dna_selected_proposal = ""
+            pane.set_proposal_detail("No proposals in this room.")
+            pane.set_proposal_actions(False)
+
+    def _host_dna_error(self, message: str) -> None:
+        self.write_activity(f"[{M_ERROR}]{message}[/]")
+        try:
+            self.query_one(DnaPane).set_room_title(message[:160])
+        except Exception:
+            pass
+
     def refresh_dna_rooms(self) -> None:
+        if self.host is not None:
+            self._host_refresh_dna_rooms()
+            return
         store = self._ensure_dna_store()
         try:
             pane = self.query_one(DnaPane)
@@ -1551,6 +1943,9 @@ class GridTuiApp(App):
         self.refresh_status()
 
     def open_dna_room(self, room_id: str) -> None:
+        if self.host is not None:
+            self._host_open_dna_room(room_id)
+            return
         store = self._ensure_dna_store()
         if store is None or not room_id:
             return
@@ -1567,14 +1962,9 @@ class GridTuiApp(App):
             f"{room.get('title') or room_id} · {room.get('status') or 'idle'} · "
             f"{len(messages)} message(s)"
         )
-        lines = []
-        for message in messages[-250:]:
-            stamp = str(message.get("timestamp") or "")[:19]
-            lines.append(
-                f"[{stamp}] {message.get('sender') or '?'} / "
-                f"{message.get('kind') or '?'}\n{message.get('content') or ''}\n"
-            )
-        pane.set_transcript("\n".join(lines) or "No messages in this room yet.")
+        pane.set_transcript(
+            _format_dna_messages(messages) or "No messages in this room yet."
+        )
 
     def new_dna_room(self) -> None:
         default = f"DNA room {datetime.now().strftime('%Y-%m-%d %H:%M')}"
@@ -1585,6 +1975,9 @@ class GridTuiApp(App):
 
     def _create_dna_room(self, title: Optional[str]) -> None:
         if not title:
+            return
+        if self.host is not None:
+            self._host_create_dna_room(title)
             return
         store = self._ensure_dna_store()
         if store is None:
@@ -1614,6 +2007,9 @@ class GridTuiApp(App):
         )
 
     def _archive_dna_room(self, room_id: str) -> None:
+        if self.host is not None:
+            self._host_archive_dna_room(room_id)
+            return
         store = self._ensure_dna_store()
         if store is None:
             return
@@ -1628,6 +2024,9 @@ class GridTuiApp(App):
         self.refresh_dna_rooms()
 
     def refresh_dna_proposals(self) -> None:
+        if self.host is not None:
+            self._host_sync_proposals()
+            return
         try:
             pane = self.query_one(DnaPane)
         except Exception:
@@ -1692,13 +2091,16 @@ class GridTuiApp(App):
         )
         if tests:
             detail += f" · tests {'pass' if tests.get('ok') else 'fail'}"
-        if files:
-            detail += f" · {len(files)} file(s)"
+        file_count = report.get("file_count") or len(files)
+        if file_count:
+            detail += f" · {file_count} file(s)"
         pane.set_proposal_detail(detail)
         pane.set_proposal_actions(proposal.get("status") == "proposed")
 
     def decide_dna(self, decision: str) -> None:
-        if self._life_running():
+        if self._life_running() or (
+            self.host is not None and self.host_life.get("running")
+        ):
             self.write_activity(
                 f"[{M_WARN}]Stop Life before approving or rejecting DNA changes.[/]"
             )
@@ -1749,7 +2151,67 @@ class GridTuiApp(App):
         self.write_activity(
             f"[{M_DIM}]DNA {decision}:[/] {proposal_id}"
         )
-        self._dna_decision_worker(proposal_id, decision, notes)
+        if self.host is not None:
+            self._host_decision_worker(proposal_id, decision, notes)
+        else:
+            self._dna_decision_worker(proposal_id, decision, notes)
+
+    @work(thread=True, group="host-dna")
+    def _host_create_dna_room(self, title: str) -> None:
+        try:
+            payload = self.host.dna_create(title)
+            room = payload.get("room") or {}
+            message = f"DNA room created: {room.get('title') or title}"
+            self.dna_room_id = str(room.get("id") or "")
+        except Exception as exc:
+            message = f"[DNA error] {exc}"
+        try:
+            self.call_from_thread(self._host_dna_created, message)
+        except RuntimeError:
+            pass
+
+    def _host_dna_created(self, message: str) -> None:
+        self.write_activity(f"[{M_DIM}]{message}[/]")
+        self._host_refresh_dna_rooms()
+
+    @work(thread=True, group="host-dna")
+    def _host_archive_dna_room(self, room_id: str) -> None:
+        try:
+            self.host.dna_archive(room_id)
+            message = "DNA room archived."
+            self.dna_room_id = ""
+        except Exception as exc:
+            message = f"[DNA error] {exc}"
+        try:
+            self.call_from_thread(self._host_dna_created, message)
+        except RuntimeError:
+            pass
+
+    @work(thread=True, group="host-dna-decision")
+    def _host_decision_worker(
+        self, proposal_id: str, decision: str, notes: str
+    ) -> None:
+        try:
+            payload = self.host.dna_decision(proposal_id, decision, notes)
+            result = str(
+                payload.get("status")
+                or payload.get("generation")
+                or payload.get("error")
+                or "done"
+            )
+        except Exception as exc:
+            result = f"error: {exc}"
+        try:
+            self.call_from_thread(
+                self._host_decision_done, proposal_id, result
+            )
+        except RuntimeError:
+            pass
+
+    def _host_decision_done(self, proposal_id: str, result: str) -> None:
+        self.dna_decision_busy = False
+        self.write_activity(f"[{M_DIM}]DNA decision:[/] {proposal_id} → {result}")
+        self._host_refresh_dna_rooms()
 
     @work(thread=True, group="dna-decision")
     def _dna_decision_worker(
@@ -1789,6 +2251,12 @@ class GridTuiApp(App):
     # -- Tools -----------------------------------------------------------
 
     def prompt_tool_run(self, name: str, input_desc: str) -> None:
+        if self.host is not None:
+            self.write_activity(
+                f"[{M_WARN}]Host mode is read-only for tools; run tools through chat "
+                "or use the local TUI.[/]"
+            )
+            return
         if self.busy:
             self.write_activity(f"[{M_WARN}]Finish or cancel the chat run first.[/]")
             return
@@ -1843,7 +2311,7 @@ class GridTuiApp(App):
         if not self.ready:
             self.write_activity(f"[{M_WARN}]GRID is not ready yet.[/]")
             return
-        if self._life_running():
+        if self.host is None and self._life_running():
             self.write_activity(
                 f"[{M_WARN}]Life is running.[/] Stop it from the Life tab "
                 "(Ctrl+P → Life: stop) before chatting."
@@ -1864,14 +2332,20 @@ class GridTuiApp(App):
         elif name == "/clear":
             self.clear_session()
         elif name == "/save":
-            self._save_memory()
-            self.write_chat(f"[{M_DIM}]Memory saved.[/]\n")
+            if self.host is not None:
+                self.write_chat(f"[{M_DIM}]The host stores threads automatically.[/]\n")
+            else:
+                self._save_memory()
+                self.write_chat(f"[{M_DIM}]Memory saved.[/]\n")
         elif name == "/help":
             self.action_help()
         elif name == "/status":
             self.refresh_status()
             turns = len(self.memory.history) // 2 if self.memory else 0
+            mode = "host" if self.host is not None else "local"
+            thread = f" · thread {self.host_thread_id}" if self.host else ""
             self.write_chat(
+                f"[{M_DIM}]Mode:[/] {mode}{thread}\n"
                 f"[{M_DIM}]Model:[/] {getattr(self.backend, 'model', '?')}\n"
                 f"[{M_DIM}]Backend:[/] {getattr(self.backend, 'type', '?')}\n"
                 f"[{M_DIM}]Tools:[/] {len(self.tools.registry) if self.tools else 0}\n"
@@ -1886,12 +2360,19 @@ class GridTuiApp(App):
             else:
                 self.switch_model(command[len("/model"):].strip())
         elif name == "/cancel":
-            token = self.chat_cancel_token
-            if self.busy and token is not None:
-                token.cancel()
+            if self.busy and self.host is not None:
+                try:
+                    self.host.cancel()
+                except Exception:
+                    pass
+                self.write_activity(f"[{M_WARN}]Cancelling the host run…[/]")
+            elif self.busy and self.chat_cancel_token is not None:
+                self.chat_cancel_token.cancel()
                 self.write_activity(f"[{M_WARN}]Cancelling after the current step…[/]")
             else:
                 self.write_activity(f"[{M_DIM}]Nothing is running.[/]")
+        elif name == "/new" and self.host is not None:
+            self.clear_session()
         elif name in ("/chat", "/life", "/dna", "/tools"):
             sub = command[len(name):].strip().lower()
             if name == "/chat":
@@ -1903,10 +2384,13 @@ class GridTuiApp(App):
                     self.stop_life()
                 elif sub in ("pause", "resume"):
                     paused = False
-                    try:
-                        paused = bool(self.tools.life.is_paused()) if self.tools and self.tools.life else False
-                    except Exception:
-                        pass
+                    if self.host is not None:
+                        paused = bool(self.host_life_paused)
+                    else:
+                        try:
+                            paused = bool(self.tools.life.is_paused()) if self.tools and self.tools.life else False
+                        except Exception:
+                            pass
                     wants_pause = sub == "pause"
                     if paused != wants_pause:
                         self.toggle_life_pause()
@@ -1929,6 +2413,16 @@ class GridTuiApp(App):
                 self.switch_tab("tools")
         elif name in ("/palette", "/commands"):
             self.open_palette()
+        elif name == "/threads":
+            self.list_host_threads()
+        elif name == "/thread":
+            thread_id = command.partition(" ")[2].strip()
+            if thread_id:
+                self.resume_host_thread(thread_id)
+            else:
+                self.write_activity(f"[{M_DIM}]Usage: /thread <id> · /threads lists them.[/]")
+        elif self.host is not None:
+            self._host_command_worker(command)
         else:
             self.write_activity(f"[{M_WARN}]Unknown command:[/] {name}")
 
@@ -1946,6 +2440,9 @@ class GridTuiApp(App):
                     self.write_chat,
                     f"[{M_WARN}]Finish or cancel the current run first.[/]\n",
                 )
+                return
+            if self.host is not None:
+                self._host_switch_model(requested)
                 return
             from grid_agent import LLMBackend, _match_model_name, load_config, save_config
 
@@ -2006,6 +2503,51 @@ class GridTuiApp(App):
             except RuntimeError:
                 pass
 
+    def _host_switch_model(self, requested: str) -> None:
+        try:
+            info = self.host.model_info()
+            models = [str(item) for item in (info.get("models") or [])]
+            if not requested:
+                if models:
+                    lines = [
+                        f"  {'*' if name == self.backend.model else ' '} {name}"
+                        for name in models[:40]
+                    ]
+                    text = (
+                        f"[bold {M}]Host models[/]  [dim]({len(models)})[/]\n"
+                        + "\n".join(lines)
+                        + "\n[dim]Switch with /model <name> or a unique substring.[/]\n"
+                    )
+                else:
+                    text = (
+                        f"[{M_WARN}]The host did not return a model list.[/] "
+                        "Enter a name directly: /model <name>\n"
+                    )
+                self.call_from_thread(self.write_chat, text)
+                return
+            new_model = requested
+            if models:
+                new_model, matches = match_model_name(requested, models)
+                if not new_model:
+                    available = ", ".join(matches[:12]) if matches else ", ".join(models[:12])
+                    label = "Matches" if matches else "Available"
+                    self.call_from_thread(
+                        self.write_chat,
+                        f"[{M_ERROR}]Model '{requested}' is not installed.[/]\n"
+                        f"[dim]{label}: {available}[/]\n",
+                    )
+                    return
+            self.host.set_model(new_model)
+            self.backend.model = new_model
+            self.call_from_thread(self._model_switched, new_model)
+        except Exception as exc:
+            try:
+                self.call_from_thread(
+                    self.write_chat, f"[{M_ERROR}]Host model switch failed:[/] {exc}\n"
+                )
+            except RuntimeError:
+                pass
+
     def _model_switched(self, new_model: str) -> None:
         self.refresh_status()
         self.write_chat(
@@ -2021,7 +2563,214 @@ class GridTuiApp(App):
             self._stream_buf = ""
         self._stream_last = 0.0
         self.show_live("GRID is thinking…")
-        self.run_prompt(prompt)
+        if self.host is not None:
+            self.run_host_prompt(prompt)
+        else:
+            self.run_prompt(prompt)
+
+    @work(thread=True, exclusive=True)
+    def run_host_prompt(self, prompt: str) -> None:
+        answer = ""
+        self.host_run_error = ""
+        try:
+            self.host.run(prompt, self.host_thread_id, self._host_event)
+            with self._stream_lock:
+                answer = self._stream_buf
+            if self.host_run_error:
+                answer = (
+                    f"[Host error] {self.host_run_error}"
+                    + (f"\n\n{answer}" if answer else "")
+                )
+        except Exception as exc:
+            answer = f"[Host error] {exc}"
+        finally:
+            try:
+                self.call_from_thread(self.finish_prompt, answer)
+            except RuntimeError:
+                pass
+
+    def _host_event(self, event: dict) -> None:
+        kind = str(event.get("type") or "")
+        if kind == "TEXT_MESSAGE_CONTENT":
+            self._stream_chunk(str(event.get("delta") or ""))
+        elif kind == "TOOL_CALL_START":
+            name = str(event.get("toolCallName") or "tool")
+            self.post_activity(f"[{M_DIM}]Tool:[/] {escape(name)}")
+        elif kind == "TOOL_CALL_RESULT":
+            content = str(event.get("content") or "").strip()
+            if content:
+                self.post_activity(
+                    f"[{M_DIM}]Result:[/] {escape(content[:600])}"
+                )
+        elif kind == "CUSTOM":
+            name = str(event.get("name") or "")
+            value = event.get("value") or {}
+            if name == "grid.approval_required" and isinstance(value, dict):
+                self._host_approval(value)
+            elif name == "grid.stats" and isinstance(value, dict):
+                self._host_stats(value)
+            elif name == "grid.ui" and isinstance(value, dict):
+                path = str(value.get("artifactPath") or "")
+                if path:
+                    self.post_activity(f"[{M_DIM}]Artifact:[/] {escape(path)}")
+        elif kind == "RUN_ERROR":
+            self.host_run_error = str(event.get("message") or "host run failed")
+
+    def _host_stats(self, value: dict) -> None:
+        self.host_stats = dict(value)
+        try:
+            backend = self.backend
+            backend.last_usage["input"] = int(value.get("inputTokens") or 0)
+            backend.last_usage["output"] = int(value.get("outputTokens") or 0)
+        except Exception:
+            pass
+        try:
+            self.call_from_thread(self.refresh_status)
+        except RuntimeError:
+            pass
+
+    def _host_approval(self, value: dict) -> None:
+        approval_id = str(value.get("approvalId") or "")
+        tool = str(value.get("tool") or "tool")
+        tool_input = str(value.get("input") or "")
+        risk = str(value.get("risk") or "confirm")
+        result = {"value": "n"}
+        done = threading.Event()
+
+        def show() -> None:
+            def completed(answer: Optional[str]) -> None:
+                result["value"] = answer or "n"
+                done.set()
+
+            self.push_screen(
+                ApprovalScreen(tool, tool_input, risk, allow_always=False),
+                completed,
+            )
+
+        try:
+            self.call_from_thread(show)
+        except RuntimeError:
+            show()
+        if not done.wait(timeout=300):
+            try:
+                self.host.approve(approval_id, "deny")
+            except Exception:
+                pass
+            return
+        decision = "approve" if result["value"] in ("y", "a") else "deny"
+        try:
+            self.host.approve(approval_id, decision)
+        except Exception as exc:
+            self.post_activity(f"[{M_ERROR}]Approval failed:[/] {exc}")
+
+    def list_host_threads(self) -> None:
+        if self.host is None:
+            self.write_activity(f"[{M_WARN}]Threads are stored by the host; use --connect.[/]")
+            return
+        self._host_threads_worker()
+
+    @work(thread=True, group="host-threads")
+    def _host_threads_worker(self) -> None:
+        try:
+            payload = self.host.threads()
+            rows = list(payload.get("threads") or [])
+        except Exception as exc:
+            rows = [{"error": str(exc)}]
+        try:
+            self.call_from_thread(self._host_threads_ready, rows)
+        except RuntimeError:
+            pass
+
+    def _host_threads_ready(self, rows: list[dict]) -> None:
+        if rows and rows[0].get("error"):
+            self.write_chat(f"[{M_ERROR}]Host threads:[/] {rows[0]['error']}\n")
+            return
+        if not rows:
+            self.write_chat(f"[{M_DIM}]The host has no saved threads.[/]\n")
+            return
+        lines = [f"[bold {M}]Host threads[/]  [dim]({len(rows)})[/]"]
+        for row in rows[:40]:
+            thread_id = str(row.get("id") or "")
+            marker = "*" if thread_id == self.host_thread_id else " "
+            title = str(row.get("title") or "(untitled)")[:80]
+            lines.append(
+                f"  {marker} [bold]{escape(thread_id)}[/]  {escape(title)}  "
+                f"[dim]{row.get('message_count', 0)} msg[/]"
+            )
+        lines.append("[dim]Resume with /thread <id> or Ctrl+P → Host: resume thread.[/]")
+        self.write_chat("\n".join(lines) + "\n")
+
+    def prompt_resume_thread(self) -> None:
+        if self.host is None:
+            self.write_activity(f"[{M_WARN}]Threads are stored by the host; use --connect.[/]")
+            return
+        self.push_screen(
+            PromptScreen("Resume host thread", "Thread id (for example thr-…)"),
+            lambda value: self.resume_host_thread(value) if value else None,
+        )
+
+    def resume_host_thread(self, thread_id: str) -> None:
+        if self.host is None:
+            self.write_activity(f"[{M_WARN}]Threads are stored by the host; use --connect.[/]")
+            return
+        self.write_activity(f"[{M_DIM}]Loading host thread:[/] {thread_id}")
+        self._host_thread_worker(thread_id)
+
+    @work(thread=True, group="host-thread")
+    def _host_thread_worker(self, thread_id: str) -> None:
+        try:
+            payload = self.host.thread(thread_id)
+            thread = payload.get("thread") or {}
+        except Exception as exc:
+            try:
+                self.call_from_thread(
+                    self.write_chat,
+                    f"[{M_ERROR}]Could not load thread:[/] {exc}\n",
+                )
+            except RuntimeError:
+                pass
+            return
+        try:
+            self.call_from_thread(self._host_thread_ready, thread)
+        except RuntimeError:
+            pass
+
+    def _host_thread_ready(self, thread: dict) -> None:
+        thread_id = str(thread.get("id") or "")
+        if not thread_id:
+            return
+        self.host_thread_id = thread_id
+        self.query_one("#chat", RichLog).clear()
+        self.write_chat(
+            f"[bold {M}]Resumed host thread[/] [dim]{escape(thread_id)}[/]\n"
+        )
+        for message in (thread.get("messages") or [])[-250:]:
+            role = str(message.get("role") or "")
+            content = str(message.get("content") or "").strip()
+            if not content:
+                continue
+            if role == "user":
+                self.write_chat(f"\n[bold {M}]You[/]\n{content}\n")
+            elif role == "assistant":
+                self.write_chat(f"\n[bold {M}]GRID[/]\n{content}\n")
+            elif role == "tool":
+                self.write_chat(
+                    f"\n[dim]Tool {escape(str(message.get('name') or ''))}[/]\n"
+                    f"{content[:1200]}\n"
+                )
+        self.refresh_status()
+
+    @work(thread=True, group="host-command")
+    def _host_command_worker(self, command: str) -> None:
+        try:
+            payload = self.host.command(command)
+            output = str(payload.get("output") or "")
+        except Exception as exc:
+            output = f"[Host error] {exc}"
+        try:
+            self.call_from_thread(self.write_chat, f"\n{output}\n")
+        except RuntimeError:
+            pass
 
     @work(thread=True, exclusive=True)
     def run_prompt(self, prompt: str) -> None:
@@ -2137,12 +2886,24 @@ class GridTuiApp(App):
 
     def clear_session(self) -> None:
         self.action_clear()
+        if self.host is not None:
+            self.host_thread_id = f"thr-{uuid.uuid4().hex[:16]}"
+            self.write_chat(
+                f"[{M_DIM}]Started a new host thread:[/] {self.host_thread_id}\n"
+            )
+            return
         if self.memory is not None:
             self.memory.history.clear()
             self._save_memory()
         self.write_chat(f"[{M_DIM}]Conversation cleared.[/]\n")
 
     def on_unmount(self) -> None:
+        if self.host is not None:
+            try:
+                self.host.cancel()
+            except Exception:
+                pass
+            return
         if self._life_running():
             if self.life_stop_event is not None:
                 self.life_stop_event.set()
@@ -2179,8 +2940,14 @@ class GridTuiApp(App):
         return result["value"]
 
     def action_cancel_or_quit(self) -> None:
-        if self.busy and self.chat_cancel_token is not None:
-            self.chat_cancel_token.cancel()
+        if self.busy:
+            if self.host is not None:
+                try:
+                    self.host.cancel()
+                except Exception:
+                    pass
+            elif self.chat_cancel_token is not None:
+                self.chat_cancel_token.cancel()
             self.write_activity(f"[{M_WARN}]Cancelling after the current step…[/]")
             return
         if self.life_ticking:
@@ -2215,6 +2982,9 @@ class GridTuiApp(App):
             "  /dna       DNA tab; /dna new|refresh\n"
             "  /tools     Tools tab\n"
             "  /palette   command palette (Ctrl+P)\n"
+            "  /new       start a new host thread (host mode)\n"
+            "  /threads   list host threads (host mode)\n"
+            "  /thread <id> resume a host thread (host mode)\n"
             "  /model     list models; /model <name> switches\n"
             "  /cancel    cancel the current run\n"
             "  /clear     clear chat, activity and session memory\n"
@@ -2233,9 +3003,40 @@ class GridTuiApp(App):
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="GRID terminal UI")
     parser.add_argument("--no-handoff", action="store_true", help="skip resident handoff")
+    parser.add_argument(
+        "--connect",
+        nargs="?",
+        const="default",
+        default=None,
+        metavar="URL",
+        help="attach to a running GRID host instead of opening the database",
+    )
+    parser.add_argument("--token", default=None, help="host API token")
+    parser.add_argument(
+        "--token-file",
+        default=None,
+        help="path to the host API token file (default: run/api_token)",
+    )
     args = parser.parse_args(argv)
 
-    if not args.no_handoff:
+    host = None
+    if args.connect is not None:
+        try:
+            from grid_tui_host import (
+                DEFAULT_URL,
+                HostClient,
+                HostError,
+                resolve_token,
+            )
+
+            url = DEFAULT_URL if args.connect == "default" else args.connect
+            token = resolve_token(args.token, args.token_file)
+            host = HostClient(url, token)
+            host.health()
+        except Exception as exc:
+            print(f"Cannot attach to the GRID host: {exc}", file=sys.stderr)
+            return 1
+    elif not args.no_handoff:
         try:
             from grid_resident import ensure_db_available
             if not ensure_db_available(Console()):
@@ -2243,7 +3044,7 @@ def main(argv=None) -> int:
         except Exception:
             pass
 
-    app = GridTuiApp()
+    app = GridTuiApp(host=host)
     app.run()
     return 0
 
