@@ -21,7 +21,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from rich.console import Console
 from rich.panel import Panel
@@ -439,9 +439,11 @@ class LLMBackend:
             return f"[Error] LLM call failed: {e}"
 
     def chat_stream(self, messages: List[Dict], temperature: float = 0.7):
+        import queue
         import threading
         messages = compress_messages(messages, self.model, self.compress_context)
-        result_container = {"done": False, "data": "", "error": ""}
+        chunks = queue.Queue()
+        state = {"error": "", "done": False}
 
         def _run():
             try:
@@ -461,7 +463,7 @@ class LLMBackend:
                             )
                         delta = chunk.choices[0].delta.content or ""
                         if delta:
-                            result_container["data"] += delta
+                            chunks.put(delta)
                 else:
                     stream = self._client.chat(
                         model=self.model, messages=messages,
@@ -478,27 +480,37 @@ class LLMBackend:
                         output_tokens = part.get("eval_count", output_tokens) or output_tokens
                         delta = part.get("message", {}).get("content", "")
                         if delta:
-                            result_container["data"] += delta
+                            chunks.put(delta)
                     self._add_usage(prompt_tokens, output_tokens)
-                result_container["done"] = True
             except Exception as e:
-                result_container["error"] = str(e)
-                result_container["done"] = True
+                state["error"] = str(e)
+            finally:
+                state["done"] = True
+                chunks.put(None)
 
         t = threading.Thread(target=_run, daemon=True)
         t.start()
-        t.join(timeout=self.stream_timeout)
-        if t.is_alive():
-            yield (
-                f"[Stream Error: LLM response timed out "
-                f"({self.stream_timeout}s). Try a smaller/faster model, "
-                "set \"think\": false, or raise stream_timeout_seconds.]"
-            )
-            return
-        if result_container["error"]:
-            yield f"[Stream Error: {result_container['error']}]"
-            return
-        yield result_container["data"]
+        deadline = time.monotonic() + self.stream_timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                yield (
+                    f"[Stream Error: LLM response timed out "
+                    f"({self.stream_timeout}s). Try a smaller/faster model, "
+                    "set \"think\": false, or raise stream_timeout_seconds.]"
+                )
+                return
+            try:
+                item = chunks.get(timeout=min(0.2, remaining))
+            except queue.Empty:
+                if state["done"] and chunks.empty():
+                    break
+                continue
+            if item is None:
+                break
+            yield item
+        if state["error"]:
+            yield f"[Stream Error: {state['error']}]"
 
     @staticmethod
     def fetch_models(backend_type: str, base_url: str) -> List[str]:
@@ -5223,7 +5235,7 @@ class GridOrchestrator:
         return remaining if remaining else "(table rendered above)"
 
     def process(self, user_input: str, stream: bool = True, step_logs: list = None,
-                auto_detect: bool = True) -> str:
+                auto_detect: bool = True, stream_cb: Optional[Callable[[str], None]] = None) -> str:
         messages = self._build_messages(user_input)
 
         def _shown(value) -> str:
@@ -5367,6 +5379,11 @@ class GridOrchestrator:
                     collected = ""
                     for chunk in self.backend.chat_stream(messages, temperature=0.1):
                         collected += chunk
+                        if stream_cb is not None:
+                            try:
+                                stream_cb(chunk)
+                            except Exception:
+                                pass
                     llm_response = collected
                 else:
                     llm_response = self.backend.chat(messages, temperature=0.1)

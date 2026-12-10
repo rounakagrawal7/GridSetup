@@ -16,9 +16,10 @@
 
 ## ✨ What is GRID?
 
-GRID is a self-aware agent that runs locally and can operate from three surfaces:
+GRID is a self-aware agent that runs locally and can operate from four surfaces:
 
-- **Terminal host** — `python grid_agent.py`
+- **Terminal workspace** — `python grid_tui.py` (panes, live streaming, tool activity, modal approvals)
+- **Classic terminal host** — `python grid_agent.py`
 - **Compose Desktop** — native chat, approvals, provider setup and thread replay
 - **Android companion** — the same host over your LAN
 
@@ -194,6 +195,7 @@ Last checked: **December 2026**. Hermes Agent is at [v0.23.6](https://github.com
 
 - **Python 3.10+**
 - **Ollama** (local LLM) — https://ollama.ai — or LM Studio / OpenRouter / OpenAI
+- **Textual** for the terminal workspace — installed by `requirements.txt`
 - **Java 21** for the Compose Desktop and Android builds
 - **Android SDK** if building the Android companion
 - **Tesseract OCR** *(optional)* — for image text extraction:
@@ -288,6 +290,30 @@ Only one GRID process can own `grid_data.duckdb`. Close the desktop app or stop 
 **Terminal:** type `/` and press **Tab** to complete a slash command. Subcommands complete too (`/persona ` shows `set` and `clear`; `/life ` shows its admin subcommands, and `/life goal ` shows `add` and `done`). **Up/Down** walks prompt history, and matching history appears as grey inline text.
 
 **Desktop:** type `/` for the command palette. Type a space after a command with documented subcommands (`/social `, `/ctf `, `/rea `, `/satellite `, `/radio `, `/micro `, `/osint `, `/gcal `, `/gsheet `, `/jobs `, `/life `, `/memory `, `/persona `, `/pb `) to open the second-level palette. Arrow keys select, Tab completes, Enter executes no-arg subcommands immediately, and Esc closes the palette. `/help`, `/new`, `/clear`, `/exit`, `/provider`, `/model`, `/tokens`, `/rea`, `/tools`, `/tool` are local; the rest route through the host.
+
+### Terminal workspace (`grid_tui.py`)
+
+`python grid_tui.py` opens a Textual workspace: a chat transcript with live token streaming, a tool-activity pane, a status bar (model, backend, tools, tokens, Life, DNA rooms, uptime), and modal approvals for sensitive actions. Type `/` commands directly in the composer.
+
+```powershell
+.\.venv\Scripts\python.exe grid_tui.py
+```
+
+| Key / command | Action |
+|---|---|
+| `Enter` | Send a message |
+| `Ctrl+C` | Cancel the current run; quit when idle |
+| `Ctrl+L` | Clear chat and activity |
+| `F1` | Help |
+| `/model` | List installed models |
+| `/model <name>` | Switch model; a unique substring works |
+| `/status` | Model, backend, tools, queue |
+| `/cancel` | Cancel the current run |
+| `/clear` | Clear chat, activity and session memory |
+| `/save` | Save memory now |
+| `/quit` | Exit |
+
+The TUI runs in-process like `grid_agent.py`, so it owns `grid_data.duckdb`. Stop the desktop app or the `--api` host first. `grid_agent.py` remains the classic terminal and the host; the TUI is another front-end over the same runtime, not a replacement.
 
 ### Desktop quick tour
 

@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from grid_agent import LLMBackend, _match_model_name
@@ -65,6 +66,44 @@ class ThinkOptionTests(unittest.TestCase):
             backend = LLMBackend("ollama", "gemma4:12b-it-qat", "http://localhost:11434")
         self.assertTrue(backend.think)
         self.assertEqual(backend.stream_timeout, 600)
+
+
+class FakeStreamingClient:
+    def __init__(self, chunks=("Hel", "lo", " world"), error=None):
+        self._chunks = chunks
+        self._error = error
+        self.chat = SimpleNamespace(
+            completions=SimpleNamespace(create=self._create),
+        )
+
+    def _create(self, **_kwargs):
+        for content in self._chunks:
+            yield SimpleNamespace(
+                choices=[SimpleNamespace(delta=SimpleNamespace(content=content))],
+                usage=None,
+            )
+        if self._error:
+            raise RuntimeError(self._error)
+
+
+class StreamTests(unittest.TestCase):
+    def _backend(self):
+        with mock.patch("grid_agent.load_config", return_value={}), \
+                mock.patch.object(LLMBackend, "_init_client", return_value=None):
+            return LLMBackend("lm_studio", "fake-model", "http://localhost:1234/v1")
+
+    def test_chat_stream_yields_incremental_chunks(self):
+        backend = self._backend()
+        backend._client = FakeStreamingClient()
+        chunks = list(backend.chat_stream([{"role": "user", "content": "hi"}]))
+        self.assertEqual(chunks, ["Hel", "lo", " world"])
+
+    def test_chat_stream_reports_error_after_partial_output(self):
+        backend = self._backend()
+        backend._client = FakeStreamingClient(chunks=("partial",), error="boom")
+        chunks = list(backend.chat_stream([{"role": "user", "content": "hi"}]))
+        self.assertEqual(chunks[0], "partial")
+        self.assertTrue(chunks[-1].startswith("[Stream Error: boom]"))
 
 
 if __name__ == "__main__":

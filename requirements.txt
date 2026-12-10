@@ -6,6 +6,9 @@ rich>=13.0
 prompt-toolkit>=3.0
 PyYAML>=6.0
 
+# Terminal workspace (grid_tui.py)
+textual>=8.0
+
 # LLM Backends
 openai>=1.0
 ollama>=0.4
