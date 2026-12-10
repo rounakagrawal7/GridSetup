@@ -18,7 +18,7 @@
 
 GRID is a self-aware agent that runs locally and can operate from four surfaces:
 
-- **Terminal workspace** — `python grid_tui.py` (panes, live streaming, tool activity, modal approvals)
+- **Terminal workspace** — `python grid_tui.py` (Chat / Life / DNA / Tools tabs, live streaming, command palette, approvals)
 - **Classic terminal host** — `python grid_agent.py`
 - **Compose Desktop** — native chat, approvals, provider setup and thread replay
 - **Android companion** — the same host over your LAN
@@ -293,7 +293,14 @@ Only one GRID process can own `grid_data.duckdb`. Close the desktop app or stop 
 
 ### Terminal workspace (`grid_tui.py`)
 
-`python grid_tui.py` opens a Textual workspace: a chat transcript with live token streaming, a tool-activity pane, a status bar (model, backend, tools, tokens, Life, DNA rooms, uptime), and modal approvals for sensitive actions. Type `/` commands directly in the composer.
+`python grid_tui.py` opens a Textual workspace with four tabs:
+
+- **Chat** — live token streaming, tool activity, modal approvals and memory persistence.
+- **Life** — Start / Pause / Resume / Stop, Wake once, live feed, status, goals and diary.
+- **DNA** — rooms and transcripts, plus staged Level 2 proposals with Approve, Reject and Request changes.
+- **Tools** — searchable registry browser, per-tool input, and direct execution through the normal permission policy.
+
+The status bar shows the model, backend, tool count, tokens, Life state, DNA rooms and uptime. `Ctrl+P` opens a filterable command palette; `Ctrl+1..4` jumps between tabs.
 
 ```powershell
 .\.venv\Scripts\python.exe grid_tui.py
@@ -301,17 +308,28 @@ Only one GRID process can own `grid_data.duckdb`. Close the desktop app or stop 
 
 | Key / command | Action |
 |---|---|
-| `Enter` | Send a message |
-| `Ctrl+C` | Cancel the current run; quit when idle |
+| `Enter` | Send a chat message |
+| `Ctrl+P` | Command palette |
+| `Ctrl+1..4` | Chat / Life / DNA / Tools |
+| `Ctrl+C` | Cancel a chat run, stop Life, or quit when idle |
 | `Ctrl+L` | Clear chat and activity |
 | `F1` | Help |
+| `/chat` | Go to the Chat tab |
+| `/life` | Life tab; `/life start\|stop\|pause\|resume\|tick` |
+| `/dna` | DNA tab; `/dna new\|refresh` |
+| `/tools` | Tools tab |
+| `/palette` | Command palette |
 | `/model` | List installed models |
 | `/model <name>` | Switch model; a unique substring works |
-| `/status` | Model, backend, tools, queue |
-| `/cancel` | Cancel the current run |
+| `/status` | Model, backend, tools, turns, queue |
+| `/cancel` | Cancel the current chat run |
 | `/clear` | Clear chat, activity and session memory |
 | `/save` | Save memory now |
 | `/quit` | Exit |
+
+**Life in the TUI:** Start runs the same local autopilot as the desktop host. Normal work runs without prompts; destructive actions are blocked while Life runs. Chat is paused while Life is running, because both share the same tool policy and cancellation token — stop Life to talk again.
+
+**DNA decisions:** the DNA tab reads rooms directly and lists proposals from `refs/dna/staging`. Approve applies a staged Level 2 skill, runs verification and records a genome generation — the same path as the desktop/API approval.
 
 The TUI runs in-process like `grid_agent.py`, so it owns `grid_data.duckdb`. Stop the desktop app or the `--api` host first. `grid_agent.py` remains the classic terminal and the host; the TUI is another front-end over the same runtime, not a replacement.
 
