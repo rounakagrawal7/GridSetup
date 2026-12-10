@@ -321,7 +321,15 @@ class GridTuiApp(App):
                 Tools.mcp = None
 
             if grid_agent.HAS_DUCKDB:
-                Tools.db = GridDB()
+                try:
+                    Tools.db = GridDB()
+                except Exception as exc:
+                    self._post_fail(
+                        "Cannot open grid_data.duckdb: "
+                        f"{exc}. Stop the desktop app or the --api host, "
+                        "then restart the TUI."
+                    )
+                    return
                 recaller = Recaller(self.backend, Tools.db, self.memory)
                 self.orchestrator.recaller = recaller
                 Tools.recaller = recaller
