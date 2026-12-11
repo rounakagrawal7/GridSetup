@@ -34,7 +34,7 @@ class FakeOrchestrator:
         self.backend = FakeBackend()
         self.prompts = []
 
-    def process(self, prompt, stream=True):
+    def process(self, prompt, stream=True, stream_cb=None):
         self.prompts.append(prompt)
         return f"echo: {prompt}"
 
@@ -879,6 +879,67 @@ class APITestCase(unittest.TestCase):
         self.assertEqual(self.orch.backend.model, "other-model")
         save.assert_called_once_with({"model": "other-model"})
 
+    def test_tools_run_requires_approval_for_non_read_tools(self):
+        saved_registry = dict(Tools.registry)
+        saved_enabled = set(Tools.enabled)
+        Tools.registry["api_echo"] = {
+            "fn": lambda text: f"api:{text}",
+            "desc": "test tool",
+            "input_desc": "input",
+        }
+        Tools.enabled.add("api_echo")
+        try:
+            blocked = requests.post(
+                f"{self.base}/tools/run",
+                json={"name": "api_echo", "input": "hello"},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(blocked.status_code, 409)
+            self.assertTrue(blocked.json()["approval_required"])
+            allowed = requests.post(
+                f"{self.base}/tools/run",
+                json={"name": "api_echo", "input": "hello", "approve": True},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(allowed.status_code, 200)
+            self.assertEqual(allowed.json()["result"], "api:hello")
+        finally:
+            Tools.registry.clear()
+            Tools.registry.update(saved_registry)
+            Tools.enabled.clear()
+            Tools.enabled.update(saved_enabled)
+
+    def test_run_stream_emits_incremental_text(self):
+        original = self.orch.process
+
+        def process(prompt, stream=True, stream_cb=None):
+            for chunk in ("A" * 70, "B" * 20, "C" * 20):
+                if stream_cb is not None:
+                    stream_cb(chunk)
+            return "A" * 70 + "B" * 20 + "C" * 20
+
+        self.orch.process = process
+        try:
+            events = self._events(
+                {
+                    "threadId": "thr_stream",
+                    "runId": "run_stream",
+                    "messages": [{"id": "m1", "role": "user", "content": "stream"}],
+                }
+            )
+        finally:
+            self.orch.process = original
+        chunks = [
+            event["delta"]
+            for event in events
+            if event["type"] == "TEXT_MESSAGE_CONTENT"
+        ]
+        self.assertGreaterEqual(len(chunks), 2)
+        self.assertEqual("".join(chunks), "A" * 70 + "B" * 20 + "C" * 20)
+        self.assertIn("TEXT_MESSAGE_END", [event["type"] for event in events])
+
     def test_run_stream_follows_agui_shape(self):
         events = self._events(
             {
@@ -971,7 +1032,7 @@ class APITestCase(unittest.TestCase):
         Tools.enabled.add("fake_echo")
         original = self.orch.process
 
-        def process(prompt, stream=True):
+        def process(prompt, stream=True, stream_cb=None):
             result = Tools.execute("fake_echo", "x")
             return f"[Tool: fake_echo]\n{result}"
 

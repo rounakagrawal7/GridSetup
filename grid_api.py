@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlparse
 
-from grid_permissions import PermissionPolicy
+from grid_permissions import PermissionPolicy, classify_tool
 from grid_dna import DnaBudgetExceeded, DnaError, DnaNotFound, DnaStore
 from grid_dna_skills import (
     STAGING_DIR,
@@ -2328,6 +2328,37 @@ class GridAPIServer:
         rows.sort(key=lambda row: row["name"])
         return {"ok": True, "count": len(rows), "tools": rows}
 
+    def _tool_run(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+        """Run one registry tool, with explicit approval for non-read tools."""
+        name = str(body.get("name") or "").strip()
+        tool_input = str(body.get("input") or "")
+        tools = getattr(self.runtime, "Tools", None)
+        registry = getattr(tools, "registry", {}) if tools is not None else {}
+        enabled = getattr(tools, "enabled", set()) if tools is not None else set()
+        if not name or name not in registry:
+            return 404, {"ok": False, "error": f"unknown tool: {name}"}
+        if name not in enabled:
+            return 400, {"ok": False, "error": f"tool is disabled: {name}"}
+        risk = classify_tool(name)
+        if risk != "read" and not bool(body.get("approve")):
+            return 409, {
+                "ok": False,
+                "approval_required": True,
+                "risk": risk,
+                "error": f"{name} needs approval ({risk})",
+            }
+        self._audit(f"tool-run {name} risk={risk} approved={bool(body.get('approve'))}")
+        try:
+            result = tools.execute(name, tool_input)
+        except Exception as exc:
+            return 500, {"ok": False, "error": f"{name} failed: {exc}"}
+        return 200, {
+            "ok": True,
+            "name": name,
+            "risk": risk,
+            "result": str(result),
+        }
+
     # -- terminal-style local commands ---------------------------------
     #
     # The desktop composer exposes the same shortcuts as the terminal. These
@@ -2969,7 +3000,65 @@ class GridAPIServer:
             stream.send({"type": "STEP_STARTED", "stepName": step_name})
             self.runtime.set_event_sink(sink)
             self.runtime.set_policy_override(policy)
-            assistant_text = self.orchestrator.process(prompt, stream=True) or ""
+
+            message_started = False
+            streamed_text = ""
+            stream_buffer = ""
+            stream_toolish = False
+            stream_decided = False
+
+            def _start_message() -> None:
+                nonlocal message_started
+                if not message_started:
+                    stream.send(
+                        {
+                            "type": "TEXT_MESSAGE_START",
+                            "messageId": message_id,
+                            "role": "assistant",
+                        }
+                    )
+                    message_started = True
+
+            def _send_delta(value: str) -> None:
+                nonlocal streamed_text
+                if not value:
+                    return
+                _start_message()
+                stream.send(
+                    {
+                        "type": "TEXT_MESSAGE_CONTENT",
+                        "messageId": message_id,
+                        "delta": value,
+                    }
+                )
+                streamed_text += value
+
+            def _stream_cb(chunk: str) -> None:
+                nonlocal stream_buffer, stream_decided, stream_toolish
+                text = str(chunk or "")
+                if not text or stream_toolish:
+                    return
+                stream_buffer += text
+                if not stream_decided:
+                    if re.search(
+                        r"(?i)(?:TOOL_CALL:|\[Tool:|<\|tool_call\|>|Using tool:)",
+                        stream_buffer,
+                    ):
+                        stream_toolish = True
+                        stream_decided = True
+                        stream_buffer = ""
+                        return
+                    if len(stream_buffer) >= 64:
+                        stream_decided = True
+                        _send_delta(stream_buffer)
+                        stream_buffer = ""
+                    return
+                _send_delta(text)
+                stream_buffer = ""
+
+            assistant_text = self.orchestrator.process(
+                prompt, stream=True, stream_cb=_stream_cb
+            ) or ""
             if not isinstance(assistant_text, str):
                 assistant_text = str(assistant_text)
             display_text = assistant_text
@@ -3008,22 +3097,22 @@ class GridAPIServer:
                     },
                 }
             )
-            if display_text:
-                stream.send(
-                    {
-                        "type": "TEXT_MESSAGE_START",
-                        "messageId": message_id,
-                        "role": "assistant",
-                    }
-                )
-                stream.send(
-                    {
-                        "type": "TEXT_MESSAGE_CONTENT",
-                        "messageId": message_id,
-                        "delta": display_text,
-                    }
-                )
-                stream.send({"type": "TEXT_MESSAGE_END", "messageId": message_id})
+            if not stream_toolish:
+                if stream_buffer:
+                    _send_delta(stream_buffer)
+                    stream_buffer = ""
+                if not message_started and display_text:
+                    _send_delta(display_text)
+                if message_started:
+                    stream.send(
+                        {"type": "TEXT_MESSAGE_END", "messageId": message_id}
+                    )
+            elif display_text:
+                _send_delta(display_text)
+                if message_started:
+                    stream.send(
+                        {"type": "TEXT_MESSAGE_END", "messageId": message_id}
+                    )
             stream.send({"type": "STEP_FINISHED", "stepName": step_name})
             stream.send(
                 {
@@ -3390,6 +3479,10 @@ class GridAPIServer:
                         server._json(self, code, payload)
                         return
                     server._json(self, 404, {"ok": False, "error": "not found"})
+                    return
+                if path == "/api/v1/tools/run":
+                    code, payload = server._tool_run(self._read_json())
+                    server._json(self, code, payload)
                     return
                 if path == "/api/v1/agent":
                     body = self._read_json()

@@ -55,6 +55,14 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("install_launchers.ps1", text)
         self.assertIn("uninstall_launchers.ps1", text)
 
+    def test_unix_installers_exist(self):
+        install = (ROOT / "install_launchers.sh").read_text(encoding="utf-8")
+        uninstall = (ROOT / "uninstall_launchers.sh").read_text(encoding="utf-8")
+        self.assertIn("grid-tui", install)
+        self.assertIn(".local/bin", install)
+        self.assertIn("grid-tui.desktop", install)
+        self.assertIn("rm -f", uninstall)
+
 
 if __name__ == "__main__":
     unittest.main()

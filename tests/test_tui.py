@@ -6,6 +6,7 @@ start a model, open the database or touch the network.
 """
 
 import asyncio
+import sys
 import tempfile
 import threading
 import time
@@ -22,6 +23,7 @@ try:
         GridPalette,
         GridTuiApp,
         PromptScreen,
+        TextViewerScreen,
         ToolsPane,
     )
 
@@ -30,6 +32,7 @@ except (ImportError, SystemExit):
     Input = None
     ApprovalScreen = ConfirmScreen = GridPalette = None
     GridTuiApp = PromptScreen = ToolsPane = None
+    TextViewerScreen = None
     HAS_TEXTUAL = False
 
 
@@ -149,7 +152,56 @@ class FakeHost:
         self.commands = []
         self.runs = []
         self.model = "host-model"
+        self.provider = "ollama"
+        self.provider_switches = []
+        self.dna_sent = []
+        self.dna_asked = []
+        self.tool_runs = []
+        self.dna_messages = [
+            {
+                "id": 1,
+                "timestamp": "2026-12-11T09:00:00",
+                "sender": "user",
+                "kind": "chat",
+                "content": "hello from the host room",
+                "meta": {},
+            },
+            {
+                "id": 2,
+                "timestamp": "2026-12-11T09:01:00",
+                "sender": "opencode",
+                "kind": "proposal",
+                "content": "staged a skill",
+                "meta": {
+                    "proposal_id": "prop-abcdef123456",
+                    "name": "host-skill",
+                    "kind": "skill",
+                    "files": 2,
+                    "tests": "pass",
+                },
+            },
+        ]
         self.cancelled = False
+
+    def provider_models(self, provider, base_url="", api_key=""):
+        return {
+            "ok": True,
+            "provider": provider,
+            "base_url": base_url,
+            "models": ["host-a", "host-b"],
+        }
+
+    def set_provider(self, provider, model, base_url="", api_key=""):
+        self.provider = provider
+        self.model = model
+        self.provider_switches.append((provider, model, base_url))
+        return {
+            "ok": True,
+            "provider": provider,
+            "model": model,
+            "base_url": base_url,
+            "message": f"Switched to {provider} · {model}",
+        }
 
     def health(self):
         return {"ok": True, "backend": "ollama", "model": self.model}
@@ -216,31 +268,43 @@ class FakeHost:
         return {
             "ok": True,
             "room": {"id": room_id, "title": "Host DNA room", "status": "idle"},
-            "messages": [
+            "messages": list(self.dna_messages),
+        }
+
+    def dna_add_message(self, room_id, sender="user", kind="chat", content="", meta=None):
+        self.dna_sent.append((room_id, sender, kind, content))
+        message = {
+            "id": (max((m["id"] for m in self.dna_messages), default=0) + 1),
+            "timestamp": "2026-12-11T09:02:00",
+            "sender": sender,
+            "kind": kind,
+            "content": content,
+            "meta": meta or {},
+        }
+        self.dna_messages.append(message)
+        return {"ok": True, "message": message}
+
+    def dna_ask(self, room_id, prompt):
+        self.dna_asked.append((room_id, prompt))
+        self.dna_add_message(room_id, "user", "chat", prompt)
+        return {"ok": True, "status": "thinking"}
+
+    def dna_diff(self, proposal_id):
+        return {
+            "ok": True,
+            "name": "host-skill",
+            "files": [
                 {
-                    "id": 1,
-                    "timestamp": "2026-12-11T09:00:00",
-                    "sender": "user",
-                    "kind": "chat",
-                    "content": "hello from the host room",
-                    "meta": {},
-                },
-                {
-                    "id": 2,
-                    "timestamp": "2026-12-11T09:01:00",
-                    "sender": "opencode",
-                    "kind": "proposal",
-                    "content": "staged a skill",
-                    "meta": {
-                        "proposal_id": "prop-abcdef123456",
-                        "name": "host-skill",
-                        "kind": "skill",
-                        "files": 2,
-                        "tests": "pass",
-                    },
-                },
+                    "path": "SKILL.md",
+                    "new": True,
+                    "diff": "+# host-skill\n+hello",
+                }
             ],
         }
+
+    def run_tool(self, name, tool_input, approve=False):
+        self.tool_runs.append((name, tool_input, approve))
+        return {"ok": True, "result": f"{name}:{tool_input}"}
 
     def dna_create(self, title):
         self.actions.append(("create", title))
@@ -396,6 +460,37 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
         self.app.action_clear()
         await self.pilot.pause()
         self.assertNotIn("/status", log_text(self.app.query_one("#chat")))
+
+    async def test_slash_command_completion(self):
+        composer = self.app.query_one("#composer")
+        composer.focus()
+        composer.value = "/li"
+        await self.pilot.pause()
+        completion = self.app.query_one("#completion")
+        self.assertEqual(completion.styles.display, "block")
+        self.assertIn("/life", static_text(completion))
+        for _ in range(100):
+            await self.pilot.pause()
+            await asyncio.sleep(0.01)
+            if getattr(composer, "_suggestion", ""):
+                break
+        self.assertTrue(getattr(composer, "_suggestion", ""))
+        await self.pilot.press("tab")
+        await self.pilot.pause()
+        self.assertEqual(composer.value, "/life")
+
+    async def test_subcommand_completion(self):
+        composer = self.app.query_one("#composer")
+        composer.value = "/life "
+        await self.pilot.pause()
+        completion = static_text(self.app.query_one("#completion"))
+        self.assertIn("start", completion)
+        self.assertIn("tick", completion)
+        composer.value = "/provider o"
+        await self.pilot.pause()
+        completion = static_text(self.app.query_one("#completion"))
+        self.assertIn("ollama", completion)
+        self.assertIn("openai", completion)
 
     async def test_turn_is_persisted(self):
         class FakeMemory:
@@ -569,6 +664,7 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
                 if runner.started.is_set():
                     break
             composer = self.app.query_one("#composer")
+            self.app.action_toggle_activity()
             composer.value = "hello while life runs"
             await self.pilot.press("enter")
             await self.pilot.pause()
@@ -679,6 +775,54 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
             log_text(self.app.query_one("#tool-detail")),
         )
 
+    async def test_copy_last_answer(self):
+        self.app.last_answer = "copy this answer"
+        with mock.patch.object(self.app, "copy_text") as copy_text:
+            self.app.copy_last("answer")
+        copy_text.assert_called_once_with("copy this answer")
+
+    async def test_copy_selection_wires_to_clipboard(self):
+        with mock.patch.object(
+            self.app.screen, "get_selected_text", return_value="selected text"
+        ), mock.patch.object(self.app, "copy_text") as copy_text:
+            self.app.action_copy_selection()
+        copy_text.assert_called_once_with("selected text")
+
+    async def test_copy_command(self):
+        self.app.last_answer = "command copy"
+        composer = self.app.query_one("#composer")
+        with mock.patch.object(self.app, "copy_text") as copy_text:
+            composer.value = "/copy"
+            await self.pilot.press("enter")
+            await self.pilot.pause()
+        copy_text.assert_called_once_with("command copy")
+
+    async def test_copy_text_uses_windows_clip(self):
+        if sys.platform != "win32":
+            self.skipTest("Windows clipboard path")
+        with mock.patch("grid_tui.subprocess.run") as run:
+            run.return_value.returncode = 0
+            self.assertTrue(self.app.copy_text("hello", announce=False))
+        self.assertEqual(run.call_args.args[0], ["clip.exe"])
+
+    async def test_dna_local_composer(self):
+        from grid_dna import DnaStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = DnaStore(Path(tmp) / "dna")
+            room = store.create_room("Local composer room")
+            self.app.dna_store = store
+            self.app.dna_room_id = room["id"]
+            self.app.open_dna_room(room["id"])
+            await self.pilot.pause()
+            self.app.send_dna_message("hello from the local composer")
+            await self.pilot.pause()
+            _room, messages = store.get_room(room["id"], 0)
+            self.assertIn(
+                "hello from the local composer",
+                [message.get("content") for message in messages],
+            )
+
     async def test_approval_modal_allow(self):
         result = {}
         self.app.push_screen(
@@ -721,7 +865,7 @@ class HostModeTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("host", status)
             self.assertIn("host-model", status)
             self.assertIn("1 tools", status)
-            self.assertTrue(app.query_one("#tool-run").disabled)
+            self.assertFalse(app.query_one("#tool-run").disabled)
 
             composer = app.query_one("#composer")
             composer.value = "hello host"
@@ -762,6 +906,175 @@ class HostModeTests(unittest.IsolatedAsyncioTestCase):
             await pilot.press("enter")
             await pilot.pause()
             self.assertNotEqual(app.host_thread_id, old_thread)
+
+    async def test_host_subcommand_completion(self):
+        host = FakeHost()
+        app = GridTuiApp(host=host)
+        async with app.run_test(size=(120, 40)) as pilot:
+            self.assertTrue(await self._wait(pilot, lambda: app.ready))
+            composer = app.query_one("#composer")
+            composer.value = "/memory "
+            await pilot.pause()
+            completion = static_text(app.query_one("#completion"))
+            self.assertIn("status", completion)
+            self.assertIn("clear", completion)
+            composer.value = "/life goal "
+            await pilot.pause()
+            completion = static_text(app.query_one("#completion"))
+            self.assertIn("add", completion)
+            self.assertIn("done", completion)
+
+    async def test_host_dna_composer_and_polling(self):
+        host = FakeHost()
+        app = GridTuiApp(host=host)
+        async with app.run_test(size=(120, 44)) as pilot:
+            self.assertTrue(await self._wait(pilot, lambda: app.ready))
+            app.switch_tab("dna")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "hello from the host room"
+                    in log_text(app.query_one("#dna-transcript")),
+                )
+            )
+            composer = app.query_one("#dna-composer")
+            composer.focus()
+            composer.value = "@opencode please add a skill"
+            await pilot.press("enter")
+            self.assertTrue(
+                await self._wait(pilot, lambda: bool(host.dna_sent))
+            )
+            self.assertEqual(host.dna_sent[0][3], "@opencode please add a skill")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "@opencode please add a skill"
+                    in log_text(app.query_one("#dna-transcript")),
+                )
+            )
+
+            host.dna_messages.append(
+                {
+                    "id": 99,
+                    "timestamp": "2026-12-11T09:03:00",
+                    "sender": "opencode",
+                    "kind": "answer",
+                    "content": "opencode replied",
+                    "meta": {},
+                }
+            )
+            app._poll_dna_room()
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "opencode replied"
+                    in log_text(app.query_one("#dna-transcript")),
+                )
+            )
+
+            app.ask_dna_room("explain the proposal")
+            self.assertTrue(
+                await self._wait(pilot, lambda: bool(host.dna_asked))
+            )
+            self.assertEqual(host.dna_asked[0][1], "explain the proposal")
+
+    async def test_host_dna_diff_viewer(self):
+        host = FakeHost()
+        app = GridTuiApp(host=host)
+        async with app.run_test(size=(120, 44)) as pilot:
+            self.assertTrue(await self._wait(pilot, lambda: app.ready))
+            app.switch_tab("dna")
+            self.assertTrue(
+                await self._wait(pilot, lambda: bool(app.dna_proposals))
+            )
+            app.show_dna_diff()
+            self.assertTrue(
+                await self._wait(
+                    pilot, lambda: isinstance(app.screen, TextViewerScreen)
+                )
+            )
+            self.assertIn(
+                "+hello", log_text(app.screen.query_one("#viewer-log"))
+            )
+
+    async def test_host_tool_run_with_approval(self):
+        host = FakeHost()
+        app = GridTuiApp(host=host)
+        async with app.run_test(size=(120, 40)) as pilot:
+            self.assertTrue(await self._wait(pilot, lambda: app.ready))
+            app.switch_tab("tools")
+            await pilot.pause()
+            app.run_tool("echo_tool", "hello tool")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, ConfirmScreen)
+            await pilot.press("y")
+            self.assertTrue(
+                await self._wait(pilot, lambda: bool(host.tool_runs))
+            )
+            self.assertEqual(host.tool_runs[0], ("echo_tool", "hello tool", True))
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "echo_tool:hello tool"
+                    in log_text(app.query_one("#tool-detail")),
+                )
+            )
+
+    async def test_host_provider_picker(self):
+        host = FakeHost()
+        app = GridTuiApp(host=host)
+        async with app.run_test(size=(120, 40)) as pilot:
+            self.assertTrue(await self._wait(pilot, lambda: app.ready))
+            app.open_provider_picker()
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: isinstance(app.screen, GridPalette)
+                    and "Choose a provider"
+                    in str(app.screen.query_one("#palette-title").render()),
+                )
+            )
+            await pilot.press("down")
+            await pilot.press("enter")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: isinstance(app.screen, GridPalette)
+                    and "LM Studio models"
+                    in str(app.screen.query_one("#palette-title").render()),
+                )
+            )
+            await pilot.press("enter")
+            self.assertTrue(
+                await self._wait(pilot, lambda: bool(host.provider_switches))
+            )
+            self.assertEqual(host.provider_switches[0][0], "lm_studio")
+            self.assertEqual(host.provider_switches[0][1], "host-a")
+            self.assertEqual(app.backend.model, "host-a")
+            self.assertEqual(app.backend.type, "lm_studio")
+
+    async def test_host_thread_picker(self):
+        host = FakeHost()
+        app = GridTuiApp(host=host)
+        async with app.run_test(size=(120, 40)) as pilot:
+            self.assertTrue(await self._wait(pilot, lambda: app.ready))
+            app.prompt_thread_picker()
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: isinstance(app.screen, GridPalette)
+                    and "Resume a host thread"
+                    in str(app.screen.query_one("#palette-title").render()),
+                )
+            )
+            await pilot.press("enter")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: app.host_thread_id == "thr-old"
+                    and "old answer" in log_text(app.query_one("#chat")),
+                )
+            )
 
     async def test_host_threads_and_resume(self):
         host = FakeHost()
@@ -870,7 +1183,7 @@ class HostModeTests(unittest.IsolatedAsyncioTestCase):
                 )
             )
             self.assertEqual(
-                len(list(app.screen.query("#always"))), 0
+                len(list(app.screen.query("#always"))), 1
             )
             await pilot.press("a")
             self.assertTrue(

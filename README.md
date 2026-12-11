@@ -300,7 +300,7 @@ Only one GRID process can own `grid_data.duckdb`. Close the desktop app or stop 
 - **DNA** — rooms and transcripts, plus staged Level 2 proposals with Approve, Reject and Request changes.
 - **Tools** — searchable registry browser, per-tool input, and direct execution through the normal permission policy.
 
-The status bar shows the model, backend, tool count, tokens, Life state, DNA rooms and uptime. `Ctrl+P` opens a filterable command palette; `Ctrl+1..4` jumps between tabs.
+The status bar shows the model, backend, tool count, tokens, Life state, DNA rooms and uptime. `Ctrl+P` opens a filterable command palette; `Ctrl+1..4` jumps between tabs. Type `/` for command completion: the list appears above the composer, and **Tab** or **→** accepts the inline completion. Subcommands and deeper arguments complete too (`/life start`, `/provider ollama`, `/life goal add`, `/memory status`).
 
 ```powershell
 .\.venv\Scripts\python.exe grid_tui.py
@@ -324,6 +324,8 @@ The status bar shows the model, backend, tool count, tokens, Life state, DNA roo
 | `/thread <id>` | Resume a host thread (host mode) |
 | `/model` | List installed models |
 | `/model <name>` | Switch model; a unique substring works |
+| `/provider` | Change provider: Ollama, LM Studio, OpenRouter or OpenAI |
+| `/copy` | Copy the last response; `/copy prompt` copies your question |
 | `/status` | Model, backend, tools, turns, queue |
 | `/cancel` | Cancel the current chat run |
 | `/clear` | Clear chat, activity and session memory |
@@ -332,7 +334,13 @@ The status bar shows the model, backend, tool count, tokens, Life state, DNA roo
 
 **Life in the TUI:** Start runs the same local autopilot as the desktop host. Normal work runs without prompts; destructive actions are blocked while Life runs. Chat is paused while Life is running, because both share the same tool policy and cancellation token — stop Life to talk again.
 
+**Copying text:** drag to select text in the chat, then press **Ctrl+Shift+C**. On Windows Terminal you can also hold **Shift** while dragging to use the terminal's native selection. `/copy` copies the last response and `/copy prompt` copies your last question; the command palette has the same actions.
+
+**Providers:** `/provider` opens the provider picker. Choose Ollama, LM Studio, OpenRouter or OpenAI, supply a key when asked, then pick a model from the provider's list. In host mode this updates the shared host, so desktop and Android switch too.
+
 **DNA decisions:** the DNA tab reads rooms directly and lists proposals from `refs/dna/staging`. Approve applies a staged Level 2 skill, runs verification and records a genome generation — the same path as the desktop/API approval.
+
+**DNA messages:** the DNA tab has its own composer. **Send** posts a user message; mention `@opencode` to wake OpenCode when connected to a host. **Ask GRID** asks GRID to reply in the room. In host mode replies and proposals arrive automatically by polling; in local mode messages still work, but OpenCode wake and Ask GRID need the `--api` host.
 
 #### Host mode (shared sessions)
 
@@ -346,7 +354,9 @@ The TUI can attach to a running host instead of opening the database. Start the 
 .\.venv\Scripts\python.exe grid_tui.py --connect
 ```
 
-`--connect` defaults to `http://127.0.0.1:8771` and reads the token from `run/api_token`. Use `--connect http://host:8771 --token <token>` for another machine, or set `GRID_API_TOKEN`. The TUI then shares threads with the desktop and Android clients: `/threads` lists them, `/thread <id>` replays one, and `/new` starts another. `Life`, `DNA`, model switching and approvals go through the host API. Host mode keeps the Tools tab read-only; run tools through chat or use the local TUI.
+`--connect` defaults to `http://127.0.0.1:8771` and reads the token from `run/api_token`. Use `--connect http://host:8771 --token <token>` for another machine, or set `GRID_API_TOKEN`. The TUI then shares threads with the desktop and Android clients: `/threads` lists them, `/thread <id>` replays one, `/new` starts another, and **Host: pick a thread** opens a searchable picker. `Life`, `DNA`, model switching and approvals go through the host API.
+
+Host mode now runs tools too: read-only tools run directly, while other tools ask for confirmation first and then use `POST /api/v1/tools/run`. Host runs also stream token deltas; tool and step events stay live.
 
 The local TUI still works without `--connect` and owns the database as before.
 
@@ -383,6 +393,15 @@ powershell -ExecutionPolicy Bypass -File .\uninstall_launchers.ps1
 ```
 
 These launchers are included for every user who clones GRID, but the PATH entry and shortcuts are per-user. Each user opts in by running the installer once; `.\grid.cmd` and `./grid.sh` work from a clone without any installation.
+
+On Linux/macOS:
+
+```sh
+./install_launchers.sh
+./uninstall_launchers.sh
+```
+
+The Unix installer links `grid` and `grid-tui` into `~/.local/bin` and adds a desktop entry.
 
 ### Desktop quick tour
 

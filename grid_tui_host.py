@@ -134,6 +134,40 @@ class HostClient:
     def model_info(self) -> dict:
         return self._request("GET", "/api/v1/model")
 
+    def provider_info(self) -> dict:
+        return self._request("GET", "/api/v1/provider")
+
+    def provider_models(
+        self, provider: str, base_url: str = "", api_key: str = ""
+    ) -> dict:
+        return self._request(
+            "POST",
+            "/api/v1/provider/models",
+            {
+                "provider": str(provider),
+                "base_url": str(base_url or ""),
+                "api_key": str(api_key or ""),
+            },
+        )
+
+    def set_provider(
+        self,
+        provider: str,
+        model: str,
+        base_url: str = "",
+        api_key: str = "",
+    ) -> dict:
+        return self._request(
+            "POST",
+            "/api/v1/provider",
+            {
+                "provider": str(provider),
+                "model": str(model),
+                "base_url": str(base_url or ""),
+                "api_key": str(api_key or ""),
+            },
+        )
+
     def tools(self) -> dict:
         return self._request("GET", "/api/v1/tools")
 
@@ -170,6 +204,51 @@ class HostClient:
 
     def dna_create(self, title: str) -> dict:
         return self._request("POST", "/api/v1/dna/rooms", {"title": str(title)})
+
+    def dna_add_message(
+        self,
+        room_id: str,
+        sender: str = "user",
+        kind: str = "chat",
+        content: str = "",
+        meta: Optional[dict] = None,
+    ) -> dict:
+        room = quote(str(room_id), safe="")
+        return self._request(
+            "POST",
+            f"/api/v1/dna/rooms/{room}/messages",
+            {
+                "sender": str(sender),
+                "kind": str(kind),
+                "content": str(content),
+                "meta": meta or {},
+            },
+        )
+
+    def dna_ask(self, room_id: str, prompt: str) -> dict:
+        room = quote(str(room_id), safe="")
+        return self._request(
+            "POST",
+            f"/api/v1/dna/rooms/{room}/ask",
+            {"prompt": str(prompt)},
+        )
+
+    def dna_diff(self, proposal_id: str) -> dict:
+        proposal = quote(str(proposal_id), safe="")
+        return self._request(
+            "GET", f"/api/v1/dna/proposals/{proposal}/diff"
+        )
+
+    def run_tool(self, name: str, tool_input: str, approve: bool = False) -> dict:
+        return self._request(
+            "POST",
+            "/api/v1/tools/run",
+            {
+                "name": str(name),
+                "input": str(tool_input),
+                "approve": bool(approve),
+            },
+        )
 
     def dna_archive(self, room_id: str) -> dict:
         room = quote(str(room_id), safe="")
