@@ -416,6 +416,14 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
             release.set()
         await self.pilot_context.__aexit__(None, None, None)
 
+    async def _wait(self, pilot, predicate, loops=500):
+        for _ in range(loops):
+            await pilot.pause()
+            await asyncio.sleep(0.01)
+            if predicate():
+                return True
+        return bool(predicate())
+
     async def test_layout_and_status(self):
         self.assertIsNotNone(self.app.query_one("#chat"))
         self.assertIsNotNone(self.app.query_one("#activity"))
@@ -462,7 +470,7 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_help_and_clear_commands(self):
         composer = self.app.query_one("#composer")
-        composer.value = "/help"
+        composer.value = "/?"
         await self.pilot.press("enter")
         await self.pilot.pause()
         self.assertIn("/status", log_text(self.app.query_one("#chat")))
@@ -470,6 +478,65 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
         self.app.action_clear()
         await self.pilot.pause()
         self.assertNotIn("/status", log_text(self.app.query_one("#chat")))
+
+    async def test_local_dna_propose_and_gap(self):
+        class Runtime:
+            def __init__(self):
+                self.proposals = []
+                self.gaps = []
+
+            def _dna_propose(self, room_id, body):
+                self.proposals.append((room_id, body))
+                return 202, {"ok": True}
+
+            def _dna_gap(self, room_id, body):
+                self.gaps.append((room_id, body))
+                return 202, {"ok": True}
+
+        runtime = Runtime()
+        self.app.dna_waker = runtime
+        self.app.dna_room_id = "room-local"
+        seen = []
+        self.app._dna_after_send = lambda room_id, error: seen.append(
+            (room_id, error)
+        )
+
+        self.app.prompt_dna_propose()
+        self.assertTrue(
+            await self._wait(
+                self.pilot, lambda: isinstance(self.app.screen, PromptScreen)
+            )
+        )
+        self.app.screen.query_one("#prompt-input").value = "build a parser"
+        await self.pilot.press("enter")
+        self.assertTrue(
+            await self._wait(self.pilot, lambda: bool(runtime.proposals))
+        )
+        self.assertEqual(runtime.proposals[0][0], "room-local")
+        self.assertEqual(runtime.proposals[0][1]["request"], "build a parser")
+
+        self.app.prompt_dna_gap()
+        self.assertTrue(
+            await self._wait(
+                self.pilot,
+                lambda: bool(self.app.screen.query("#gap-task")),
+            )
+        )
+        self.app.screen.query_one("#gap-task").value = "parse a file"
+        self.app.screen.query_one("#gap-expected").value = "structured output"
+        self.app.screen.query_one("#gap-actual").value = "plain text"
+        self.app.screen.query_one("#gap-help").value = "add a parser"
+        await self.pilot.click("#gap-submit")
+        self.assertTrue(
+            await self._wait(self.pilot, lambda: bool(runtime.gaps))
+        )
+        self.assertEqual(runtime.gaps[0][1]["task"], "parse a file")
+        self.assertEqual(runtime.gaps[0][1]["suggested_help"], "add a parser")
+        self.assertTrue(
+            await self._wait(
+                self.pilot, lambda: len(seen) >= 2 and all(not e for _, e in seen)
+            )
+        )
 
     async def test_start_and_stop_api_host(self):
         with mock.patch("grid_api.GridAPIServer") as server_cls:
@@ -529,6 +596,13 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
         await self.pilot.press("tab")
         await self.pilot.pause()
         self.assertEqual(composer.value, "/life")
+
+        self.app.dna_waker = object()
+        composer.value = "/me"
+        await self.pilot.pause()
+        self.assertIn(
+            "/memory", static_text(self.app.query_one("#completion"))
+        )
 
     async def test_subcommand_completion(self):
         composer = self.app.query_one("#composer")

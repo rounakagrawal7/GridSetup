@@ -122,6 +122,9 @@ TUI_COMMANDS = {
     "/provider": "Change provider",
     "/model": "List or switch models",
     "/copy": "Copy the last response or your prompt",
+    "/attach": "Attach a text or image file to the next message",
+    "/host": "Start, stop or inspect the local API server",
+    "/apikey": "Configure optional API keys",
     "/new": "Start a new host thread",
     "/threads": "List host threads",
     "/thread": "Resume a host thread",
@@ -2738,7 +2741,11 @@ class GridTuiApp(App):
 
     def completion_commands(self) -> dict[str, str]:
         commands = dict(TUI_COMMANDS)
-        if self.host is not None:
+        if (
+            self.host is not None
+            or self.dna_waker is not None
+            or self.api_server is not None
+        ):
             commands.update(HOST_ONLY_COMMANDS)
         return commands
 
@@ -2747,7 +2754,11 @@ class GridTuiApp(App):
             command: list(rows)
             for command, rows in TUI_SUBCOMMANDS.items()
         }
-        if self.host is not None:
+        if (
+            self.host is not None
+            or self.dna_waker is not None
+            or self.api_server is not None
+        ):
             subs.update(
                 {
                     command: list(rows)
@@ -3497,9 +3508,18 @@ class GridTuiApp(App):
         self._apply_dna_room(room, messages)
 
     def prompt_dna_propose(self) -> None:
-        if self.host is None or not self.dna_room_id:
+        if not self.dna_room_id:
             self.write_activity(
-                f"[{M_WARN}]Propose requires host mode and an open DNA room.[/]"
+                f"[{M_WARN}]Open a DNA room before proposing a skill.[/]"
+            )
+            return
+        if self.host is not None:
+            worker = self._host_dna_propose_worker
+        elif self.dna_waker is not None:
+            worker = self._local_dna_propose_worker
+        else:
+            self.write_activity(
+                f"[{M_WARN}]DNA propose is unavailable; restart GRID or use /host start.[/]"
             )
             return
         self.push_screen(
@@ -3507,12 +3527,28 @@ class GridTuiApp(App):
                 "Propose a skill",
                 "What should OpenCode build or improve?",
             ),
-            lambda request: self._host_dna_propose_worker(
-                self.dna_room_id, request
-            )
+            lambda request: worker(self.dna_room_id, request)
             if request
             else None,
         )
+
+    @work(thread=True, group="local-dna-propose")
+    def _local_dna_propose_worker(self, room_id: str, request: str) -> None:
+        try:
+            code, payload = self.dna_waker._dna_propose(
+                room_id, {"request": request}
+            )
+            if code not in (200, 202):
+                raise RuntimeError(
+                    str(payload.get("error") or f"HTTP {code}")
+                )
+            error = ""
+        except Exception as exc:
+            error = str(exc)
+        try:
+            self.call_from_thread(self._dna_after_send, room_id, error)
+        except RuntimeError:
+            pass
 
     @work(thread=True, group="host-dna-propose")
     def _host_dna_propose_worker(self, room_id: str, request: str) -> None:
@@ -3527,19 +3563,57 @@ class GridTuiApp(App):
             pass
 
     def prompt_dna_gap(self) -> None:
-        if self.host is None or not self.dna_room_id:
+        if not self.dna_room_id:
             self.write_activity(
-                f"[{M_WARN}]Posting a gap requires host mode and an open DNA room.[/]"
+                f"[{M_WARN}]Open a DNA room before posting a gap.[/]"
+            )
+            return
+        if self.host is not None:
+            worker = self._host_dna_gap_worker
+        elif self.dna_waker is not None:
+            worker = self._local_dna_gap_worker
+        else:
+            self.write_activity(
+                f"[{M_WARN}]DNA gaps are unavailable; restart GRID or use /host start.[/]"
             )
             return
         self.push_screen(
             GapScreen(),
-            lambda payload: self._host_dna_gap_worker(
-                self.dna_room_id, payload
-            )
+            lambda payload: worker(self.dna_room_id, payload)
             if payload
             else None,
         )
+
+    @work(thread=True, group="local-dna-gap")
+    def _local_dna_gap_worker(self, room_id: str, payload: Optional[dict]) -> None:
+        if not payload:
+            return
+        try:
+            code, response = self.dna_waker._dna_gap(
+                room_id,
+                {
+                    "task": payload.get("task", ""),
+                    "expected": payload.get("expected", ""),
+                    "actual": payload.get("actual", ""),
+                    "suggested_help": payload.get("suggested_help", ""),
+                    "tool": payload.get("tool_name", ""),
+                    "attempts": 0,
+                    "evidence": "",
+                    "auto": False,
+                    "wake": True,
+                },
+            )
+            if code not in (200, 202):
+                raise RuntimeError(
+                    str(response.get("error") or f"HTTP {code}")
+                )
+            error = ""
+        except Exception as exc:
+            error = str(exc)
+        try:
+            self.call_from_thread(self._dna_after_send, room_id, error)
+        except RuntimeError:
+            pass
 
     @work(thread=True, group="host-dna-gap")
     def _host_dna_gap_worker(self, room_id: str, payload: Optional[dict]) -> None:
@@ -4197,8 +4271,12 @@ class GridTuiApp(App):
 
     def handle_command(self, command: str) -> None:
         name = command.split(None, 1)[0].lower()
+        if name == "/?":
+            name = "/help"
         if name in ("/quit", "/exit"):
             self.exit()
+        elif name in ("/back", "/menu"):
+            self.switch_tab("chat")
         elif name == "/clear":
             self.clear_session()
         elif name == "/save":
@@ -4329,10 +4407,20 @@ class GridTuiApp(App):
                 elif dna_sub in ("refresh", "reload"):
                     self.refresh_dna_rooms()
                 elif dna_sub == "propose":
-                    if dna_rest.strip() and self.host is not None and self.dna_room_id:
-                        self._host_dna_propose_worker(
-                            self.dna_room_id, dna_rest.strip()
-                        )
+                    request = dna_rest.strip()
+                    if request and self.dna_room_id:
+                        if self.host is not None:
+                            self._host_dna_propose_worker(
+                                self.dna_room_id, request
+                            )
+                        elif self.dna_waker is not None:
+                            self._local_dna_propose_worker(
+                                self.dna_room_id, request
+                            )
+                        else:
+                            self.write_activity(
+                                f"[{M_WARN}]DNA propose is unavailable; restart GRID.[/]"
+                            )
                     else:
                         self.prompt_dna_propose()
                 elif dna_sub == "gap":
