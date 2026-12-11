@@ -1058,6 +1058,9 @@ class Recaller:
         return rid
 
     def read_ref(self, ref_id: str) -> str:
+        ref_id = str(ref_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", ref_id):
+            return "(invalid ref id)"
         path = os.path.join(REFS_DIR, f"{ref_id}.md")
         try:
             with open(path, "r", encoding="utf-8") as f:
@@ -4257,6 +4260,23 @@ Comment Data:
         ).strip()
 
     @staticmethod
+    def _trim_tool_input(value: str) -> str:
+        """Cut tool arguments at markers that belong to the next transcript block.
+
+        The model sometimes appends a previous result or a new tool call after
+        the input. Those lines must never become part of the argument (for
+        example, a ref id followed by the whole previous result).
+        """
+        text = str(value or "")
+        parts = re.split(
+            r"\n\s*(?:\[Tool:|TOOL_CALL:|\[Result:|\[Tool result|Step \d+:|GOAL_STATUS:)",
+            text,
+            maxsplit=1,
+            flags=re.IGNORECASE,
+        )
+        return parts[0].strip()
+
+    @staticmethod
     def parse_tool_call(text: str) -> Optional[Tuple[str, str]]:
         patterns = [
             r"TOOL_CALL:\s*([\w.-]+)\s*INPUT:\s*(.+)",
@@ -4268,7 +4288,9 @@ Comment Data:
         for pat in patterns:
             m = re.search(pat, text, re.IGNORECASE | re.DOTALL)
             if m:
-                value = Tools._strip_tool_status(m.group(2))
+                value = Tools._trim_tool_input(
+                    Tools._strip_tool_status(m.group(2))
+                )
                 if Tools._is_prompt_leak(value):
                     return None
                 return m.group(1).strip(), value
@@ -4287,8 +4309,10 @@ Comment Data:
                         r"(?:INPUT|Input):\s*(.+)", remainder, re.DOTALL
                     )
                     fallback_input = input_match.group(1).strip() if input_match else ""
-                    value = Tools._strip_tool_status(
-                        inline or fallback_input or "(ignored)"
+                    value = Tools._trim_tool_input(
+                        Tools._strip_tool_status(
+                            inline or fallback_input or "(ignored)"
+                        )
                     )
                     if Tools._is_prompt_leak(value):
                         return None
@@ -4448,9 +4472,11 @@ Comment Data:
     def _ref_read(ref_id: str) -> str:
         if Tools.recaller is None:
             return "Memory layer not active."
-        rid = (ref_id or "").strip()
-        if not rid:
+        raw = str(ref_id or "").strip()
+        match = re.match(r"([A-Za-z0-9_-]{3,64})", raw)
+        if not match:
             return "Usage: ref_read <ref_id>"
+        rid = match.group(1)
         return Tools.recaller.read_ref(rid)
 
     @staticmethod

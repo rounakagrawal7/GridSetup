@@ -100,6 +100,37 @@ class AutoDetectTests(unittest.TestCase):
             ("social", "post general | hello"),
         )
 
+    def test_parse_tool_call_stops_at_result_marker(self):
+        self.assertEqual(
+            Tools.parse_tool_call(
+                "TOOL_CALL: ref_read\n"
+                "INPUT: 8da196469f\n\n"
+                "[Result:\nSource: france24.com\n"
+                "Title: Houthi rebels kill 60 Yemeni soldiers\n"
+                "]"
+            ),
+            ("ref_read", "8da196469f"),
+        )
+
+    def test_ref_read_uses_only_the_first_token(self):
+        seen = {}
+
+        class FakeRecaller:
+            def read_ref(self, ref_id):
+                seen["id"] = ref_id
+                return "content"
+
+        original = Tools.recaller
+        Tools.recaller = FakeRecaller()
+        try:
+            result = Tools._ref_read(
+                "8da196469f\n\n[Result:\nSource: france24.com\n]"
+            )
+        finally:
+            Tools.recaller = original
+        self.assertEqual(result, "content")
+        self.assertEqual(seen["id"], "8da196469f")
+
     def test_life_notes_are_redirected_under_refs(self):
         import os
         import tempfile
