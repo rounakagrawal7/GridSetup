@@ -239,6 +239,20 @@ class HostClient:
             "GET", f"/api/v1/dna/proposals/{proposal}/diff"
         )
 
+    def dna_propose(self, room_id: str, request: str) -> dict:
+        room = quote(str(room_id), safe="")
+        return self._request(
+            "POST",
+            f"/api/v1/dna/rooms/{room}/propose",
+            {"request": str(request)},
+        )
+
+    def dna_gap(self, room_id: str, body: dict) -> dict:
+        room = quote(str(room_id), safe="")
+        return self._request(
+            "POST", f"/api/v1/dna/rooms/{room}/gap", body
+        )
+
     def run_tool(self, name: str, tool_input: str, approve: bool = False) -> dict:
         return self._request(
             "POST",

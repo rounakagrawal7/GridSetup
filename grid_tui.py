@@ -19,6 +19,7 @@ import time
 import uuid
 from collections import deque
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Optional
 
 from grid_permissions import RISK_LABELS, classify_tool
@@ -387,6 +388,56 @@ class PromptScreen(ModalScreen[Optional[str]]):
     def on_input_submitted(self, event: Input.Submitted) -> None:
         value = event.value.strip()
         self.dismiss(value or None)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
+class GapScreen(ModalScreen[dict]):
+    """Structured capability-gap form for DNA rooms."""
+
+    BINDINGS = [("escape", "cancel", "Cancel")]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="gap-dialog"):
+            yield Static(
+                "Post a capability gap to the DNA room",
+                id="gap-title",
+                markup=False,
+            )
+            yield Input(placeholder="Task the agent was attempting", id="gap-task")
+            yield Input(placeholder="Expected behavior", id="gap-expected")
+            yield Input(placeholder="Actual behavior", id="gap-actual")
+            yield Input(
+                placeholder="Suggested help or missing capability",
+                id="gap-help",
+            )
+            yield Input(placeholder="Related tool (optional)", id="gap-tool")
+            with Horizontal(id="gap-actions"):
+                yield Button("Post gap", id="gap-submit", variant="primary")
+                yield Button("Cancel", id="gap-cancel")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id != "gap-submit":
+            self.dismiss(None)
+            return
+        task = self.query_one("#gap-task", Input).value.strip()
+        expected = self.query_one("#gap-expected", Input).value.strip()
+        actual = self.query_one("#gap-actual", Input).value.strip()
+        help_text = self.query_one("#gap-help", Input).value.strip()
+        tool = self.query_one("#gap-tool", Input).value.strip()
+        if not (task and expected and actual):
+            self.notify("Task, expected and actual are required")
+            return
+        self.dismiss(
+            {
+                "task": task,
+                "expected": expected,
+                "actual": actual,
+                "suggested_help": help_text,
+                "tool_name": tool,
+            }
+        )
 
     def action_cancel(self) -> None:
         self.dismiss(None)
@@ -1165,7 +1216,7 @@ class GridTuiApp(App):
     }}
 
     /* Modals */
-    ApprovalScreen, PromptScreen, ConfirmScreen, GridPalette, TextViewerScreen {{
+    ApprovalScreen, PromptScreen, ConfirmScreen, GridPalette, TextViewerScreen, GapScreen {{
         align: center middle;
     }}
     #approval-dialog, #prompt-dialog, #confirm-dialog {{
@@ -1511,6 +1562,29 @@ class GridTuiApp(App):
         height: 3;
         align: right middle;
     }}
+    #gap-dialog {{
+        width: 90;
+        height: auto;
+        background: {M_SURFACE};
+        border: solid {M_BORDER};
+        padding: 1 2;
+    }}
+    #gap-title {{
+        height: 1;
+        color: {M_TEXT};
+        text-style: bold;
+    }}
+    #gap-dialog Input {{
+        margin: 1 0 0 0;
+        border: none;
+        background: {M_PANEL};
+        color: {M_TEXT};
+    }}
+    #gap-actions {{
+        height: 3;
+        margin-top: 1;
+        align: right middle;
+    }}
 
     #dna-composer-row {{
         height: 3;
@@ -1578,6 +1652,7 @@ class GridTuiApp(App):
         self.activity_buffer: deque[str] = deque(maxlen=500)
         self.last_prompt = ""
         self.last_answer = ""
+        self.attachment_path = ""
         self.backend = None
         self.memory = None
         self.orchestrator = None
@@ -1989,6 +2064,8 @@ class GridTuiApp(App):
             ("life-complete-commitment", "Life: complete commitment", "life commitment done"),
             ("dna-new", "DNA: new room", "dna create room"),
             ("dna-refresh", "DNA: refresh", "dna rooms proposals"),
+            ("dna-propose", "DNA: propose a skill", "dna opencode proposal"),
+            ("dna-gap", "DNA: post a capability gap", "dna gap request"),
             ("dna-archive", "DNA: archive selected room", "dna archive"),
             ("dna-approve", "DNA: approve selected proposal", "dna approve level 2"),
             ("dna-reject", "DNA: reject selected proposal", "dna reject"),
@@ -1999,6 +2076,7 @@ class GridTuiApp(App):
             ("provider-pick", "Provider: change", "provider switch openai ollama lm studio openrouter"),
             ("copy-last", "Copy last response", "copy clipboard answer"),
             ("copy-prompt", "Copy last prompt", "copy clipboard question"),
+            ("attach-file", "Attach a file to the next message", "attach file path"),
             ("threads-list", "Host: list threads", "threads sessions history"),
             ("threads-pick", "Host: pick a thread", "threads sessions picker"),
             ("threads-resume", "Host: resume thread…", "threads sessions resume"),
@@ -2076,6 +2154,55 @@ class GridTuiApp(App):
             return
         self.copy_text(text)
 
+    def prompt_attach_file(self) -> None:
+        self.push_screen(
+            PromptScreen("Attach a file", "Full path to a text or image file"),
+            lambda value: self.attach_file(value) if value else None,
+        )
+
+    def attach_file(self, path: Optional[str]) -> None:
+        value = str(path or "").strip().strip('"')
+        if not value:
+            return
+        candidate = Path(value).expanduser()
+        if not candidate.is_file():
+            self.write_activity(f"[{M_ERROR}]File not found:[/] {value}")
+            return
+        try:
+            size = candidate.stat().st_size
+        except OSError as exc:
+            self.write_activity(f"[{M_ERROR}]Cannot read file:[/] {exc}")
+            return
+        if size > 5_000_000:
+            self.write_activity(f"[{M_WARN}]File is too large to attach:[/] {size} bytes")
+            return
+        self.attachment_path = str(candidate)
+        self.write_chat(
+            f"[{M_DIM}]Attached to the next message:[/] {candidate.name}\n"
+        )
+
+    def _prompt_with_attachment(self, prompt: str) -> str:
+        path = self.attachment_path
+        self.attachment_path = ""
+        if not path:
+            return prompt
+        suffix = Path(path).suffix.lower()
+        if suffix in (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"):
+            return (
+                f"[Attached image: {path}]\n{prompt}\n"
+                "Use analyze_image on the attached path if needed."
+            )
+        try:
+            text = Path(path).read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            return f"{prompt}\n\n[Attachment could not be read: {exc}]"
+        if len(text) > 60_000:
+            text = text[:60_000] + "\n[attachment truncated]"
+        return (
+            f"[Attached file: {path}]\n"
+            f"---\n{text}\n---\n\n{prompt}"
+        )
+
     def open_palette(self) -> None:
         if isinstance(self.screen, ModalScreen):
             return
@@ -2103,6 +2230,8 @@ class GridTuiApp(App):
             "life-complete-commitment": lambda: self.prompt_life_item("commitment", "done"),
             "dna-new": self.new_dna_room,
             "dna-refresh": self.refresh_dna_rooms,
+            "dna-propose": self.prompt_dna_propose,
+            "dna-gap": self.prompt_dna_gap,
             "dna-archive": self.archive_dna_room,
             "dna-approve": lambda: self.decide_dna("approve"),
             "dna-reject": lambda: self.decide_dna("reject"),
@@ -2113,6 +2242,7 @@ class GridTuiApp(App):
             "provider-pick": self.open_provider_picker,
             "copy-last": lambda: self.copy_last("answer"),
             "copy-prompt": lambda: self.copy_last("prompt"),
+            "attach-file": self.prompt_attach_file,
             "threads-list": self.list_host_threads,
             "threads-pick": self.prompt_thread_picker,
             "threads-resume": self.prompt_resume_thread,
@@ -2874,6 +3004,78 @@ class GridTuiApp(App):
             return
         self._apply_dna_room(room, messages)
 
+    def prompt_dna_propose(self) -> None:
+        if self.host is None or not self.dna_room_id:
+            self.write_activity(
+                f"[{M_WARN}]Propose requires host mode and an open DNA room.[/]"
+            )
+            return
+        self.push_screen(
+            PromptScreen(
+                "Propose a skill",
+                "What should OpenCode build or improve?",
+            ),
+            lambda request: self._host_dna_propose_worker(
+                self.dna_room_id, request
+            )
+            if request
+            else None,
+        )
+
+    @work(thread=True, group="host-dna-propose")
+    def _host_dna_propose_worker(self, room_id: str, request: str) -> None:
+        try:
+            self.host.dna_propose(room_id, request)
+            error = ""
+        except Exception as exc:
+            error = str(exc)
+        try:
+            self.call_from_thread(self._dna_after_send, room_id, error)
+        except RuntimeError:
+            pass
+
+    def prompt_dna_gap(self) -> None:
+        if self.host is None or not self.dna_room_id:
+            self.write_activity(
+                f"[{M_WARN}]Posting a gap requires host mode and an open DNA room.[/]"
+            )
+            return
+        self.push_screen(
+            GapScreen(),
+            lambda payload: self._host_dna_gap_worker(
+                self.dna_room_id, payload
+            )
+            if payload
+            else None,
+        )
+
+    @work(thread=True, group="host-dna-gap")
+    def _host_dna_gap_worker(self, room_id: str, payload: Optional[dict]) -> None:
+        if not payload:
+            return
+        try:
+            self.host.dna_gap(
+                room_id,
+                {
+                    "task": payload.get("task", ""),
+                    "expected": payload.get("expected", ""),
+                    "actual": payload.get("actual", ""),
+                    "suggested_help": payload.get("suggested_help", ""),
+                    "tool": payload.get("tool_name", ""),
+                    "attempts": 0,
+                    "evidence": "",
+                    "auto": False,
+                    "wake": True,
+                },
+            )
+            error = ""
+        except Exception as exc:
+            error = str(exc)
+        try:
+            self.call_from_thread(self._dna_after_send, room_id, error)
+        except RuntimeError:
+            pass
+
     def send_dna_message(self, text: str) -> None:
         text = str(text or "").strip()
         room_id = self.dna_room_id
@@ -3480,6 +3682,12 @@ class GridTuiApp(App):
         elif name == "/copy":
             kind = command[len("/copy"):].strip().lower()
             self.copy_last("prompt" if kind in ("prompt", "question") else "answer")
+        elif name == "/attach":
+            value = command[len("/attach"):].strip().strip('"')
+            if value:
+                self.attach_file(value)
+            else:
+                self.prompt_attach_file()
         elif name == "/cancel":
             if self.busy and self.host is not None:
                 try:
@@ -3526,10 +3734,22 @@ class GridTuiApp(App):
                 else:
                     self.switch_tab("life")
             elif name == "/dna":
-                if sub in ("new", "create"):
+                dna_text = command[len("/dna"):].strip()
+                dna_sub, _, dna_rest = dna_text.partition(" ")
+                dna_sub = dna_sub.lower()
+                if dna_sub in ("new", "create"):
                     self.new_dna_room()
-                elif sub in ("refresh", "reload"):
+                elif dna_sub in ("refresh", "reload"):
                     self.refresh_dna_rooms()
+                elif dna_sub == "propose":
+                    if dna_rest.strip() and self.host is not None and self.dna_room_id:
+                        self._host_dna_propose_worker(
+                            self.dna_room_id, dna_rest.strip()
+                        )
+                    else:
+                        self.prompt_dna_propose()
+                elif dna_sub == "gap":
+                    self.prompt_dna_gap()
                 else:
                     self.switch_tab("dna")
             elif name == "/tools":
@@ -3950,6 +4170,7 @@ class GridTuiApp(App):
     def start_prompt(self, prompt: str) -> None:
         self.busy = True
         self.last_prompt = prompt
+        model_prompt = self._prompt_with_attachment(prompt)
         self.set_status("GRID · thinking…")
         self.write_chat(f"\n[bold {M_BLUE}]You[/]\n{prompt}\n")
         self.write_activity(f"[{M_DIM}]→ {prompt[:160]}[/]")
@@ -3958,9 +4179,9 @@ class GridTuiApp(App):
         self._stream_last = 0.0
         self.show_live("GRID is thinking…")
         if self.host is not None:
-            self.run_host_prompt(prompt)
+            self.run_host_prompt(model_prompt)
         else:
-            self.run_prompt(prompt)
+            self.run_prompt(model_prompt)
 
     @work(thread=True, exclusive=True)
     def run_host_prompt(self, prompt: str) -> None:
@@ -4434,6 +4655,7 @@ class GridTuiApp(App):
             "  /thread <id> resume a host thread (host mode)\n"
             "  /provider  change provider (Ollama, LM Studio, OpenRouter, OpenAI)\n"
             "  /copy      copy the last response; /copy prompt copies your question\n"
+            "  /attach    attach a text or image file to the next message\n"
             "  /model     list models; /model <name> switches\n"
             "  /cancel    cancel the current run\n"
             "  /clear     clear chat, activity and session memory\n"

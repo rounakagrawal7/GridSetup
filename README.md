@@ -316,7 +316,7 @@ The status bar shows the model, backend, tool count, tokens, Life state, DNA roo
 | `F1` | Help |
 | `/chat` | Go to the Chat tab |
 | `/life` | Life tab; `/life start\|stop\|pause\|resume\|tick` |
-| `/dna` | DNA tab; `/dna new\|refresh` |
+| `/dna` | DNA tab; `/dna new\|refresh\|propose\|gap` |
 | `/tools` | Tools tab |
 | `/palette` | Command palette |
 | `/new` | Start a new host thread (host mode) |
@@ -326,21 +326,22 @@ The status bar shows the model, backend, tool count, tokens, Life state, DNA roo
 | `/model <name>` | Switch model; a unique substring works |
 | `/provider` | Change provider: Ollama, LM Studio, OpenRouter or OpenAI |
 | `/copy` | Copy the last response; `/copy prompt` copies your question |
+| `/attach` | Attach a text or image file to the next message |
 | `/status` | Model, backend, tools, turns, queue |
 | `/cancel` | Cancel the current chat run |
 | `/clear` | Clear chat, activity and session memory |
 | `/save` | Save memory now |
 | `/quit` | Exit |
 
-**Life in the TUI:** Start runs the same local autopilot as the desktop host. Normal work runs without prompts; destructive actions are blocked while Life runs. Chat is paused while Life is running, because both share the same tool policy and cancellation token — stop Life to talk again.
+**Life in the TUI:** Start runs the same local autopilot as the desktop host. Normal work runs without prompts; destructive actions are blocked while Life runs. Chat is paused while Life is running, because both share the same tool policy and cancellation token — stop Life to talk again. Use **Ctrl+P → Life: add goal / complete goal / add commitment / complete commitment** to edit Life items.
 
-**Copying text:** drag to select text in the chat, then press **Ctrl+Shift+C**. On Windows Terminal you can also hold **Shift** while dragging to use the terminal's native selection. `/copy` copies the last response and `/copy prompt` copies your last question; the command palette has the same actions.
+**Copying text:** drag to select text in the chat, then press **Ctrl+Shift+C**. On Windows Terminal you can also hold **Shift** while dragging to use the terminal's native selection. `/copy` copies the last response and `/copy prompt` copies your last question; the command palette has the same actions. `/attach <path>` attaches a text or image file to the next message.
 
 **Providers:** `/provider` opens the provider picker. Choose Ollama, LM Studio, OpenRouter or OpenAI, supply a key when asked, then pick a model from the provider's list. In host mode this updates the shared host, so desktop and Android switch too.
 
 **DNA decisions:** the DNA tab reads rooms directly and lists proposals from `refs/dna/staging`. Approve applies a staged Level 2 skill, runs verification and records a genome generation — the same path as the desktop/API approval.
 
-**DNA messages:** the DNA tab has its own composer. **Send** posts a user message; mention `@opencode` to wake OpenCode when connected to a host. **Ask GRID** asks GRID to reply in the room. In host mode replies and proposals arrive automatically by polling; in local mode messages still work, but OpenCode wake and Ask GRID need the `--api` host.
+**DNA messages:** the DNA tab has its own composer. **Send** posts a user message; mention `@opencode` to wake OpenCode when connected to a host. **Ask GRID** asks GRID to reply in the room. Ctrl+P also has **DNA: propose a skill** and **DNA: post a capability gap** forms. In host mode replies and proposals arrive automatically by polling; in local mode messages still work, but OpenCode wake, Ask GRID and proposal forms need the `--api` host.
 
 #### Host mode (shared sessions)
 

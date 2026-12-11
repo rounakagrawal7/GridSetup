@@ -156,6 +156,8 @@ class FakeHost:
         self.provider_switches = []
         self.dna_sent = []
         self.dna_asked = []
+        self.dna_proposed = []
+        self.dna_gaps = []
         self.tool_runs = []
         self.dna_messages = [
             {
@@ -288,6 +290,14 @@ class FakeHost:
         self.dna_asked.append((room_id, prompt))
         self.dna_add_message(room_id, "user", "chat", prompt)
         return {"ok": True, "status": "thinking"}
+
+    def dna_propose(self, room_id, request):
+        self.dna_proposed.append((room_id, request))
+        return {"ok": True, "status": "proposing"}
+
+    def dna_gap(self, room_id, body):
+        self.dna_gaps.append((room_id, body))
+        return {"ok": True, "status": "gap"}
 
     def dna_diff(self, proposal_id):
         return {
@@ -823,6 +833,25 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
                 [message.get("content") for message in messages],
             )
 
+    async def test_dna_attach_file_to_next_message(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "notes.txt"
+            path.write_text("attachment-body-marker", encoding="utf-8")
+            self.app.attach_file(str(path))
+            composer = self.app.query_one("#composer")
+            composer.value = "summarize the attachment"
+            await self.pilot.press("enter")
+            for _ in range(100):
+                await self.pilot.pause()
+                await asyncio.sleep(0.01)
+                if self.app.orchestrator.prompts:
+                    break
+            self.assertTrue(self.app.orchestrator.prompts)
+            prompt = self.app.orchestrator.prompts[0]
+            self.assertIn("attachment-body-marker", prompt)
+            self.assertIn("summarize the attachment", prompt)
+            self.app.orchestrator.release.set()
+
     async def test_approval_modal_allow(self):
         result = {}
         self.app.push_screen(
@@ -977,6 +1006,48 @@ class HostModeTests(unittest.IsolatedAsyncioTestCase):
                 await self._wait(pilot, lambda: bool(host.dna_asked))
             )
             self.assertEqual(host.dna_asked[0][1], "explain the proposal")
+
+    async def test_host_dna_propose_and_gap(self):
+        host = FakeHost()
+        app = GridTuiApp(host=host)
+        async with app.run_test(size=(120, 44)) as pilot:
+            self.assertTrue(await self._wait(pilot, lambda: app.ready))
+            app.switch_tab("dna")
+            self.assertTrue(
+                await self._wait(pilot, lambda: bool(app.dna_room_id))
+            )
+            app.prompt_dna_propose()
+            self.assertTrue(
+                await self._wait(
+                    pilot, lambda: isinstance(app.screen, PromptScreen)
+                )
+            )
+            field = app.screen.query_one("#prompt-input")
+            field.value = "build a parser skill"
+            await pilot.press("enter")
+            self.assertTrue(
+                await self._wait(pilot, lambda: bool(host.dna_proposed))
+            )
+            self.assertEqual(host.dna_proposed[0][1], "build a parser skill")
+
+            app.prompt_dna_gap()
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: bool(app.screen.query("#gap-task")),
+                )
+            )
+            app.screen.query_one("#gap-task").value = "parse a file"
+            app.screen.query_one("#gap-expected").value = "structured output"
+            app.screen.query_one("#gap-actual").value = "plain text"
+            app.screen.query_one("#gap-help").value = "add a parser"
+            await pilot.click("#gap-submit")
+            self.assertTrue(
+                await self._wait(pilot, lambda: bool(host.dna_gaps))
+            )
+            body = host.dna_gaps[0][1]
+            self.assertEqual(body["task"], "parse a file")
+            self.assertEqual(body["suggested_help"], "add a parser")
 
     async def test_host_dna_diff_viewer(self):
         host = FakeHost()
