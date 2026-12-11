@@ -352,6 +352,38 @@ The local TUI still works without `--connect` and owns the database as before.
 
 The TUI runs in-process like `grid_agent.py`, so it owns `grid_data.duckdb`. Stop the desktop app or the `--api` host first. `grid_agent.py` remains the classic terminal and the host; the TUI is another front-end over the same runtime, not a replacement.
 
+#### Launchers
+
+From the repository, run the TUI without installing anything:
+
+```powershell
+.\grid.cmd
+# or on Linux / macOS
+./grid.sh
+```
+
+To install a `grid` command and desktop + Start Menu shortcuts for the current Windows user:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install_launchers.ps1
+```
+
+Then open a new terminal and run:
+
+```powershell
+grid
+grid --connect
+grid-tui
+```
+
+The installer creates `%LOCALAPPDATA%\GRID\bin\grid.cmd`, adds that folder to the current user's PATH, and creates **GRID TUI** shortcuts. It does not require administrator rights and does not change the repository. Remove everything with:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\uninstall_launchers.ps1
+```
+
+These launchers are included for every user who clones GRID, but the PATH entry and shortcuts are per-user. Each user opts in by running the installer once; `.\grid.cmd` and `./grid.sh` work from a clone without any installation.
+
 ### Desktop quick tour
 
 - **Sidebar** — host status, thread, endpoint, provider, model, token meter, history, quick prompts.
