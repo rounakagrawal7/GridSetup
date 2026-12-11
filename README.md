@@ -4,9 +4,9 @@
 
 ### General Reconnaissance & Intelligence Dashboard
 
-*Local-first AI agent with **GRID Life** — a persistent agent with goals, a diary and a heartbeat — plus human-approved DNA skill evolution, an 82-tool reconnaissance stack, and Compose Desktop/Android clients.*
+*Local-first AI agent with **GRID Life** — a persistent agent with goals, a diary and a heartbeat — plus human-approved DNA skill evolution, an 85-tool reconnaissance stack, a four-tab terminal workspace, and Compose Desktop/Android clients.*
 
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/) [![Tools](https://img.shields.io/badge/82%20Tools-Recon%2FRadio%2FSAT%2FIoT-orange.svg)](README.md) [![Desktop + Android](https://img.shields.io/badge/Desktop%20%2B%20Android-Compose%20Multiplatform-7F52FF.svg)](clients/) [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00FF88.svg)](docs/ADR-0002-kmp-agent-ui.md) [![Local-First](https://img.shields.io/badge/Local--First-Optional%20Sync-green.svg)](README.md) [![User Manual](https://img.shields.io/badge/User%20Manual-GRID_Tools_Test_Guide-blueviolet.svg)](GRID_Tools_Test_Guide.docx)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/) [![Tools](https://img.shields.io/badge/85%20Tools-Recon%2FRadio%2FSAT%2FIoT-orange.svg)](README.md) [![TUI](https://img.shields.io/badge/TUI-Terminal%20Workspace-4B8BBE.svg)](#install-and-run-the-tui) [![Desktop + Android](https://img.shields.io/badge/Desktop%20%2B%20Android-Compose%20Multiplatform-7F52FF.svg)](clients/) [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00FF88.svg)](docs/ADR-0002-kmp-agent-ui.md) [![Local-First](https://img.shields.io/badge/Local--First-Optional%20Sync-green.svg)](README.md) [![User Manual](https://img.shields.io/badge/User%20Manual-GRID_Tools_Test_Guide-blueviolet.svg)](GRID_Tools_Test_Guide.docx)
 
 </div>
 
@@ -18,14 +18,14 @@
 
 GRID is a self-aware agent that runs locally and can operate from four surfaces:
 
-- **Terminal workspace** — `python grid_tui.py` (Chat / Life / DNA / Tools tabs, live streaming, command palette, approvals)
+- **Terminal workspace (TUI)** — `grid` / `python grid_tui.py`: Chat, Life, DNA and Tools tabs with streaming, approvals, rich tool cards, themes, file attach/drop and full local command parity
 - **Classic terminal host** — `python grid_agent.py`
 - **Compose Desktop** — native chat, approvals, provider setup and thread replay
 - **Android companion** — the same host over your LAN
 
 It combines **16 capability groups** — OSINT, network recon, authorized REA, SDR/radio, satellite tracking, microcontroller IoT, computer vision, agent platforms, automation and more — under one conversational interface. Use a local **Ollama** model, **LM Studio**, **OpenRouter**, or **OpenAI**; switching providers does not restart the host.
 
-Memory is layered and local: a durable user profile, DuckDB atoms/scenarios, raw transcript, and offloaded tool refs. The desktop adds persisted threads, native tool surfaces, token/time meters, copy buttons, a stop control, and slash-command + subcommand autocomplete.
+Memory is layered and local: a durable user profile, DuckDB atoms/scenarios, raw transcript, and offloaded tool refs. The desktop adds persisted threads, native tool surfaces, token/time meters, copy buttons, a stop control, and slash-command + subcommand autocomplete. The TUI adds the same local runtime in a terminal, with an in-process API host, light/dark themes and DNA room chat. **[Install and run the TUI →](#install-and-run-the-tui)**
 
 ## 🌱 GRID Life at a glance
 
@@ -46,6 +46,10 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 
 ### New in this build
 
+- **Terminal workspace (TUI)**: a four-tab Textual workspace with streaming chat, Life controls, DNA rooms and a searchable tool browser. It includes rich tool/artifact cards, modal approvals, light/dark themes, `/` completion, file attach and drag/drop, a command palette, and copy/selection helpers.
+- **One tab-aware composer**: Chat, Life, DNA and Tools share a single input. On DNA, plain text posts to the room, `@grid` asks GRID to reply and `@opencode` wakes OpenCode; typing on another tab can no longer leak into Chat.
+- **Full local command parity**: classic slash commands, `/apikey`, provider/model switching, memory, skills and DNA forms all work without `--api`. `/host start` serves desktop/Android from inside the TUI, with a shared run lock.
+- **Launchers and packaging**: `grid.cmd` / `grid.sh` run from a clone; per-user installers add the `grid` command and desktop/Start Menu shortcuts; `pip install -e .` exposes `grid`, `grid-tui` and `grid-agent`.
 - **GRID Life**: a persistent local agent with identity, goals, commitments, heartbeat, iLog, diary and messages. Start, pause, resume and stop it from the desktop or Android; normal work runs without prompts, while deletion, disk/format and shutdown still ask first.
 - **DNA Level 2**: a shared room where you, GRID and OpenCode can propose skills, inspect diffs and test output, request changes, and approve or reject adoption. Approved skills are staged, tested, verified, recorded in `refs/dna/generations/` and applied only under `skills/`.
 - **DNA controls**: live SSE, scoped `run/dna_token`, per-room turn/token budgets, a dedicated Stop, room archive/delete, generation history, and Android review notifications.
@@ -60,7 +64,8 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **251 tests**. Android unit tests and debug APK build run in CI alongside the Python suite.
+- Python suite: **340 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
+- The default checkout exposes **85 tools**: 82 built-in tools plus 3 bundled GRID-native skills. The live count in the status bar grows when you adopt more skills. The manual documents the 82 built-ins; the bundled skills are documented in their `SKILL.md` files.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
 ### Security and local data
@@ -204,15 +209,86 @@ Last checked: **December 2026**. Hermes Agent is at [v0.23.6](https://github.com
 
 ## Quick Start
 
-```bash
-# Step 1: Install all dependencies
+```powershell
+# Step 1: install dependencies
 python install.py
 
-# Step 2: Launch GRID
-python grid_agent.py
+# Step 2: launch the terminal workspace
+.\grid.cmd
 ```
 
-On first launch, select your LLM backend (Ollama), then pick a model.
+```sh
+# Linux / macOS
+./grid.sh
+```
+
+On first launch, select your LLM backend (Ollama), then pick a model. The classic terminal is still available with `python grid_agent.py`.
+
+## Install and run the TUI
+
+The TUI is the recommended terminal surface: one workspace for Chat, Life, DNA and Tools.
+
+**Requirements:** Python 3.10+, the packages in `requirements.txt`, and a model provider (Ollama by default). `python install.py` or `pip install -r requirements.txt` installs Textual with the rest.
+
+**Run from a clone** — no global install needed:
+
+```powershell
+# Windows
+.\grid.cmd
+
+# or with an explicit environment
+.\.venv\Scripts\python.exe grid_tui.py
+```
+
+```sh
+# Linux / macOS
+./grid.sh
+# or
+./.venv/bin/python grid_tui.py
+```
+
+**Install the `grid` command** (per user, no admin rights):
+
+```powershell
+# Windows: command + Desktop/Start Menu shortcuts
+powershell -ExecutionPolicy Bypass -File .\install_launchers.ps1
+grid
+```
+
+```sh
+# Linux / macOS: ~/.local/bin + desktop entry
+./install_launchers.sh
+grid
+```
+
+**Install into a Python environment** (editable, keeps using the clone's data):
+
+```powershell
+.\.venv\Scripts\pip.exe install -e .
+.\.venv\Scripts\grid.exe
+```
+
+The editable install exposes `grid`, `grid-tui` and `grid-agent`. It intentionally uses the clone's `config.json`, `refs/` and `run/` folders; a standalone wheel/EXE is not provided yet.
+
+**Connect to a running host** (desktop/Android/TUI share one database owner):
+
+```powershell
+grid --connect
+# or
+grid --connect http://host:8771 --token <token>
+```
+
+`--connect` defaults to `http://127.0.0.1:8771` and reads `run/api_token`. Without `--connect`, the TUI runs in-process and owns the database itself. You can also start the API host from inside the TUI with `/host start`.
+
+**What you get:**
+
+- Four tabs — Chat, Life, DNA, Tools — with streaming responses, modal approvals and rich tool/artifact cards.
+- One composer that follows the active tab. On DNA, plain text posts to the room; `@grid` asks GRID to reply and `@opencode` wakes OpenCode.
+- Local Life controls, DNA rooms/proposals, memory, providers, models, sessions, `/apikey`, full slash-command parity and file attachments.
+- `Ctrl+P` command palette, `Ctrl+B` activity rail, `Ctrl+T` light/dark theme, `Ctrl+1..4` tab switching and `F1` help.
+- Optional in-process API host: `/host start` serves the desktop and Android clients without a second process.
+
+See [Terminal workspace reference](#terminal-workspace-grid_tuipy) for keys, commands and host mode.
 
 ### Desktop app
 
@@ -265,11 +341,11 @@ Copy-Item config.example.json config.json
 # 4. Check the setup before launching
 .\.venv\Scripts\python.exe grid_agent.py --check
 
-# 5. Launch without the setup prompts
-.\.venv\Scripts\python.exe grid_agent.py --no-input
+# 5. Launch the TUI (use grid_agent.py --no-input for the classic terminal)
+.\.venv\Scripts\python.exe grid_tui.py
 ```
 
-`--check` verifies Python, the required imports, `config.json`, the Ollama server, the selected model and the 82-tool registry. It does not start PocketBase or touch `grid_data.duckdb`.
+`--check` verifies Python, the required imports, `config.json`, the Ollama server, the selected model and the built-in tool registry. It does not start PocketBase or touch `grid_data.duckdb`.
 
 Useful flags:
 
@@ -279,7 +355,7 @@ Useful flags:
 
 If `--check` fails, fix the FAIL lines it prints. Do not launch until all required checks pass.
 
-If the model says it has no tools, make sure Ollama is running and the model supports at least a 16k context. GRID sets `num_ctx=16384`; a smaller context truncates the 82-tool schema.
+If the model says it has no tools, make sure Ollama is running and the model supports at least a 16k context. GRID sets `num_ctx=16384`; a smaller context truncates the 85-tool schema.
 
 To switch models in the terminal, use `/model` for the picker or `/model <name>` to switch directly. A unique substring works too: `/model 12b` resolves to `gemma4:12b-it-qat` if that is the only match. Local thinking is off by default for predictable tool calls; set `"think": true` in `config.json` to enable it. The default stream timeout is 900 seconds; raise `"stream_timeout_seconds"` further only if a large CPU model still needs more time.
 
@@ -293,7 +369,7 @@ Only one GRID process can own `grid_data.duckdb`. Close the desktop app or stop 
 
 ### Terminal workspace (`grid_tui.py`)
 
-`python grid_tui.py` opens a Textual workspace with four tabs:
+`python grid_tui.py` opens a Textual workspace with four tabs. For installation, launchers and host setup, see [Install and run the TUI](#install-and-run-the-tui).
 
 - **Chat** — live token streaming, tool activity, modal approvals and memory persistence.
 - **Life** — Start / Pause / Resume / Stop, Wake once, live feed, status, goals and diary.
@@ -464,7 +540,7 @@ An explicit `/life pause` still wins. Advanced subcommands (`status`, `log`, `go
 
 GRID Life uses the same identity as `/persona`. If you set `/persona set TinaGrid`, then:
 - `/life` starts as TinaGrid and knows `Moltbook as TinaGrid`;
-- its prompt includes the persona, the persistent Moltbook history, and the full 82-tool registry;
+- its prompt includes the persona, the persistent Moltbook history, and the full 85-tool registry;
 - `/persona clear` resets the life identity to `GRID` and asks again on the next `/life`.
 
 Public social writes are autonomous in life mode, but every post, reply and profile update is checked first. The operator's name, location, timezone, hostname, local IP, file paths, email/phone, passwords, tokens and API keys are blocked before anything is sent.
@@ -962,6 +1038,11 @@ The `email` section must already have working SMTP settings. With `mode: "auto"`
 | File | Purpose |
 |---|---|
 | `grid_agent.py` | Main app — CLI, tool registry, orchestrator, **layered memory** |
+| `grid_tui.py` | Textual terminal workspace — Chat, Life, DNA, Tools, palette, themes and host controls |
+| `grid_tui_host.py` | HTTP/SSE client for host mode (threads, approvals, tools, DNA) |
+| `grid.cmd` / `grid.sh` | Repo-local TUI launchers (Windows / Unix) |
+| `install_launchers.ps1` / `install_launchers.sh` | Per-user `grid` command + desktop/Start Menu shortcuts |
+| `pyproject.toml` | Editable install exposing `grid`, `grid-tui` and `grid-agent` |
 | `grid_vision.py` | Computer vision — OCR, face detection, camera validation, video forensics |
 | `grid_osint.py` | OSINT engine — domain/IP/email/phone/username intel, camera search, dorking |
 | `grid_db.py` | DuckDB layer - tool logging, caching, analytics, **memory tables** |
@@ -1121,19 +1202,26 @@ A single cycle runs all phases: reply to new comments on **your own posts**, upv
 
 ## Commands
 
-### Terminal
+### Terminal and TUI
+
+These commands work in the classic terminal and in the TUI. Commands the TUI does not handle directly are routed to the local runtime, so the same command set works without `--api`.
 
 | Command | Action |
 |---|---|
-| `/exit` | Save and exit |
-| `/back` | Return to main menu |
+| `/exit`, `/quit` | Save and exit |
+| `/back`, `/menu` | Return to the main workspace |
 | `/model` | Switch LLM model |
-| `/tools` | View all tools |
+| `/provider` | Change provider (TUI) |
+| `/tools` | View all tools / open the Tools tab (TUI) |
 | `/clear` | Clear conversation |
 | `/plan` | Toggle step-by-step planner mode |
 | `/memory [query\|clear]` | View / recall / clear layered memory |
 | `/ref <id>` | Read an offloaded tool output |
 | `/apikey` | Configure API keys (YouTube, Shodan, VirusTotal, etc.) |
+| `/attach <path>` | Attach a file to the next message (TUI) |
+| `/host` | `start\|stop\|status` the in-process API server (TUI) |
+| `/dna` | DNA tab; `/dna new\|refresh\|propose\|gap` (TUI) |
+| `/status` | Model, backend, tools, turns and queue (TUI) |
 | `/help` | Show command reference |
 
 ### Desktop
@@ -1165,7 +1253,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **240 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **340 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 
