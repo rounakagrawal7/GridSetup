@@ -939,14 +939,37 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
             self.app.dna_store = store
             self.app.dna_room_id = room["id"]
             self.app.open_dna_room(room["id"])
+            self.app.switch_tab("dna")
             await self.pilot.pause()
-            self.app.send_dna_message("hello from the local composer")
+            composer = self.app.query_one("#composer")
+            self.assertTrue(composer.has_focus)
+            asked = []
+            self.app.ask_dna_room = lambda text: asked.append(text)
+            composer.value = "hello from the local composer"
+            await self.pilot.press("enter")
             await self.pilot.pause()
             _room, messages = store.get_room(room["id"], 0)
             self.assertIn(
                 "hello from the local composer",
                 [message.get("content") for message in messages],
             )
+            self.assertEqual(self.app.current_tab(), "dna")
+            self.assertEqual(asked, [])
+            self.assertEqual(self.app.orchestrator.prompts, [])
+
+    async def test_dna_grid_mention_asks_grid(self):
+        self.app.dna_room_id = "room-1"
+        self.app.switch_tab("dna")
+        await self.pilot.pause()
+        asked = []
+        self.app.ask_dna_room = lambda text: asked.append(text)
+        composer = self.app.query_one("#composer")
+        composer.value = "@grid explain the gap"
+        await self.pilot.press("enter")
+        await self.pilot.pause()
+        self.assertEqual(asked, ["@grid explain the gap"])
+        self.assertEqual(self.app.current_tab(), "dna")
+        self.assertEqual(self.app.orchestrator.prompts, [])
 
     async def test_dropped_path_becomes_attachment(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1092,14 +1115,14 @@ class HostModeTests(unittest.IsolatedAsyncioTestCase):
                     in log_text(app.query_one("#dna-transcript")),
                 )
             )
-            composer = app.query_one("#dna-composer")
-            composer.focus()
+            composer = app.query_one("#composer")
             composer.value = "@opencode please add a skill"
             await pilot.press("enter")
             self.assertTrue(
                 await self._wait(pilot, lambda: bool(host.dna_sent))
             )
             self.assertEqual(host.dna_sent[0][3], "@opencode please add a skill")
+            self.assertEqual(app.current_tab(), "dna")
             self.assertTrue(
                 await self._wait(
                     pilot,

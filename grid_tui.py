@@ -773,13 +773,6 @@ class DnaPane(Vertical):
                         yield RichLog(
                             id="dna-transcript", wrap=True, markup=True
                         )
-                        with Horizontal(id="dna-composer-row"):
-                            yield Input(
-                                placeholder="Message the room…  @opencode wakes it",
-                                id="dna-composer",
-                            )
-                            yield Button("Send", id="dna-send", variant="primary")
-                            yield Button("Ask GRID", id="dna-ask", variant="success")
                     with TabPane("Proposals", id="dna-proposals-tab"):
                         yield Static(
                             "", id="dna-proposal-detail", markup=False
@@ -817,31 +810,6 @@ class DnaPane(Vertical):
         action = actions.get(event.button.id or "")
         if action is not None:
             action()
-        elif event.button.id == "dna-send":
-            self._submit_dna()
-        elif event.button.id == "dna-ask":
-            self._submit_dna(ask=True)
-
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        if event.input.id == "dna-composer":
-            self._submit_dna()
-
-    def _submit_dna(self, ask: bool = False) -> None:
-        field = self.query_one("#dna-composer", Input)
-        text = field.value.strip()
-        field.value = ""
-        if not text:
-            return
-        if ask:
-            self.app.ask_dna_room(text)
-        else:
-            self.app.send_dna_message(text)
-
-    def set_ask_enabled(self, enabled: bool) -> None:
-        try:
-            self.query_one("#dna-ask", Button).disabled = not enabled
-        except Exception:
-            pass
 
     def on_option_list_option_selected(
         self, event: OptionList.OptionSelected
@@ -1648,22 +1616,6 @@ class GridTuiApp(App):
         align: right middle;
     }}
 
-    #dna-composer-row {{
-        height: 3;
-        padding: 0 1;
-        background: {M_BG};
-    }}
-    #dna-composer {{
-        width: 1fr;
-        border: none;
-        background: {M_PANEL};
-        color: {M_TEXT};
-    }}
-    #dna-composer-row Button {{
-        width: 12;
-        margin-left: 1;
-    }}
-
     /* Quiet scrollbars */
     #chat, #activity, #life-feed-scroll, #life-status-scroll,
     #life-goals-scroll, #life-diary-scroll, #dna-rooms, #dna-transcript,
@@ -2030,7 +1982,6 @@ class GridTuiApp(App):
         self.refresh_life_view()
         self.refresh_dna_rooms()
         self.query_one(ToolsPane).set_read_only(False)
-        self.query_one(DnaPane).set_ask_enabled(True)
         self.query_one(ToolsPane).refresh_tools()
 
     def _initialize_host(self) -> None:
@@ -2324,14 +2275,16 @@ class GridTuiApp(App):
             self.query_one("#tabs", TabbedContent).active = f"tab-{tab_id}"
         except Exception:
             return
-        if tab_id == "chat":
-            self.query_one("#composer", Input).focus()
-        elif tab_id == "life":
+        if tab_id == "life":
             self.refresh_life_view()
         elif tab_id == "dna":
             self.refresh_dna_rooms()
         elif tab_id == "tools":
             self.query_one(ToolsPane).refresh_tools()
+        try:
+            self.query_one("#composer", Input).focus()
+        except Exception:
+            pass
 
     def action_tab_chat(self) -> None:
         self.switch_tab("chat")
@@ -2884,18 +2837,23 @@ class GridTuiApp(App):
         placeholder = self.query_one("#composer", Input)
         if pane_id == "chat":
             placeholder.placeholder = "Message GRID…"
-            placeholder.focus()
         elif pane_id == "life":
             placeholder.placeholder = (
                 "Life commands: /life start | stop | pause | resume | tick"
             )
             self.refresh_life_view()
         elif pane_id == "dna":
-            placeholder.placeholder = "DNA commands: /dna new | refresh"
+            placeholder.placeholder = (
+                "Message the room…  @grid asks GRID · @opencode wakes OpenCode"
+            )
             self.refresh_dna_rooms()
         elif pane_id == "tools":
             placeholder.placeholder = "Tools: filter in the panel · Ctrl+P palette"
             self.query_one(ToolsPane).refresh_tools()
+        try:
+            placeholder.focus()
+        except Exception:
+            pass
 
     # -- Life ------------------------------------------------------------
 
@@ -3650,6 +3608,9 @@ class GridTuiApp(App):
             return
         if not text:
             return
+        if re.search(r"@grid\b", text, re.IGNORECASE):
+            self.ask_dna_room(text)
+            return
         if self.host is not None:
             self._host_dna_send_worker(room_id, text)
             return
@@ -4247,10 +4208,23 @@ class GridTuiApp(App):
         self.update_completion("")
         if not text:
             return
-        if self._maybe_attach_path(text):
-            return
         if text.startswith("/"):
             self.handle_command(text)
+            return
+        tab = self.current_tab()
+        if tab == "dna":
+            if not self.ready:
+                self.write_activity(f"[{M_WARN}]GRID is not ready yet.[/]")
+                return
+            self.send_dna_message(text)
+            return
+        if tab != "chat":
+            self.write_activity(
+                f"[{M_WARN}]Switch to Chat or DNA to send a message, "
+                "or use a /command.[/]"
+            )
+            return
+        if self._maybe_attach_path(text):
             return
         if not self.ready:
             self.write_activity(f"[{M_WARN}]GRID is not ready yet.[/]")
@@ -4261,8 +4235,6 @@ class GridTuiApp(App):
                 "(Ctrl+P → Life: stop) before chatting."
             )
             return
-        if self.current_tab() != "chat":
-            self.switch_tab("chat")
         if self.busy:
             self.queue.append(text)
             self.write_activity(f"[{M_WARN}]Queued:[/] {text[:100]}")
@@ -5416,7 +5388,7 @@ class GridTuiApp(App):
             "  /status    model, backend, tools, queue\n"
             "  /chat      go to the Chat tab\n"
             "  /life      Life tab; /life start|stop|pause|resume|tick\n"
-            "  /dna       DNA tab; /dna new|refresh\n"
+            "  /dna       DNA tab; /dna new|refresh|propose|gap\n"
             "  /tools     Tools tab\n"
             "  /palette   command palette (Ctrl+P)\n"
             "  /new       start a new host thread (host mode)\n"
@@ -5432,6 +5404,9 @@ class GridTuiApp(App):
             "  /clear     clear chat, activity and session memory\n"
             "  /save      save memory now\n"
             "  /quit      exit\n\n"
+            f"[bold {M}]DNA room[/]\n"
+            "  Plain text posts to the open room. @grid asks GRID to reply;\n"
+            "  @opencode wakes OpenCode.\n\n"
             f"[bold {M}]Keys[/]\n"
             "  Enter       send\n"
             "  Ctrl+P      command palette\n"
