@@ -911,6 +911,37 @@ class APITestCase(unittest.TestCase):
             Tools.enabled.clear()
             Tools.enabled.update(saved_enabled)
 
+    def test_always_approval_is_remembered(self):
+        class Stream:
+            def send(self, _event):
+                return True
+
+        callback = self.server._approval_callback(Stream())
+        result = {}
+
+        def ask_once():
+            result["value"] = callback("delete_file", "C:/tmp/x", "dangerous")
+
+        thread = threading.Thread(target=ask_once, daemon=True)
+        thread.start()
+        for _ in range(100):
+            if self.server._approvals:
+                break
+            time.sleep(0.01)
+        self.assertTrue(self.server._approvals)
+        approval_id = next(iter(self.server._approvals))
+        code, payload = self.server._handle_approval(
+            approval_id, {"decision": "always"}
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(payload["decision"], "always")
+        thread.join(timeout=2)
+        self.assertEqual(result.get("value"), "yes")
+        self.assertIn("delete_file", self.server._tool_always)
+        self.assertEqual(
+            callback("delete_file", "C:/tmp/y", "dangerous"), "yes"
+        )
+
     def test_run_stream_emits_incremental_text(self):
         original = self.orch.process
 

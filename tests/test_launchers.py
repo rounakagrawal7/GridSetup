@@ -63,6 +63,13 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("grid-tui.desktop", install)
         self.assertIn("rm -f", uninstall)
 
+    def test_pyproject_exposes_commands(self):
+        text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('grid = "grid_tui:main"', text)
+        self.assertIn('grid-tui = "grid_tui:main"', text)
+        self.assertIn('grid-agent = "grid_agent:main"', text)
+        self.assertIn("py-modules", text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -471,6 +471,33 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
         await self.pilot.pause()
         self.assertNotIn("/status", log_text(self.app.query_one("#chat")))
 
+    async def test_start_and_stop_api_host(self):
+        with mock.patch("grid_api.GridAPIServer") as server_cls:
+            server = server_cls.return_value
+            server.start.return_value = True
+            server.port = 9999
+            self.app.start_api_host()
+            for _ in range(150):
+                await self.pilot.pause()
+                await asyncio.sleep(0.01)
+                if self.app.api_server is server:
+                    break
+            self.assertIs(self.app.api_server, server)
+            self.assertIn(
+                "API:9999", str(self.app.query_one("#status").render())
+            )
+            self.app.stop_api_host()
+            server.stop.assert_called_once_with()
+            self.assertIsNone(self.app.api_server)
+
+    async def test_theme_toggle(self):
+        self.app.action_toggle_theme()
+        await self.pilot.pause()
+        self.assertTrue(self.app.screen.has_class("light"))
+        self.app.action_toggle_theme()
+        await self.pilot.pause()
+        self.assertFalse(self.app.screen.has_class("light"))
+
     async def test_activity_toggle_works_on_life_tab(self):
         self.app.switch_tab("life")
         await self.pilot.pause()
@@ -846,6 +873,17 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
                 "hello from the local composer",
                 [message.get("content") for message in messages],
             )
+
+    async def test_dropped_path_becomes_attachment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "dropped.txt"
+            path.write_text("drop-marker", encoding="utf-8")
+            composer = self.app.query_one("#composer")
+            composer.value = str(path)
+            await self.pilot.press("enter")
+            await self.pilot.pause()
+            self.assertEqual(self.app.attachment_path, str(path))
+            self.assertFalse(self.app.busy)
 
     async def test_dna_attach_file_to_next_message(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1270,7 +1308,7 @@ class HostModeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 len(list(app.screen.query("#always"))), 1
             )
-            await pilot.press("a")
+            await pilot.click("#always")
             self.assertTrue(
                 await self._wait(
                     pilot,
@@ -1279,7 +1317,7 @@ class HostModeTests(unittest.IsolatedAsyncioTestCase):
                     in log_text(app.query_one("#chat")),
                 )
             )
-            self.assertEqual(host.approvals, [("apr-1", "approve")])
+            self.assertEqual(host.approvals, [("apr-1", "always")])
 
     async def test_host_model_switch(self):
         host = FakeHost()

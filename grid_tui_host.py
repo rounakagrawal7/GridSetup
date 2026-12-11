@@ -296,11 +296,17 @@ class HostClient:
 
     def approve(self, approval_id: str, decision: str) -> dict:
         approval = quote(str(approval_id), safe="")
-        decision = "approve" if str(decision).lower() in ("approve", "yes", "y") else "deny"
+        value = str(decision).lower()
+        if value in ("always", "session"):
+            value = "always"
+        elif value in ("approve", "yes", "y"):
+            value = "approve"
+        else:
+            value = "deny"
         return self._request(
             "POST",
             f"/api/v1/approvals/{approval}",
-            {"decision": decision},
+            {"decision": value},
         )
 
     # -- streaming run --------------------------------------------------

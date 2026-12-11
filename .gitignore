@@ -1,6 +1,8 @@
 __pycache__/
 .venv/
 *.duckdb
+*.egg-info/
+build/
 social_history.json
 picdata/
 moltbook_agents.json

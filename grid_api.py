@@ -481,6 +481,7 @@ class GridAPIServer:
         dna_store: Optional[DnaStore] = None,
         enable_dna_wake: bool = True,
         refs_dir: Optional[Path] = None,
+        run_lock: Optional[threading.Lock] = None,
     ):
         self.orchestrator = orchestrator
         self.config = config or {}
@@ -490,6 +491,7 @@ class GridAPIServer:
         self.port = int(port)
         self.threads = thread_store or ThreadStore()
         self.dna = dna_store or DnaStore()
+        self.run_lock = run_lock
         dna_cfg = self.config.get("dna") if isinstance(self.config, dict) else {}
         dna_cfg = dna_cfg if isinstance(dna_cfg, dict) else {}
         self.dna_wake_enabled = bool(enable_dna_wake) and bool(dna_cfg.get("wake", True))
@@ -538,6 +540,7 @@ class GridAPIServer:
         self._thread = None
         self._approvals_lock = threading.Lock()
         self._approvals: Dict[str, Dict[str, Any]] = {}
+        self._tool_always: set[str] = set()
         self._dna_asks: set = set()
         self._dna_ask_lock = threading.Lock()
         self._dna_chat_lock = threading.Lock()
@@ -2856,6 +2859,9 @@ class GridAPIServer:
 
     def _approval_callback(self, stream: SSEStream):
         def ask(tool_name: str, tool_input: str, risk: str) -> str:
+            with self._approvals_lock:
+                if tool_name.strip().lower() in self._tool_always:
+                    return "yes"
             approval_id = f"apr_{uuid.uuid4().hex[:12]}"
             waiter = threading.Event()
             with self._approvals_lock:
@@ -2863,6 +2869,7 @@ class GridAPIServer:
                     "event": waiter,
                     "decision": "",
                     "created": time.time(),
+                    "tool": tool_name,
                 }
             self._audit(f"ask {approval_id} {tool_name} {risk}")
             stream.send(
@@ -3056,9 +3063,15 @@ class GridAPIServer:
                 _send_delta(text)
                 stream_buffer = ""
 
-            assistant_text = self.orchestrator.process(
-                prompt, stream=True, stream_cb=_stream_cb
-            ) or ""
+            if self.run_lock is None:
+                assistant_text = self.orchestrator.process(
+                    prompt, stream=True, stream_cb=_stream_cb
+                ) or ""
+            else:
+                with self.run_lock:
+                    assistant_text = self.orchestrator.process(
+                        prompt, stream=True, stream_cb=_stream_cb
+                    ) or ""
             if not isinstance(assistant_text, str):
                 assistant_text = str(assistant_text)
             display_text = assistant_text
@@ -3163,13 +3176,19 @@ class GridAPIServer:
 
     def _handle_approval(self, approval_id: str, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
         decision = str(body.get("decision") or "").strip().lower()
-        if decision not in {"approve", "deny"}:
-            return 400, {"ok": False, "error": "decision must be approve or deny"}
+        if decision not in {"approve", "deny", "always"}:
+            return 400, {"ok": False, "error": "decision must be approve, deny or always"}
         with self._approvals_lock:
             record = self._approvals.get(approval_id)
             if record is None:
                 return 404, {"ok": False, "error": "approval not found"}
-            record["decision"] = decision
+            if decision == "always":
+                tool = str(record.get("tool") or "").strip().lower()
+                if tool:
+                    self._tool_always.add(tool)
+                record["decision"] = "approve"
+            else:
+                record["decision"] = decision
             record["event"].set()
         self._audit(f"decision {approval_id} {decision}")
         return 200, {"ok": True, "approvalId": approval_id, "decision": decision}

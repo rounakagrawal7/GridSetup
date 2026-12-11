@@ -1,0 +1,66 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "grid-agent"
+version = "3.0.0"
+description = "GRID local-first AI agent, Life, DNA and terminal workspace"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "rich>=13.0",
+    "prompt-toolkit>=3.0",
+    "PyYAML>=6.0",
+    "textual>=8.0",
+    "requests>=2.28",
+    "duckdb>=0.8",
+    "openai>=1.0",
+    "ollama>=0.4",
+]
+
+[project.scripts]
+grid = "grid_tui:main"
+grid-tui = "grid_tui:main"
+grid-agent = "grid_agent:main"
+
+[tool.setuptools]
+py-modules = [
+    "dna_cli",
+    "grid_agent",
+    "grid_agent_social",
+    "grid_api",
+    "grid_awake",
+    "grid_context",
+    "grid_ctf",
+    "grid_db",
+    "grid_dna",
+    "grid_dna_skills",
+    "grid_docs",
+    "grid_flight",
+    "grid_game",
+    "grid_google",
+    "grid_life",
+    "grid_mcp",
+    "grid_mcp_server",
+    "grid_micro",
+    "grid_optional",
+    "grid_osint",
+    "grid_pb",
+    "grid_permissions",
+    "grid_radio",
+    "grid_rea",
+    "grid_resident",
+    "grid_satellite",
+    "grid_sheets",
+    "grid_skill_portability",
+    "grid_skilldocs",
+    "grid_skills",
+    "grid_subcommands",
+    "grid_tray",
+    "grid_tui",
+    "grid_tui_host",
+    "grid_ui",
+    "grid_vision",
+    "skill_cli",
+]

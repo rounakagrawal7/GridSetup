@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import atexit
 import io
+import json
 import re
 import subprocess
 import sys
@@ -1678,12 +1679,134 @@ class GridTuiApp(App):
     #palette-options:focus {{
         background-tint: {M_BG} 0%;
     }}
+
+    /* Light theme overrides, toggled with Ctrl+T */
+    Screen.light {{
+        background: #F6F8FA;
+        color: #1F2328;
+    }}
+    Screen.light #status {{
+        background: #EAEEF2;
+        color: #57606A;
+    }}
+    Screen.light Tabs {{
+        background: #F6F8FA;
+        color: #8C959F;
+        border-bottom: solid #D0D7DE;
+    }}
+    Screen.light Tab {{
+        color: #57606A;
+    }}
+    Screen.light Tab:hover {{
+        color: #1F2328;
+        background: #EAEEF2;
+    }}
+    Screen.light Tab.-active {{
+        color: #116329;
+        background: #FFFFFF;
+    }}
+    Screen.light TabPane {{
+        background: #F6F8FA;
+    }}
+    Screen.light #chat {{
+        background: #FFFFFF;
+        color: #1F2328;
+    }}
+    Screen.light #live {{
+        background: #EAEEF2;
+        color: #1F2328;
+        border-top: solid #D0D7DE;
+    }}
+    Screen.light #activity {{
+        background: #EAEEF2;
+        color: #57606A;
+        border-left: solid #D0D7DE;
+    }}
+    Screen.light #composer {{
+        background: #EAEEF2;
+        color: #1F2328;
+    }}
+    Screen.light #composer:focus {{
+        background: #FFFFFF;
+    }}
+    Screen.light Footer {{
+        background: #F6F8FA;
+        color: #57606A;
+    }}
+    Screen.light Button {{
+        background: #EAEEF2;
+        color: #1F2328;
+    }}
+    Screen.light Button:hover, Screen.light Button:focus {{
+        background: #D0D7DE;
+        color: #1F2328;
+    }}
+    Screen.light OptionList {{
+        background: #FFFFFF;
+    }}
+    Screen.light OptionList > .option-list--option-highlighted {{
+        background: #DDE7F0;
+        color: #0550AE;
+    }}
+    Screen.light OptionList > .option-list--option-hover {{
+        background: #EAEEF2;
+        color: #1F2328;
+    }}
+    Screen.light #life-summary {{
+        color: #0969DA;
+        background: #F6F8FA;
+    }}
+    Screen.light #life-feed-scroll, Screen.light #life-status-scroll,
+    Screen.light #life-goals-scroll, Screen.light #life-diary-scroll {{
+        background: #FFFFFF;
+    }}
+    Screen.light #dna-rooms, Screen.light #dna-transcript,
+    Screen.light #dna-proposals, Screen.light #tool-list,
+    Screen.light #tool-detail, Screen.light #viewer-log,
+    Screen.light #palette-options {{
+        background: #FFFFFF;
+    }}
+    Screen.light #dna-room-title {{
+        color: #8250DF;
+    }}
+    Screen.light #dna-proposals-panel {{
+        background: #F6F8FA;
+        border-top: solid #D0D7DE;
+    }}
+    Screen.light #tool-filter {{
+        background: #FFFFFF;
+        color: #1F2328;
+    }}
+    Screen.light #approval-dialog, Screen.light #prompt-dialog,
+    Screen.light #confirm-dialog, Screen.light #palette-dialog,
+    Screen.light #gap-dialog, Screen.light #viewer-dialog {{
+        background: #FFFFFF;
+        border: solid #D0D7DE;
+    }}
+    Screen.light #approval-title, Screen.light #prompt-title,
+    Screen.light #confirm-title, Screen.light #palette-title,
+    Screen.light #gap-title, Screen.light #viewer-title {{
+        color: #1F2328;
+    }}
+    Screen.light #approval-body, Screen.light #confirm-body {{
+        color: #1F2328;
+    }}
+    Screen.light Input {{
+        background: #FFFFFF;
+        color: #1F2328;
+    }}
+    Screen.light #prompt-input, Screen.light #palette-input,
+    Screen.light #gap-dialog Input {{
+        background: #F6F8FA;
+        color: #1F2328;
+    }}
     """
     BINDINGS = [
         Binding("ctrl+p", "palette", "Palette"),
         Binding("ctrl+b", "toggle_activity", "Activity"),
         Binding("ctrl+c", "cancel_or_quit", "Cancel"),
         Binding("ctrl+shift+c", "copy_selection", "Copy", show=False),
+        Binding("ctrl+t", "toggle_theme", "Theme", show=False),
         Binding("f1", "help", "Help"),
         Binding("ctrl+1", "tab_chat", "Chat", show=False),
         Binding("ctrl+2", "tab_life", "Life", show=False),
@@ -1706,6 +1829,12 @@ class GridTuiApp(App):
         self.host_run_error = ""
         self.host_stats: dict = {}
         self.host_always: set[str] = set()
+        self.light_theme = False
+        self.run_lock = threading.Lock()
+        self.api_server = None
+        self.dna_waker = None
+        self._tool_calls: dict[str, dict] = {}
+        self.agent_module = None
         self.activity_visible = False
         self.activity_buffer: deque[str] = deque(maxlen=500)
         self.last_prompt = ""
@@ -1745,6 +1874,7 @@ class GridTuiApp(App):
         self.dna_decision_busy = False
         self.dna_polling = False
         self.dna_last_message_id = 0
+        self.dna_list_polled_at = 0.0
         # Do not shadow Textual's App.console property; that console renders
         # the app itself. Tool output goes through a separate Rich-compatible
         # shim that forwards into the activity pane.
@@ -1818,6 +1948,7 @@ class GridTuiApp(App):
             from grid_skilldocs import SkillDocManager
 
             cfg = load_config()
+            self.agent_module = grid_agent
             grid_agent.console = self.tool_console
             self.backend = choose_backend(non_interactive=True)
             self.memory = Memory(MEMORY_FILE)
@@ -1835,6 +1966,7 @@ class GridTuiApp(App):
             Tools.skills.register_all()
             Tools.skilldocs = SkillDocManager()
             self.dna_store = DnaStore()
+            self._init_dna_waker(cfg)
             try:
                 Tools.mcp = MCPManager(cfg.get("mcp_servers") or {})
                 atexit.register(Tools.mcp.close_all)
@@ -1952,7 +2084,7 @@ class GridTuiApp(App):
             pass
 
     def write_activity(self, text: Any) -> None:
-        self.activity_buffer.append(str(text))
+        self.activity_buffer.append(text)
         if not self.activity_visible:
             return
         try:
@@ -1965,7 +2097,10 @@ class GridTuiApp(App):
             pass
 
     def post_activity(self, text: str, reveal: bool = False) -> None:
-        if not text:
+        self.post_renderable(text, reveal=reveal)
+
+    def post_renderable(self, renderable: Any, reveal: bool = False) -> None:
+        if renderable is None:
             return
         if reveal:
             try:
@@ -1973,9 +2108,9 @@ class GridTuiApp(App):
             except RuntimeError:
                 self._show_activity()
         try:
-            self.call_from_thread(self.write_activity, text)
+            self.call_from_thread(self.write_activity, renderable)
         except RuntimeError:
-            self.write_activity(text)
+            self.write_activity(renderable)
 
     def _show_activity(self) -> None:
         if not self.activity_visible:
@@ -1992,10 +2127,107 @@ class GridTuiApp(App):
                     try:
                         activity.write(item)
                     except Exception:
-                        activity.write(Text(item))
+                        activity.write(Text(str(item)))
                 activity.scroll_end(animate=False)
         except Exception:
             pass
+
+    def _tool_event(self, event: dict) -> None:
+        kind = str(event.get("type") or "")
+        call_id = str(event.get("toolCallId") or "")
+        if kind == "TOOL_CALL_START" and call_id:
+            name = str(event.get("toolCallName") or "tool")
+            self._tool_calls[call_id] = {"name": name, "input": ""}
+            self.post_activity(
+                f"[{M_BLUE}]Tool[/] {escape(name)}", reveal=True
+            )
+        elif kind == "TOOL_CALL_ARGS" and call_id in self._tool_calls:
+            delta = str(event.get("delta") or "")
+            try:
+                parsed = json.loads(delta)
+            except Exception:
+                parsed = None
+            if isinstance(parsed, dict) and "input" in parsed:
+                self._tool_calls[call_id]["input"] = str(parsed.get("input") or "")
+            else:
+                self._tool_calls[call_id]["input"] += delta
+        elif kind == "TOOL_CALL_RESULT" and call_id:
+            record = self._tool_calls.pop(call_id, {"name": "tool", "input": ""})
+            self._tool_card(
+                str(record.get("name") or "tool"),
+                str(record.get("input") or ""),
+                str(event.get("content") or ""),
+            )
+        elif kind == "CUSTOM" and event.get("name") == "grid.ui":
+            value = event.get("value")
+            if isinstance(value, dict):
+                self._artifact_card(value)
+
+    def _tool_card(self, name: str, tool_input: str, result: str) -> None:
+        risk = classify_tool(name)
+        colors = {
+            "read": M_BLUE,
+            "sensitive": M_PURPLE,
+            "local_write": M_WARN,
+            "external": M_CYAN,
+            "hardware": M_CYAN,
+            "dangerous": M_ERROR,
+            "confirm": M_WARN,
+        }
+        body = Text()
+        if tool_input:
+            body.append("Input\n", style=f"bold {M_MUTED}")
+            body.append(tool_input[:400] + "\n\n", style=M_TEXT)
+        body.append("Result\n", style=f"bold {M_MUTED}")
+        body.append((result[:1800] or "(empty)"), style=M_TEXT)
+        panel = Panel(
+            body,
+            title=f"{name} · {RISK_LABELS.get(risk, risk)}",
+            border_style=colors.get(risk, M_BORDER),
+            padding=(0, 1),
+        )
+        self.post_renderable(panel, reveal=True)
+
+    def _artifact_card(self, value: dict) -> None:
+        path = Path(str(value.get("artifactPath") or ""))
+        kind = str(value.get("artifactKind") or "artifact")
+        body = Text()
+        body.append(f"{path}\n", style=f"bold {M_TEXT}")
+        body.append(f"Kind: {kind}\n", style=M_PURPLE)
+        try:
+            size = path.stat().st_size
+            body.append(f"Size: {size} bytes\n", style=M_MUTED)
+        except OSError:
+            pass
+        suffix = path.suffix.lower()
+        if suffix in (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"):
+            try:
+                from PIL import Image
+
+                with Image.open(path) as image:
+                    body.append(
+                        f"Image: {image.width}x{image.height} {image.format}\n",
+                        style=M_MUTED,
+                    )
+            except Exception:
+                pass
+        elif path.is_file():
+            try:
+                preview = path.read_text(
+                    encoding="utf-8", errors="replace"
+                )[:800]
+                body.append("\n" + preview, style=M_TEXT)
+            except OSError:
+                pass
+        self.post_renderable(
+            Panel(
+                body,
+                title="Artifact preview",
+                border_style=M_PURPLE,
+                padding=(0, 1),
+            ),
+            reveal=True,
+        )
 
     def set_status(self, text: Any) -> None:
         try:
@@ -2049,6 +2281,11 @@ class GridTuiApp(App):
             line.append(f"{tools} tools", style=M_MUTED)
             line.append(separator, style=M_BORDER)
             line.append(f"{tokens} tok", style=M_MUTED)
+            if self.api_server is not None:
+                line.append(separator, style=M_BORDER)
+                line.append(
+                    f"API:{self.api_server.port}", style=M_CYAN
+                )
         line.append(separator, style=M_BORDER)
         if "running" in life or "ready" in life:
             life_style = M
@@ -2132,6 +2369,9 @@ class GridTuiApp(App):
             ("tools-refresh", "Tools: refresh", "tools registry"),
             ("model-list", "Model: list installed", "model switch ollama"),
             ("provider-pick", "Provider: change", "provider switch openai ollama lm studio openrouter"),
+            ("host-start", "Host: start API server", "host api server start remote"),
+            ("host-stop", "Host: stop API server", "host api server stop"),
+            ("host-status", "Host: API server status", "host api server status"),
             ("copy-last", "Copy last response", "copy clipboard answer"),
             ("copy-prompt", "Copy last prompt", "copy clipboard question"),
             ("attach-file", "Attach a file to the next message", "attach file path"),
@@ -2140,6 +2380,7 @@ class GridTuiApp(App):
             ("threads-resume", "Host: resume thread…", "threads sessions resume"),
             ("status", "Show status", "status info tokens model"),
             ("help", "Show help", "help keys commands"),
+            ("theme-toggle", "Toggle light / dark theme", "theme light dark"),
             ("clear", "Clear chat and memory", "clear reset"),
             ("save", "Save memory", "save memory"),
             ("quit", "Quit GRID", "quit exit close"),
@@ -2152,6 +2393,51 @@ class GridTuiApp(App):
         self._set_activity_visible(not self.activity_visible)
         try:
             self.query_one("#composer", Input).focus()
+        except Exception:
+            pass
+
+    def action_toggle_theme(self) -> None:
+        global M, M_BRIGHT, M_DIM, M_MUTED, M_TEXT
+        global M_BLUE, M_PURPLE, M_CYAN, M_WARN, M_ERROR
+        global M_BG, M_PANEL, M_SURFACE, M_BORDER
+        self.light_theme = not self.light_theme
+        try:
+            self.screen.set_class(self.light_theme, "light")
+        except Exception:
+            pass
+        if self.light_theme:
+            M = "#1A7F37"
+            M_BRIGHT = "#116329"
+            M_DIM = "#57606A"
+            M_MUTED = "#8C959F"
+            M_TEXT = "#1F2328"
+            M_BLUE = "#0969DA"
+            M_PURPLE = "#8250DF"
+            M_CYAN = "#1B7C83"
+            M_WARN = "#9A6700"
+            M_ERROR = "#CF222E"
+            M_BG = "#F6F8FA"
+            M_PANEL = "#EAEEF2"
+            M_SURFACE = "#FFFFFF"
+            M_BORDER = "#D0D7DE"
+        else:
+            M = "#3FB950"
+            M_BRIGHT = "#7EE787"
+            M_DIM = "#8B949E"
+            M_MUTED = "#6E7681"
+            M_TEXT = "#E6EDF3"
+            M_BLUE = "#58A6FF"
+            M_PURPLE = "#BC8CFF"
+            M_CYAN = "#39C5CF"
+            M_WARN = "#D29922"
+            M_ERROR = "#F85149"
+            M_BG = "#0D1117"
+            M_PANEL = "#161B22"
+            M_SURFACE = "#1C2128"
+            M_BORDER = "#30363D"
+        self.refresh_status()
+        try:
+            self.notify("Light theme" if self.light_theme else "Dark theme")
         except Exception:
             pass
 
@@ -2217,6 +2503,19 @@ class GridTuiApp(App):
             PromptScreen("Attach a file", "Full path to a text or image file"),
             lambda value: self.attach_file(value) if value else None,
         )
+
+    def _maybe_attach_path(self, text: str) -> bool:
+        value = str(text or "").strip().strip('"').strip("'")
+        if not value:
+            return False
+        try:
+            candidate = Path(value).expanduser()
+            if candidate.is_file():
+                self.attach_file(str(candidate))
+                return True
+        except OSError:
+            return False
+        return False
 
     def attach_file(self, path: Optional[str]) -> None:
         value = str(path or "").strip().strip('"')
@@ -2298,6 +2597,9 @@ class GridTuiApp(App):
             "tools-refresh": self.query_one(ToolsPane).refresh_tools,
             "model-list": lambda: self.switch_model(""),
             "provider-pick": self.open_provider_picker,
+            "host-start": self.start_api_host,
+            "host-stop": self.stop_api_host,
+            "host-status": self.show_api_status,
             "copy-last": lambda: self.copy_last("answer"),
             "copy-prompt": lambda: self.copy_last("prompt"),
             "attach-file": self.prompt_attach_file,
@@ -2306,6 +2608,7 @@ class GridTuiApp(App):
             "threads-resume": self.prompt_resume_thread,
             "status": lambda: self.handle_command("/status"),
             "help": self.action_help,
+            "theme-toggle": self.action_toggle_theme,
             "clear": self.clear_session,
             "save": self.handle_command("/save"),
             "quit": self.exit,
@@ -2313,6 +2616,121 @@ class GridTuiApp(App):
         action_fn = mapping.get(action)
         if action_fn is not None:
             action_fn()
+
+    # -- host API server ------------------------------------------------
+
+    def start_api_host(self) -> None:
+        if self.host is not None:
+            self.write_activity(
+                f"[{M_WARN}]This TUI is already a host client; start the host on its own.[/]"
+            )
+            return
+        if self.api_server is not None:
+            self.write_activity(f"[{M_DIM}]API server is already running.[/]")
+            return
+        if self._life_running():
+            self.write_activity(
+                f"[{M_WARN}]Stop Life before starting the API server.[/]"
+            )
+            return
+        self.write_activity(f"[{M_DIM}]Starting API server…[/]")
+        self._start_api_worker()
+
+    def _build_api_server(self, cfg: dict):
+        from grid_api import (
+            DEFAULT_THREAD_FILE,
+            DEFAULT_TOKEN_FILE,
+            GridAPIServer,
+            ThreadStore,
+            ensure_token,
+        )
+
+        api_cfg = cfg.get("api") or {}
+        host = str(api_cfg.get("host") or "127.0.0.1")
+        port = int(api_cfg.get("port") or 8771)
+        token_path = Path(api_cfg.get("token_file") or DEFAULT_TOKEN_FILE)
+        thread_path = Path(api_cfg.get("threads_file") or DEFAULT_THREAD_FILE)
+        self._api_token_path = str(token_path)
+        self._api_bind = f"{host}:{port}"
+        return GridAPIServer(
+            self.orchestrator,
+            config=cfg,
+            token=ensure_token(token_path),
+            host=host,
+            port=port,
+            thread_store=ThreadStore(thread_path),
+            dna_store=self.dna_store,
+            enable_dna_wake=True,
+            run_lock=self.run_lock,
+        )
+
+    def _init_dna_waker(self, cfg: dict) -> None:
+        """Register the DNA wake listener without opening the HTTP port."""
+        try:
+            self.dna_waker = self._build_api_server(cfg)
+        except Exception:
+            self.dna_waker = None
+
+    @work(thread=True, group="host-api")
+    def _start_api_worker(self) -> None:
+        try:
+            from grid_agent import load_config
+
+            cfg = load_config()
+            server = self.dna_waker or self._build_api_server(cfg)
+            if not server.start():
+                raise RuntimeError(
+                    f"could not bind {getattr(self, '_api_bind', 'the API port')}"
+                )
+            self.api_server = server
+            try:
+                self.call_from_thread(
+                    self._api_started,
+                    server.port,
+                    getattr(self, "_api_token_path", "run/api_token"),
+                )
+            except RuntimeError:
+                pass
+        except Exception as exc:
+            try:
+                self.call_from_thread(self._api_failed, str(exc))
+            except RuntimeError:
+                pass
+
+    def _api_started(self, port: int, token_path: str) -> None:
+        self.write_chat(
+            f"\n[{M_BRIGHT}]GRID API started[/] on "
+            f"http://127.0.0.1:{port}/api/v1\n"
+            f"[{M_DIM}]Desktop/Android can connect; token: {token_path}[/]\n"
+        )
+        self.refresh_status()
+
+    def _api_failed(self, message: str) -> None:
+        self.api_server = None
+        self.write_chat(f"\n[{M_ERROR}]API server failed:[/] {message}\n")
+        self.refresh_status()
+
+    def stop_api_host(self) -> None:
+        server = self.api_server
+        if server is None:
+            self.write_activity(f"[{M_DIM}]API server is not running.[/]")
+            return
+        try:
+            server.stop()
+        except Exception as exc:
+            self.write_activity(f"[{M_ERROR}]API stop:[/] {exc}")
+        self.api_server = None
+        self.write_chat(f"\n[{M_DIM}]GRID API stopped.[/]\n")
+        self.refresh_status()
+
+    def show_api_status(self) -> None:
+        if self.api_server is None:
+            self.write_chat(f"[{M_DIM}]API server: stopped.[/]\n")
+        else:
+            self.write_chat(
+                f"[{M_DIM}]API server:[/] http://127.0.0.1:"
+                f"{self.api_server.port}/api/v1\n"
+            )
 
     # -- slash completion -----------------------------------------------
 
@@ -2432,6 +2850,10 @@ class GridTuiApp(App):
             return
         if self.current_tab() == "dna":
             self._poll_dna_room()
+            now = time.monotonic()
+            if now - self.dna_list_polled_at >= 10:
+                self.dna_list_polled_at = now
+                self._poll_dna_room_list()
         if self.current_tab() == "life" or self._life_running():
             self.refresh_life_view()
         else:
@@ -2623,6 +3045,11 @@ class GridTuiApp(App):
         if self.dna_decision_busy:
             self.write_activity(f"[{M_WARN}]Wait for the DNA decision to finish.[/]")
             return
+        if self.api_server is not None:
+            self.write_activity(
+                f"[{M_WARN}]Stop the API server before starting Life here.[/]"
+            )
+            return
         if self._life_running():
             self.write_activity(f"[{M_DIM}]Life is already running.[/]")
             return
@@ -2805,7 +3232,8 @@ class GridTuiApp(App):
     @work(thread=True, group="life-tick")
     def _tick_life_worker(self) -> None:
         try:
-            result = self.tools.life.tick(manual=True, work_goals=True)
+            with self.run_lock:
+                result = self.tools.life.tick(manual=True, work_goals=True)
             summary = str(result.get("summary") or "Heartbeat complete.")
             detail = str(result.get("detail") or "").strip()
             self.post_life(summary)
@@ -3158,10 +3586,13 @@ class GridTuiApp(App):
             self.write_activity(f"[{M_ERROR}]DNA send:[/] {exc}")
             return
         if re.search(r"@?opencode\b", text, re.IGNORECASE):
-            self.write_activity(
-                f"[{M_DIM}]OpenCode wake requires host mode "
-                "(`grid_agent.py --api` + `grid --connect`).[/]"
-            )
+            if self.dna_waker is None:
+                self.write_activity(
+                    f"[{M_WARN}]OpenCode wake is unavailable. "
+                    "Start it with /host start or use host mode.[/]"
+                )
+            else:
+                self.write_activity(f"[{M_DIM}]OpenCode wake requested.[/]")
         self.open_dna_room(room_id)
 
     @work(thread=True, group="host-dna-send")
@@ -3251,6 +3682,47 @@ class GridTuiApp(App):
             self._host_sync_proposals()
         else:
             self.refresh_dna_proposals()
+
+    def _poll_dna_room_list(self) -> None:
+        self._dna_room_list_worker()
+
+    @work(thread=True, group="dna-room-list")
+    def _dna_room_list_worker(self) -> None:
+        try:
+            if self.host is not None:
+                payload = self.host.dna_rooms()
+                rooms = list(payload.get("rooms") or [])
+            else:
+                store = self._ensure_dna_store()
+                rooms = store.list_rooms(include_archived=False) if store else []
+        except Exception:
+            return
+        try:
+            self.call_from_thread(self._dna_room_list_ready, rooms)
+        except RuntimeError:
+            pass
+
+    def _dna_room_list_ready(self, rooms: list[dict]) -> None:
+        try:
+            pane = self.query_one(DnaPane)
+        except Exception:
+            return
+        self.dna_rooms = rooms
+        self.dna_label = f"{len(rooms)} rooms"
+        options = [
+            (
+                str(room.get("id") or ""),
+                f"[{_status_color(room.get('status'))}]"
+                f"{escape(room.get('status') or 'idle')}[/] · "
+                f"{escape((room.get('title') or 'room')[:22])}",
+            )
+            for room in rooms
+        ]
+        selected = self.dna_room_id
+        if not any(room_id == selected for room_id, _label in options):
+            selected = ""
+        pane.set_rooms(options, selected)
+        self.refresh_status()
 
     def new_dna_room(self) -> None:
         default = f"DNA room {datetime.now().strftime('%Y-%m-%d %H:%M')}"
@@ -3663,7 +4135,7 @@ class GridTuiApp(App):
             pass
 
     def _tool_finished(self, name: str, result: str) -> None:
-        self.post_activity(f"[{M_DIM}]↳ {name}[/]", reveal=True)
+        self._tool_card(name, "", result)
         try:
             self.query_one(ToolsPane).show_result(f"{name}\n\n{result}")
         except Exception:
@@ -3677,6 +4149,8 @@ class GridTuiApp(App):
         self.query_one("#composer", Input).value = ""
         self.update_completion("")
         if not text:
+            return
+        if self._maybe_attach_path(text):
             return
         if text.startswith("/"):
             self.handle_command(text)
@@ -3752,6 +4226,14 @@ class GridTuiApp(App):
                 self.attach_file(value)
             else:
                 self.prompt_attach_file()
+        elif name == "/host":
+            sub = command[len("/host"):].strip().lower()
+            if sub == "start":
+                self.start_api_host()
+            elif sub == "stop":
+                self.stop_api_host()
+            else:
+                self.show_api_status()
         elif name == "/cancel":
             if self.busy and self.host is not None:
                 try:
@@ -4272,15 +4754,8 @@ class GridTuiApp(App):
         kind = str(event.get("type") or "")
         if kind == "TEXT_MESSAGE_CONTENT":
             self._stream_chunk(str(event.get("delta") or ""))
-        elif kind == "TOOL_CALL_START":
-            name = str(event.get("toolCallName") or "tool")
-            self.post_activity(f"[{M_BLUE}]Tool:[/] {escape(name)}", reveal=True)
-        elif kind == "TOOL_CALL_RESULT":
-            content = str(event.get("content") or "").strip()
-            if content:
-                self.post_activity(
-                    f"[{M_DIM}]Result:[/] {escape(content[:600])}", reveal=True
-                )
+        elif kind.startswith("TOOL_CALL_"):
+            self._tool_event(event)
         elif kind == "CUSTOM":
             name = str(event.get("name") or "")
             value = event.get("value") or {}
@@ -4289,9 +4764,7 @@ class GridTuiApp(App):
             elif name == "grid.stats" and isinstance(value, dict):
                 self._host_stats(value)
             elif name == "grid.ui" and isinstance(value, dict):
-                path = str(value.get("artifactPath") or "")
-                if path:
-                    self.post_activity(f"[{M_DIM}]Artifact:[/] {escape(path)}")
+                self._tool_event(event)
         elif kind == "RUN_ERROR":
             self.host_run_error = str(event.get("message") or "host run failed")
 
@@ -4344,7 +4817,9 @@ class GridTuiApp(App):
             return
         if result["value"] == "a":
             self.host_always.add(tool)
-        decision = "approve" if result["value"] in ("y", "a") else "deny"
+            decision = "always"
+        else:
+            decision = "approve" if result["value"] == "y" else "deny"
         try:
             self.host.approve(approval_id, decision)
         except Exception as exc:
@@ -4511,12 +4986,19 @@ class GridTuiApp(App):
             if self.chat_cancel_token is not None:
                 self.chat_cancel_token.reset()
             logs = TuiStepLog(self)
-            answer = self.orchestrator.process(
-                prompt,
-                stream=True,
-                step_logs=logs,
-                stream_cb=self._stream_chunk,
-            )
+            if self.agent_module is not None:
+                self.agent_module.set_event_sink(self._tool_event)
+            try:
+                with self.run_lock:
+                    answer = self.orchestrator.process(
+                        prompt,
+                        stream=True,
+                        step_logs=logs,
+                        stream_cb=self._stream_chunk,
+                    )
+            finally:
+                if self.agent_module is not None:
+                    self.agent_module.set_event_sink(None)
             self._after_turn(prompt, answer)
         except Exception as exc:
             answer = f"[TUI error] {exc}"
@@ -4630,6 +5112,12 @@ class GridTuiApp(App):
         self.write_chat(f"[{M_DIM}]Conversation cleared.[/]\n")
 
     def on_unmount(self) -> None:
+        if self.api_server is not None:
+            try:
+                self.api_server.stop()
+            except Exception:
+                pass
+            self.api_server = None
         if self.host is not None:
             try:
                 self.host.cancel()
@@ -4720,6 +5208,7 @@ class GridTuiApp(App):
             "  /provider  change provider (Ollama, LM Studio, OpenRouter, OpenAI)\n"
             "  /copy      copy the last response; /copy prompt copies your question\n"
             "  /attach    attach a text or image file to the next message\n"
+            "  /host      start|stop|status the local API server\n"
             "  /model     list models; /model <name> switches\n"
             "  /cancel    cancel the current run\n"
             "  /clear     clear chat, activity and session memory\n"
@@ -4731,6 +5220,7 @@ class GridTuiApp(App):
             "  Ctrl+1..4   Chat / Life / DNA / Tools\n"
             "  Ctrl+C      cancel a run, stop Life, or quit when idle\n"
             "  Ctrl+L      clear chat and activity\n"
+            "  Ctrl+T      toggle light / dark theme\n"
             "  Tab / →     complete slash commands and subcommands\n"
             "  F1          help\n"
             "\n"

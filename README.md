@@ -313,6 +313,7 @@ The status bar shows the model, backend, tool count, tokens, Life state, DNA roo
 | `Ctrl+1..4` | Chat / Life / DNA / Tools |
 | `Ctrl+C` | Cancel a chat run, stop Life, or quit when idle |
 | `Ctrl+L` | Clear chat and activity |
+| `Ctrl+T` | Toggle light / dark theme |
 | `F1` | Help |
 | `/chat` | Go to the Chat tab |
 | `/life` | Life tab; `/life start\|stop\|pause\|resume\|tick` |
@@ -327,6 +328,7 @@ The status bar shows the model, backend, tool count, tokens, Life state, DNA roo
 | `/provider` | Change provider: Ollama, LM Studio, OpenRouter or OpenAI |
 | `/copy` | Copy the last response; `/copy prompt` copies your question |
 | `/attach` | Attach a text or image file to the next message |
+| `/host` | Start, stop or inspect the in-process API server |
 | `/status` | Model, backend, tools, turns, queue |
 | `/cancel` | Cancel the current chat run |
 | `/clear` | Clear chat, activity and session memory |
@@ -341,7 +343,9 @@ The status bar shows the model, backend, tool count, tokens, Life state, DNA roo
 
 **DNA decisions:** the DNA tab reads rooms directly and lists proposals from `refs/dna/staging`. Approve applies a staged Level 2 skill, runs verification and records a genome generation — the same path as the desktop/API approval.
 
-**DNA messages:** the DNA tab has its own composer. **Send** posts a user message; mention `@opencode` to wake OpenCode when connected to a host. **Ask GRID** asks GRID to reply in the room. Ctrl+P also has **DNA: propose a skill** and **DNA: post a capability gap** forms. In host mode replies and proposals arrive automatically by polling; in local mode messages still work, but OpenCode wake, Ask GRID and proposal forms need the `--api` host.
+**DNA messages:** the DNA tab has its own composer. **Send** posts a user message; mention `@opencode` to wake OpenCode. **Ask GRID** asks the host to reply in the room. Ctrl+P also has **DNA: propose a skill** and **DNA: post a capability gap** forms. In host mode replies and proposals arrive automatically by polling; in local mode the same polling works, and the in-process DNA wake listener lets `@opencode` wake OpenCode without starting the network server. Ask GRID and the proposal forms require host mode. Use **View diff** in Proposals for the unified diff.
+
+**Background rooms:** while the DNA tab is open, the room list refreshes every 10 seconds so non-open rooms update their statuses; the open room's transcript polls every 2 seconds. Messages and proposals are colour-coded by status.
 
 #### Host mode (shared sessions)
 
@@ -357,7 +361,9 @@ The TUI can attach to a running host instead of opening the database. Start the 
 
 `--connect` defaults to `http://127.0.0.1:8771` and reads the token from `run/api_token`. Use `--connect http://host:8771 --token <token>` for another machine, or set `GRID_API_TOKEN`. The TUI then shares threads with the desktop and Android clients: `/threads` lists them, `/thread <id>` replays one, `/new` starts another, and **Host: pick a thread** opens a searchable picker. `Life`, `DNA`, model switching and approvals go through the host API.
 
-Host mode now runs tools too: read-only tools run directly, while other tools ask for confirmation first and then use `POST /api/v1/tools/run`. Host runs also stream token deltas; tool and step events stay live.
+Host mode now runs tools too: read-only tools run directly, while other tools ask for confirmation first and then use `POST /api/v1/tools/run`. Host runs also stream token deltas; tool and step events stay live. **Ctrl+T** toggles the light theme, and tool results/artifacts render as compact cards in the activity rail.
+
+The local TUI can also serve clients without a separate process: **Ctrl+P → Host: start API server** (or `/host start`) starts the same API in-process on the configured port. `/host stop` shuts it down. A shared run lock keeps local chat and remote runs from interleaving. If Life is running locally, stop Life before starting the API server.
 
 The local TUI still works without `--connect` and owns the database as before.
 
@@ -403,6 +409,15 @@ On Linux/macOS:
 ```
 
 The Unix installer links `grid` and `grid-tui` into `~/.local/bin` and adds a desktop entry.
+
+For a Python environment, GRID also supports an editable pip install from the clone:
+
+```powershell
+.\.venv\Scripts\pip.exe install -e .
+.\.venv\Scripts\grid.exe
+```
+
+This installs the `grid`, `grid-tui` and `grid-agent` commands into that environment. It is an editable install so GRID keeps using the clone's `config.json`, `refs/` and `run/` data. A publishable wheel/standalone executable is not provided yet because GRID expects those runtime files beside the source tree.
 
 ### Desktop quick tour
 
