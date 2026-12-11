@@ -2027,7 +2027,7 @@ class GridTuiApp(App):
         self.refresh_life_view()
         self.refresh_dna_rooms()
         self.query_one(ToolsPane).set_read_only(False)
-        self.query_one(DnaPane).set_ask_enabled(self.host is not None)
+        self.query_one(DnaPane).set_ask_enabled(True)
         self.query_one(ToolsPane).refresh_tools()
 
     def _initialize_host(self) -> None:
@@ -2369,6 +2369,7 @@ class GridTuiApp(App):
             ("tools-refresh", "Tools: refresh", "tools registry"),
             ("model-list", "Model: list installed", "model switch ollama"),
             ("provider-pick", "Provider: change", "provider switch openai ollama lm studio openrouter"),
+            ("apikey", "API keys: configure", "apikey token credentials"),
             ("host-start", "Host: start API server", "host api server start remote"),
             ("host-stop", "Host: stop API server", "host api server stop"),
             ("host-status", "Host: API server status", "host api server status"),
@@ -2597,6 +2598,7 @@ class GridTuiApp(App):
             "tools-refresh": self.query_one(ToolsPane).refresh_tools,
             "model-list": lambda: self.switch_model(""),
             "provider-pick": self.open_provider_picker,
+            "apikey": self.prompt_api_key,
             "host-start": self.start_api_host,
             "host-stop": self.stop_api_host,
             "host-status": self.show_api_status,
@@ -3620,12 +3622,33 @@ class GridTuiApp(App):
         text = str(text or "").strip()
         if not self.dna_room_id or not text:
             return
-        if self.host is None:
+        if self.host is not None:
+            self._host_dna_ask_worker(self.dna_room_id, text)
+            return
+        if self.dna_waker is None:
             self.write_activity(
-                f"[{M_WARN}]Ask GRID in a DNA room requires host mode.[/]"
+                f"[{M_WARN}]Ask GRID is unavailable; restart GRID or start /host.[/]"
             )
             return
-        self._host_dna_ask_worker(self.dna_room_id, text)
+        self._local_dna_ask_worker(self.dna_room_id, text)
+
+    @work(thread=True, group="local-dna-ask")
+    def _local_dna_ask_worker(self, room_id: str, text: str) -> None:
+        try:
+            code, payload = self.dna_waker._dna_ask(
+                room_id, {"prompt": text}
+            )
+            if code not in (200, 202):
+                raise RuntimeError(
+                    str(payload.get("error") or f"HTTP {code}")
+                )
+            error = ""
+        except Exception as exc:
+            error = str(exc)
+        try:
+            self.call_from_thread(self._dna_after_send, room_id, error)
+        except RuntimeError:
+            pass
 
     @work(thread=True, group="host-dna-ask")
     def _host_dna_ask_worker(self, room_id: str, text: str) -> None:
@@ -4234,6 +4257,22 @@ class GridTuiApp(App):
                 self.stop_api_host()
             else:
                 self.show_api_status()
+        elif name == "/apikey":
+            key = command[len("/apikey"):].strip()
+            if not key:
+                self.prompt_api_key()
+            else:
+                try:
+                    from grid_api import API_KEY_FIELDS
+
+                    known = key in API_KEY_FIELDS
+                except Exception:
+                    known = False
+                if known:
+                    self._prompt_api_key_value(key)
+                else:
+                    self.write_activity(f"[{M_WARN}]Unknown API key:[/] {key}")
+                    self.prompt_api_key()
         elif name == "/cancel":
             if self.busy and self.host is not None:
                 try:
@@ -4277,6 +4316,8 @@ class GridTuiApp(App):
                     self.tick_life_once()
                 elif sub and self.host is not None:
                     self._host_command_worker(command)
+                elif sub and (self.api_server is not None or self.dna_waker is not None):
+                    self._local_command_worker(command)
                 else:
                     self.switch_tab("life")
             elif name == "/dna":
@@ -4312,6 +4353,8 @@ class GridTuiApp(App):
                 self.prompt_thread_picker()
         elif self.host is not None:
             self._host_command_worker(command)
+        elif self.api_server is not None or self.dna_waker is not None:
+            self._local_command_worker(command)
         else:
             self.write_activity(f"[{M_WARN}]Unknown command:[/] {name}")
 
@@ -4482,6 +4525,75 @@ class GridTuiApp(App):
             ),
             self._provider_chosen,
         )
+
+    def prompt_api_key(self) -> None:
+        try:
+            from grid_api import API_KEY_FIELDS
+        except Exception:
+            self.write_activity(f"[{M_ERROR}]API key list is unavailable.[/]")
+            return
+        rows = [
+            (key, f"{key}  ·  {description}", description)
+            for key, description in API_KEY_FIELDS.items()
+        ]
+        self.push_screen(
+            GridPalette(
+                rows,
+                title="Choose an API key",
+                hint="↑↓ move · Enter edit · Esc close",
+            ),
+            lambda key: self._prompt_api_key_value(key) if key else None,
+        )
+
+    def _prompt_api_key_value(self, key: str) -> None:
+        self.push_screen(
+            PromptScreen(
+                f"API key: {key}",
+                "Leave blank to clear; input is hidden",
+                password=True,
+            ),
+            lambda value: self._save_api_key(key, value or ""),
+        )
+
+    def _save_api_key(self, key: str, value: str) -> None:
+        if self.host is not None:
+            self._host_apikey_worker(key, value)
+            return
+        try:
+            from grid_agent import load_config, save_config
+
+            cfg = load_config()
+            cfg[key] = value
+            save_config({key: value})
+        except Exception as exc:
+            self.write_chat(f"[{M_ERROR}]API key save failed:[/] {exc}\n")
+            return
+        masked = (
+            value[:4] + "..." + value[-4:]
+            if len(value) > 12
+            else ("(set)" if value else "(cleared)")
+        )
+        self.write_chat(f"\n[{M_DIM}]API key saved:[/] {key} {masked}\n")
+        if key in ("openrouter_api_key", "openai_api_key"):
+            self.write_chat(
+                f"[{M_DIM}]Restart GRID or switch provider to use the new key.[/]\n"
+            )
+
+    @work(thread=True, group="host-apikey")
+    def _host_apikey_worker(self, key: str, value: str) -> None:
+        try:
+            payload = self.host.set_apikey(key, value)
+            message = (
+                f"API key saved on host: {key} {payload.get('masked', '')}"
+            )
+        except Exception as exc:
+            message = f"API key save failed: {exc}"
+        try:
+            self.call_from_thread(
+                self.write_chat, f"\n[{M_DIM}]{message}[/]\n"
+            )
+        except RuntimeError:
+            pass
 
     def _provider_info(self, provider_id: str) -> dict:
         for info in provider_definitions():
@@ -4966,6 +5078,23 @@ class GridTuiApp(App):
                 )
         self.refresh_status()
 
+    @work(thread=True, group="local-command")
+    def _local_command_worker(self, command: str) -> None:
+        server = self.api_server or self.dna_waker
+        try:
+            if server is None:
+                raise RuntimeError("local command runtime is unavailable")
+            code, payload = server._local_command(command)
+            output = str(payload.get("output") or payload.get("error") or "")
+            if code >= 400:
+                output = f"[Host error] {output}"
+        except Exception as exc:
+            output = f"[Local command error] {exc}"
+        try:
+            self.call_from_thread(self.write_chat, f"\n{output}\n")
+        except RuntimeError:
+            pass
+
     @work(thread=True, group="host-command")
     def _host_command_worker(self, command: str) -> None:
         try:
@@ -5209,6 +5338,7 @@ class GridTuiApp(App):
             "  /copy      copy the last response; /copy prompt copies your question\n"
             "  /attach    attach a text or image file to the next message\n"
             "  /host      start|stop|status the local API server\n"
+            "  /apikey    configure optional API keys\n"
             "  /model     list models; /model <name> switches\n"
             "  /cancel    cancel the current run\n"
             "  /clear     clear chat, activity and session memory\n"

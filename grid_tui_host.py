@@ -264,6 +264,13 @@ class HostClient:
             },
         )
 
+    def set_apikey(self, key: str, value: str) -> dict:
+        return self._request(
+            "POST",
+            "/api/v1/apikey",
+            {"key": str(key), "value": str(value)},
+        )
+
     def dna_archive(self, room_id: str) -> dict:
         room = quote(str(room_id), safe="")
         return self._request("POST", f"/api/v1/dna/rooms/{room}/archive", {})

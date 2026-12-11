@@ -773,6 +773,46 @@ class APITestCase(unittest.TestCase):
         )
         self.assertFalse(self.orch.plan_mode)
 
+    def test_apikey_endpoint_saves_and_clears(self):
+        saved = {}
+        with mock.patch.object(
+            self.server.runtime, "load_config", lambda: {"model": "test"}
+        ), mock.patch.object(
+            self.server.runtime,
+            "save_config",
+            lambda update: saved.update(update),
+        ):
+            response = requests.post(
+                f"{self.base}/apikey",
+                json={"key": "shodan_api_key", "value": "abcd1234efgh"},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(response.status_code, 200)
+            payload = response.json()
+            self.assertTrue(payload["ok"])
+            self.assertTrue(payload["set"])
+            self.assertEqual(saved, {"shodan_api_key": "abcd1234efgh"})
+            self.assertNotIn("abcd1234efgh", str(payload))
+
+            cleared = requests.post(
+                f"{self.base}/apikey",
+                json={"key": "shodan_api_key", "value": ""},
+                headers=self.headers,
+                timeout=5,
+            ).json()
+            self.assertTrue(cleared["ok"])
+            self.assertFalse(cleared["set"])
+            self.assertEqual(saved["shodan_api_key"], "")
+
+        unknown = requests.post(
+            f"{self.base}/apikey",
+            json={"key": "not_a_key", "value": "x"},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(unknown.status_code, 400)
+
     def test_local_command_rejects_unknown_and_plain_text(self):
         unknown = requests.post(
             f"{self.base}/command",

@@ -72,8 +72,7 @@ MAX_REPORT_BYTES = 2_000_000
 APPROVAL_TIMEOUT_SECONDS = 300
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 
-PROVIDERS = (
-    {
+PROVIDERS = (    {
         "id": "ollama",
         "name": "Ollama",
         "description": "Local models on this machine",
@@ -106,6 +105,21 @@ PROVIDERS = (
         "package": "openai",
     },
 )
+
+
+API_KEY_FIELDS = {
+    "openrouter_api_key": "OpenRouter cloud models",
+    "openai_api_key": "OpenAI cloud models",
+    "youtube_api_key": "YouTube comments and metadata",
+    "shodan_api_key": "Shodan device search",
+    "virustotal_api_key": "VirusTotal reputation",
+    "github_api_key": "GitHub OSINT",
+    "twitter_api_key": "Twitter/X API",
+    "telegram_bot_token": "Telegram notifications",
+    "hunter_api_key": "Hunter.io email discovery",
+    "ipinfo_api_key": "IPinfo geolocation",
+    "abuseipdb_api_key": "AbuseIPDB reputation",
+}
 
 
 def _now() -> str:
@@ -722,19 +736,35 @@ class GridAPIServer:
             if backend is None or not hasattr(backend, "chat"):
                 raise RuntimeError("no chat backend is active")
             with self._dna_chat_lock:
-                reply = backend.chat(
-                    [
-                        {"role": "system", "content": system},
-                        {
-                            "role": "user",
-                            "content": (
-                                f"Room conversation:\n{lines}\n\n"
-                                "Reply as GRID to the latest USER message."
-                            ),
-                        },
-                    ],
-                    temperature=0.3,
-                )
+                if self.run_lock is None:
+                    reply = backend.chat(
+                        [
+                            {"role": "system", "content": system},
+                            {
+                                "role": "user",
+                                "content": (
+                                    f"Room conversation:\n{lines}\n\n"
+                                    "Reply as GRID to the latest USER message."
+                                ),
+                            },
+                        ],
+                        temperature=0.3,
+                    )
+                else:
+                    with self.run_lock:
+                        reply = backend.chat(
+                            [
+                                {"role": "system", "content": system},
+                                {
+                                    "role": "user",
+                                    "content": (
+                                        f"Room conversation:\n{lines}\n\n"
+                                        "Reply as GRID to the latest USER message."
+                                    ),
+                                },
+                            ],
+                            temperature=0.3,
+                        )
             reply = str(reply or "").strip()
             if stop_event is not None and stop_event.is_set():
                 self.dna.add_message(
@@ -2331,6 +2361,34 @@ class GridAPIServer:
         rows.sort(key=lambda row: row["name"])
         return {"ok": True, "count": len(rows), "tools": rows}
 
+    def _set_apikey(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+        key = str(body.get("key") or "").strip()
+        if key not in API_KEY_FIELDS:
+            return 400, {"ok": False, "error": f"unknown API key: {key}"}
+        value = str(body.get("value") or "").strip()
+        loader = getattr(self.runtime, "load_config", None)
+        saver = getattr(self.runtime, "save_config", None)
+        if not callable(loader) or not callable(saver):
+            return 500, {"ok": False, "error": "config store is unavailable"}
+        try:
+            cfg = loader()
+            cfg[key] = value
+            saver({key: value})
+        except Exception as exc:
+            return 500, {"ok": False, "error": f"could not save key: {exc}"}
+        masked = (
+            value[:4] + "..." + value[-4:]
+            if len(value) > 12
+            else ("(set)" if value else "(cleared)")
+        )
+        return 200, {
+            "ok": True,
+            "key": key,
+            "set": bool(value),
+            "masked": masked,
+            "description": API_KEY_FIELDS[key],
+        }
+
     def _tool_run(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
         """Run one registry tool, with explicit approval for non-read tools."""
         name = str(body.get("name") or "").strip()
@@ -3498,6 +3556,10 @@ class GridAPIServer:
                         server._json(self, code, payload)
                         return
                     server._json(self, 404, {"ok": False, "error": "not found"})
+                    return
+                if path == "/api/v1/apikey":
+                    code, payload = server._set_apikey(self._read_json())
+                    server._json(self, code, payload)
                     return
                 if path == "/api/v1/tools/run":
                     code, payload = server._tool_run(self._read_json())

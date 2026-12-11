@@ -302,6 +302,8 @@ Only one GRID process can own `grid_data.duckdb`. Close the desktop app or stop 
 
 The status bar shows the model, backend, tool count, tokens, Life state, DNA rooms and uptime. `Ctrl+P` opens a filterable command palette; `Ctrl+1..4` jumps between tabs. Type `/` for command completion: the list appears above the composer, and **Tab** or **→** accepts the inline completion. Subcommands and deeper arguments complete too (`/life start`, `/provider ollama`, `/life goal add`, `/memory status`).
 
+Local mode has full command parity: commands the TUI does not handle itself are routed to the local command runtime, so `/social`, `/ctf`, `/rea`, `/jobs`, `/persona`, `/pb` and the other classic subcommands work without host mode. `/apikey` configures optional service keys, and `/host` starts or stops the in-process API server.
+
 ```powershell
 .\.venv\Scripts\python.exe grid_tui.py
 ```
@@ -329,6 +331,7 @@ The status bar shows the model, backend, tool count, tokens, Life state, DNA roo
 | `/copy` | Copy the last response; `/copy prompt` copies your question |
 | `/attach` | Attach a text or image file to the next message |
 | `/host` | Start, stop or inspect the in-process API server |
+| `/apikey` | Configure optional API keys |
 | `/status` | Model, backend, tools, turns, queue |
 | `/cancel` | Cancel the current chat run |
 | `/clear` | Clear chat, activity and session memory |
@@ -339,11 +342,11 @@ The status bar shows the model, backend, tool count, tokens, Life state, DNA roo
 
 **Copying text:** drag to select text in the chat, then press **Ctrl+Shift+C**. On Windows Terminal you can also hold **Shift** while dragging to use the terminal's native selection. `/copy` copies the last response and `/copy prompt` copies your last question; the command palette has the same actions. `/attach <path>` attaches a text or image file to the next message.
 
-**Providers:** `/provider` opens the provider picker. Choose Ollama, LM Studio, OpenRouter or OpenAI, supply a key when asked, then pick a model from the provider's list. In host mode this updates the shared host, so desktop and Android switch too.
+**Providers:** `/provider` opens the provider picker. Choose Ollama, LM Studio, OpenRouter or OpenAI, supply a key when asked, then pick a model from the provider's list. In host mode this updates the shared host, so desktop and Android switch too. `/apikey` opens the optional service key editor (YouTube, Shodan, VirusTotal, GitHub, Telegram, etc.).
 
 **DNA decisions:** the DNA tab reads rooms directly and lists proposals from `refs/dna/staging`. Approve applies a staged Level 2 skill, runs verification and records a genome generation — the same path as the desktop/API approval.
 
-**DNA messages:** the DNA tab has its own composer. **Send** posts a user message; mention `@opencode` to wake OpenCode. **Ask GRID** asks the host to reply in the room. Ctrl+P also has **DNA: propose a skill** and **DNA: post a capability gap** forms. In host mode replies and proposals arrive automatically by polling; in local mode the same polling works, and the in-process DNA wake listener lets `@opencode` wake OpenCode without starting the network server. Ask GRID and the proposal forms require host mode. Use **View diff** in Proposals for the unified diff.
+**DNA messages:** the DNA tab has its own composer. **Send** posts a user message; mention `@opencode` to wake OpenCode. **Ask GRID** asks GRID to reply in the room — it works in local mode through the in-process runtime and in host mode through the host. Ctrl+P also has **DNA: propose a skill** and **DNA: post a capability gap** forms. In host mode replies and proposals arrive automatically by polling; in local mode the same polling works, and the in-process DNA wake listener lets `@opencode` wake OpenCode without starting the network server. Use **View diff** in Proposals for the unified diff.
 
 **Background rooms:** while the DNA tab is open, the room list refreshes every 10 seconds so non-open rooms update their statuses; the open room's transcript polls every 2 seconds. Messages and proposals are colour-coded by status.
 
