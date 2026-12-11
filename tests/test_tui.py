@@ -1116,8 +1116,12 @@ class HostModeTests(unittest.IsolatedAsyncioTestCase):
                     pilot, lambda: isinstance(app.screen, TextViewerScreen)
                 )
             )
-            self.assertIn(
-                "+hello", log_text(app.screen.query_one("#viewer-log"))
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "+hello"
+                    in log_text(app.screen.query_one("#viewer-log")),
+                )
             )
 
     async def test_host_tool_run_with_approval(self):
