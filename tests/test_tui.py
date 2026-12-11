@@ -940,7 +940,13 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
             self.app.dna_room_id = room["id"]
             self.app.open_dna_room(room["id"])
             self.app.switch_tab("dna")
-            await self.pilot.pause()
+            self.assertTrue(
+                await self._wait(
+                    self.pilot,
+                    lambda: self.app.current_tab() == "dna"
+                    and self.app.dna_room_id == room["id"],
+                )
+            )
             composer = self.app.query_one("#composer")
             self.assertTrue(composer.has_focus)
             asked = []
@@ -958,18 +964,32 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.app.orchestrator.prompts, [])
 
     async def test_dna_grid_mention_asks_grid(self):
-        self.app.dna_room_id = "room-1"
-        self.app.switch_tab("dna")
-        await self.pilot.pause()
-        asked = []
-        self.app.ask_dna_room = lambda text: asked.append(text)
-        composer = self.app.query_one("#composer")
-        composer.value = "@grid explain the gap"
-        await self.pilot.press("enter")
-        await self.pilot.pause()
-        self.assertEqual(asked, ["@grid explain the gap"])
-        self.assertEqual(self.app.current_tab(), "dna")
-        self.assertEqual(self.app.orchestrator.prompts, [])
+        from grid_dna import DnaStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = DnaStore(Path(tmp) / "dna")
+            room = store.create_room("Mention room")
+            self.app.dna_store = store
+            self.app.dna_room_id = room["id"]
+            self.app.open_dna_room(room["id"])
+            self.app.switch_tab("dna")
+            self.assertTrue(
+                await self._wait(
+                    self.pilot,
+                    lambda: self.app.current_tab() == "dna"
+                    and self.app.dna_room_id == room["id"],
+                )
+            )
+            asked = []
+            self.app.ask_dna_room = lambda text: asked.append(text)
+            composer = self.app.query_one("#composer")
+            composer.focus()
+            composer.value = "@grid explain the gap"
+            await self.pilot.press("enter")
+            self.assertTrue(await self._wait(self.pilot, lambda: bool(asked)))
+            self.assertEqual(asked, ["@grid explain the gap"])
+            self.assertEqual(self.app.current_tab(), "dna")
+            self.assertEqual(self.app.orchestrator.prompts, [])
 
     async def test_dropped_path_becomes_attachment(self):
         with tempfile.TemporaryDirectory() as tmp:
