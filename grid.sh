@@ -9,6 +9,7 @@ if command -v readlink >/dev/null 2>&1; then
     fi
 fi
 DIR=$(CDPATH= cd -- "$(dirname -- "$SCRIPT")" && pwd)
+cd -- "$DIR"
 
 if [ -x "$DIR/.venv/bin/python" ]; then
     PYTHON="$DIR/.venv/bin/python"

@@ -1,6 +1,7 @@
 @echo off
 setlocal
 set "GRID_HOME=%~dp0"
+cd /d "%GRID_HOME%"
 if exist "%GRID_HOME%.venv\Scripts\python.exe" (
     set "GRID_PY=%GRID_HOME%.venv\Scripts\python.exe"
 ) else (

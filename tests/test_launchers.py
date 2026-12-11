@@ -10,6 +10,7 @@ class LauncherTests(unittest.TestCase):
     def test_windows_launcher_uses_the_venv_and_tui(self):
         text = (ROOT / "grid.cmd").read_text(encoding="utf-8")
         self.assertIn("%~dp0", text)
+        self.assertIn("cd /d", text)
         self.assertIn(".venv\\Scripts\\python.exe", text)
         self.assertIn("grid_tui.py", text)
         self.assertIn("%*", text)
@@ -24,6 +25,7 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue(text.startswith("#!/usr/bin/env sh"))
         self.assertIn(".venv/bin/python", text)
         self.assertIn("grid_tui.py", text)
+        self.assertIn('cd -- "$DIR"', text)
         self.assertIn('"$@"', text)
 
     def test_installer_creates_command_and_shortcuts(self):
