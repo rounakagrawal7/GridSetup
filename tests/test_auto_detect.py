@@ -112,6 +112,17 @@ class AutoDetectTests(unittest.TestCase):
             ("ref_read", "8da196469f"),
         )
 
+    def test_dna_feature_is_in_the_system_prompt(self):
+        class EmptyMemory:
+            def get_recent(self, max_pairs=5):
+                return []
+
+        orch = GridOrchestrator(FakeBackend(), EmptyMemory())
+        system = orch._build_messages("tell me about your DNA feature")[0]["content"]
+        self.assertIn("DNA EVOLUTION ROOMS", system)
+        self.assertIn("OpenCode", system)
+        self.assertIn("Level 2", system)
+
     def test_ref_read_uses_only_the_first_token(self):
         seen = {}
 
