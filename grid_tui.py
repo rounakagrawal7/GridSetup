@@ -170,8 +170,7 @@ TUI_SUBCOMMANDS = {
     "/copy": [("prompt", "Copy your last question")],
 }
 
-STATIC_SUBCOMMANDS = {
-    "/memory": [("status", "Memory status"), ("clear", "Clear layered memory")],
+STATIC_SUBCOMMANDS = {    "/memory": [("status", "Memory status"), ("clear", "Clear layered memory")],
     "/persona": [("set", "Set identity"), ("clear", "Clear identity")],
     "/export": [("json", "Export JSON"), ("txt", "Export text"), ("html", "Export HTML")],
     "/jobs": [
@@ -196,6 +195,23 @@ STATIC_SUBCOMMANDS = {
         ("sync", "Sync data"),
     ],
 }
+
+
+STATUS_COLORS = {
+    "idle": M_MUTED,
+    "thinking": M_BLUE,
+    "proposed": M_WARN,
+    "changes_requested": M_WARN,
+    "verified": M_CYAN,
+    "adopted": M_BRIGHT,
+    "approved": M_BRIGHT,
+    "rejected": M_ERROR,
+    "failed": M_ERROR,
+}
+
+
+def _status_color(status: str) -> str:
+    return STATUS_COLORS.get(str(status or "").lower(), M_MUTED)
 
 
 def _plain_markup(value: Any) -> str:
@@ -685,15 +701,40 @@ class LifePane(Vertical):
     def set_section(self, section: str, text: str) -> None:
         try:
             widget = self.query_one(f"#life-{section}", Static)
-            widget.update(text or "")
+            rendered = Text()
+            for line in str(text or "").splitlines():
+                if line.startswith("GRID Life"):
+                    rendered.append(line + "\n", style=f"bold {M_BRIGHT}")
+                else:
+                    rendered.append(line + "\n", style=M_TEXT)
+            widget.update(rendered)
+        except Exception:
+            pass
+
+    def _render_events(self) -> None:
+        rendered = Text()
+        for event in self._events:
+            low = event.lower()
+            if "error" in low or "failed" in low:
+                color = M_ERROR
+            elif "stop" in low or "pause" in low or "rest" in low:
+                color = M_WARN
+            elif "tool" in low or "step" in low or "result" in low:
+                color = M_BLUE
+            elif "start" in low or "ready" in low or "complete" in low:
+                color = M_BRIGHT
+            else:
+                color = M_TEXT
+            rendered.append(event + "\n", style=color)
+        try:
+            self.query_one("#life-feed", Static).update(rendered)
         except Exception:
             pass
 
     def add_event(self, text: str) -> None:
         try:
             self._events.append(text)
-            widget = self.query_one("#life-feed", Static)
-            widget.update("\n".join(self._events[-250:]))
+            self._render_events()
         except Exception:
             pass
 
@@ -706,10 +747,7 @@ class LifePane(Vertical):
 
     def set_events(self, events: list[str]) -> None:
         self._events = [str(item) for item in events][-250:]
-        try:
-            self.query_one("#life-feed", Static).update("\n".join(self._events))
-        except Exception:
-            pass
+        self._render_events()
 
 
 class DnaPane(Vertical):
@@ -814,7 +852,7 @@ class DnaPane(Vertical):
         room_list = self.query_one("#dna-rooms", OptionList)
         room_list.clear_options()
         for room_id, label in options:
-            room_list.add_option(Option(escape(label), id=f"room:{room_id}"))
+            room_list.add_option(Option(label, id=f"room:{room_id}"))
         if selected:
             for index, (room_id, _label) in enumerate(options):
                 if room_id == selected:
@@ -829,7 +867,7 @@ class DnaPane(Vertical):
         proposal_list.clear_options()
         for proposal_id, label in options:
             proposal_list.add_option(
-                Option(escape(label), id=f"prop:{proposal_id}")
+                Option(label, id=f"prop:{proposal_id}")
             )
         if selected:
             for index, (proposal_id, _label) in enumerate(options):
@@ -842,11 +880,13 @@ class DnaPane(Vertical):
     def set_room_title(self, text: str) -> None:
         self.query_one("#dna-room-title", Static).update(text)
 
-    def set_transcript(self, text: str) -> None:
+    def set_transcript(self, text: Any) -> None:
         log = self.query_one("#dna-transcript", RichLog)
         log.clear()
-        if text:
-            log.write(Text(text))
+        if isinstance(text, Text):
+            log.write(text)
+        elif text:
+            log.write(Text(str(text)))
 
     def set_proposal_detail(self, text: str) -> None:
         self.query_one("#dna-proposal-detail", Static).update(text)
@@ -962,15 +1002,25 @@ class ToolsPane(Vertical):
             pass
 
 
-def _format_dna_messages(messages: list[dict], limit: int = 250) -> str:
-    lines = []
+def _format_dna_messages(messages: list[dict], limit: int = 250) -> Text:
+    out = Text()
+    colors = {
+        "user": M_BLUE,
+        "grid": M_BRIGHT,
+        "opencode": M_WARN,
+        "system": M_MUTED,
+    }
     for message in messages[-limit:]:
         stamp = str(message.get("timestamp") or "")[:19]
-        lines.append(
-            f"[{stamp}] {message.get('sender') or '?'} / "
-            f"{message.get('kind') or '?'}\n{message.get('content') or ''}\n"
+        sender = str(message.get("sender") or "?")
+        kind = str(message.get("kind") or "?")
+        out.append(f"[{stamp}] ", style=M_MUTED)
+        out.append(
+            f"{sender} / {kind}\n",
+            style=f"bold {colors.get(sender, M_TEXT)}",
         )
-    return "\n".join(lines)
+        out.append(f"{message.get('content') or ''}\n\n", style=M_TEXT)
+    return out
 
 
 class HostBackend:
@@ -1041,7 +1091,16 @@ class GridTuiApp(App):
         color: {M_DIM};
         padding: 0 1;
     }}
+    #workspace {{
+        height: 1fr;
+        layout: horizontal;
+    }}
     #tabs {{
+        width: 1fr;
+        height: 1fr;
+    }}
+    #chat-pane {{
+        width: 1fr;
         height: 1fr;
     }}
     Tabs {{
@@ -1065,7 +1124,7 @@ class GridTuiApp(App):
         layout: horizontal;
     }}
     #chat-pane {{
-        width: 2fr;
+        width: 1fr;
         height: 1fr;
     }}
     #chat {{
@@ -1307,8 +1366,7 @@ class GridTuiApp(App):
     }}
     #chat-main {{
         background: {M_BG};
-    }}
-    #chat {{
+    }}    #chat {{
         border: none;
         padding: 1 2;
         background: {M_BG};
@@ -1694,23 +1752,23 @@ class GridTuiApp(App):
 
     def compose(self) -> ComposeResult:
         yield Static("GRID  starting…", id="status", markup=False)
-        with TabbedContent(initial="tab-chat", id="tabs"):
-            with TabPane("Chat", id="tab-chat"):
-                with Horizontal(id="chat-main"):
+        with Horizontal(id="workspace"):
+            with TabbedContent(initial="tab-chat", id="tabs"):
+                with TabPane("Chat", id="tab-chat"):
                     with Vertical(id="chat-pane"):
                         yield RichLog(
                             id="chat", wrap=True, markup=True, highlight=True
                         )
                         yield Static("", id="live", markup=False)
-                    yield RichLog(
-                        id="activity", wrap=True, markup=True, highlight=True
-                    )
-            with TabPane("Life", id="tab-life"):
-                yield LifePane()
-            with TabPane("DNA", id="tab-dna"):
-                yield DnaPane()
-            with TabPane("Tools", id="tab-tools"):
-                yield ToolsPane()
+                with TabPane("Life", id="tab-life"):
+                    yield LifePane()
+                with TabPane("DNA", id="tab-dna"):
+                    yield DnaPane()
+                with TabPane("Tools", id="tab-tools"):
+                    yield ToolsPane()
+            yield RichLog(
+                id="activity", wrap=True, markup=True, highlight=True
+            )
         yield Static("", id="completion", markup=False)
         yield CommandInput(
             placeholder="Message GRID…",
@@ -2806,8 +2864,9 @@ class GridTuiApp(App):
         options = [
             (
                 str(room.get("id") or ""),
-                f"{room.get('status') or 'idle'} · "
-                f"{(room.get('title') or 'room')[:24]}",
+                f"[{_status_color(room.get('status'))}]"
+                f"{escape(room.get('status') or 'idle')}[/] · "
+                f"{escape((room.get('title') or 'room')[:22])}",
             )
             for room in rooms
         ]
@@ -2865,8 +2924,9 @@ class GridTuiApp(App):
             f"{room.get('title') or self.dna_room_id} · "
             f"{room.get('status') or 'idle'} · {len(messages)} message(s)"
         )
+        transcript = _format_dna_messages(messages)
         pane.set_transcript(
-            _format_dna_messages(messages) or "No messages in this room yet."
+            transcript if transcript.plain else "No messages in this room yet."
         )
         self.refresh_status()
 
@@ -2925,8 +2985,9 @@ class GridTuiApp(App):
         options = [
             (
                 str(item.get("id") or ""),
-                f"{item.get('status') or '?'} · "
-                f"{((item.get('report') or {}).get('name') or item.get('id') or '')[:26]}",
+                f"[{_status_color(item.get('status'))}]"
+                f"{escape(item.get('status') or '?')}[/] · "
+                f"{escape(((item.get('report') or {}).get('name') or item.get('id') or '')[:24])}",
             )
             for item in rows
         ]
@@ -2969,9 +3030,10 @@ class GridTuiApp(App):
         self.dna_label = f"{len(rooms)} rooms"
         options = [
             (
-                room.get("id", ""),
-                f"{room.get('status') or 'idle'} · "
-                f"{(room.get('title') or 'room')[:24]}",
+                str(room.get("id") or ""),
+                f"[{_status_color(room.get('status'))}]"
+                f"{escape(room.get('status') or 'idle')}[/] · "
+                f"{escape((room.get('title') or 'room')[:22])}",
             )
             for room in rooms
         ]
@@ -3280,7 +3342,9 @@ class GridTuiApp(App):
             options.append(
                 (
                     str(proposal.get("id") or ""),
-                    f"{proposal.get('status') or '?'} · {name[:26]}",
+                    f"[{_status_color(proposal.get('status'))}]"
+                    f"{escape(proposal.get('status') or '?')}[/] · "
+                    f"{escape(name[:24])}",
                 )
             )
         selected = self.dna_selected_proposal

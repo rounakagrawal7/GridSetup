@@ -471,6 +471,20 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
         await self.pilot.pause()
         self.assertNotIn("/status", log_text(self.app.query_one("#chat")))
 
+    async def test_activity_toggle_works_on_life_tab(self):
+        self.app.switch_tab("life")
+        await self.pilot.pause()
+        self.app.action_toggle_activity()
+        await self.pilot.pause()
+        self.assertEqual(
+            self.app.query_one("#activity").styles.display, "block"
+        )
+        self.app.action_toggle_activity()
+        await self.pilot.pause()
+        self.assertEqual(
+            self.app.query_one("#activity").styles.display, "none"
+        )
+
     async def test_slash_command_completion(self):
         composer = self.app.query_one("#composer")
         composer.focus()
