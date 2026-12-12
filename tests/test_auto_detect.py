@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from grid_agent import GridOrchestrator, Tools, strip_markdown
+from grid_planner import Planner
 
 
 class FakeBackend:
@@ -102,6 +103,15 @@ class AutoDetectTests(unittest.TestCase):
         self.assertIsNone(
             self.orch._auto_detect_tool("ok please search again", "")
         )
+
+    def test_planner_routes_natural_language_osint_to_search(self):
+        route = Planner().route(
+            "osint raxual airport construction news when will it start?"
+        )
+        self.assertIsNotNone(route)
+        self.assertEqual(route.tool, "web_search")
+        self.assertIn("raxual airport", route.tool_input.lower())
+        self.assertIsNone(Planner().route("osint example.com"))
 
     def test_osint_natural_language_redirects_to_web_search(self):
         self.assertEqual(

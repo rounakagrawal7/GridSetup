@@ -54,6 +54,9 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 - **Investigation follow-ups**: “search again” and “this topic” resolve against recent conversation instead of being searched literally; recent results are cached, and “what have you searched?” lists the session's queries. News questions use `web_search`; OSINT is reserved for concrete domains, IPs, emails, phones and usernames.
 - **Tool results in chat**: if the final answer omits a substantial OSINT/search/document result, the TUI adds a compact preview in chat and points to the activity rail for the full output.
 - **Searchable refs**: large tool outputs are indexed locally with SQLite FTS5. `ref_search`/`/ref search` returns matching ref IDs and snippets, and `ref_read` pulls the full result back without loading everything into the conversation.
+- **Deterministic planner**: file-location questions, vague search follow-ups, explicit app launches and natural-language OSINT requests now go through `grid_planner.py` before the legacy phrase table.
+- **Security audit**: every tool call is appended to `logs/audit.jsonl` with redacted, truncated input/output previews; `GRID_AUDIT=off` disables it.
+- **Golden investigation tests**: offline Raxaul scenarios assert the right tool choice, date/source citations, and the “no confirmed construction start date” caveat.
 - **Launchers and packaging**: `grid.cmd` / `grid.sh` run from a clone; per-user installers add the `grid` command and desktop/Start Menu shortcuts; `pip install -e .` exposes `grid`, `grid-tui` and `grid-agent`.
 - **GRID Life**: a persistent local agent with identity, goals, commitments, heartbeat, iLog, diary and messages. Start, pause, resume and stop it from the desktop or Android; normal work runs without prompts, while deletion, disk/format and shutdown still ask first.
 - **DNA Level 2**: a shared room where you, GRID and OpenCode can propose skills, inspect diffs and test output, request changes, and approve or reject adoption. Approved skills are staged, tested, verified, recorded in `refs/dna/generations/` and applied only under `skills/`.
@@ -69,7 +72,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **365 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
+- Python suite: **371 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
 - The default checkout exposes **86 tools**: 83 built-in tools plus 3 bundled GRID-native skills. `ref_search` searches the local refs index; the live count in the status bar grows when you adopt more skills.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
@@ -78,6 +81,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 - Never commit `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` or `clients/local.properties`; `.gitignore` already excludes them.
 - `run/api_token` is the full host token; `run/dna_token` is scoped to `/api/v1/dna/*` and is what `dna_cli.py` and OpenCode use by default.
 - `python tools/check_secrets.py` scans every tracked file for credential-shaped values and runs in CI on each push.
+- Tool calls are appended locally to `logs/audit.jsonl` with truncated, redacted input/output previews. Set `GRID_AUDIT=off` to disable it or `GRID_AUDIT_LOG` to choose another path.
 - If a real key was ever pasted into a tracked file, rotate it first. Removing it from the current tree is not enough because it remains in git history.
 
 ---
@@ -1069,6 +1073,8 @@ The `email` section must already have working SMTP settings. With `mode: "auto"`
 | `grid_skills.py` | Self-authored Python skills |
 | `grid_skilldocs.py` | Agent Skills (`SKILL.md`) discovery, validation and loading |
 | `grid_refs.py` | SQLite FTS5 index and search over offloaded tool outputs |
+| `grid_planner.py` | Deterministic intent router for file, search, app-launch and OSINT safety shortcuts |
+| `grid_audit.py` | Local redacted JSONL audit log for tool calls |
 | `grid_skill_portability.py` | Agent Skills import/export and external-root validation |
 | `skill_cli.py` | CLI for listing, validating, importing and exporting Agent Skills |
 | `skill_library/` | Built-in SKILL.md procedures (MIT) |
@@ -1272,7 +1278,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **365 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **371 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

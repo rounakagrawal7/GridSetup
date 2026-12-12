@@ -45,6 +45,7 @@ from grid_docs import document_read as document_read_tool
 from grid_context import compress_messages
 from grid_optional import nuclei_scan, pio_build, sherlock_scan
 from grid_refs import RefIndex
+from grid_planner import Planner
 from rich.text import Text
 from rich import box
 
@@ -4514,6 +4515,30 @@ Comment Data:
             result = info["fn"](tool_input)
             if isinstance(result, str):
                 result = ANSI_ESCAPE_RE.sub("", result)
+            try:
+                from grid_audit import default_audit
+                from grid_permissions import classify_tool
+
+                result_text = str(result or "").strip().lower()
+                default_audit().record(
+                    tool_name,
+                    tool_input,
+                    result,
+                    risk=classify_tool(tool_name),
+                    duration_ms=int((time.time() - start) * 1000),
+                    source="local",
+                    ok=not result_text.startswith(
+                        (
+                            "error",
+                            "failed",
+                            "blocked",
+                            "[blocked]",
+                            "permission denied",
+                        )
+                    ),
+                )
+            except Exception:
+                pass
             emit_event(
                 {
                     "type": "TOOL_CALL_RESULT",
@@ -5231,44 +5256,6 @@ class GridOrchestrator:
         return rest
 
     @staticmethod
-    def _clean_search_context(text: str) -> str:
-        cleaned = str(text or "").strip()
-        cleaned = re.sub(
-            r"^(?:hey|hi|ok|okay|please|can you|could you|would you|will you)\s+",
-            "",
-            cleaned,
-            flags=re.I,
-        )
-        cleaned = re.sub(
-            r"^(?:what have you searched so far about|what did you search about|"
-            r"what have you found about|what do you know about|"
-            r"give me (?:the )?news about|latest news about|news about|"
-            r"tell me about|search about|search for|search|look up|look for|find)\s+",
-            "",
-            cleaned,
-            flags=re.I,
-        )
-        cleaned = re.sub(
-            r"\b(?:please|for me|so far|again|more|deeper|further|online|now)\b",
-            "",
-            cleaned,
-            flags=re.I,
-        )
-        cleaned = re.sub(
-            r"^(?:about|for|on|into)\s+", "", cleaned, flags=re.I
-        )
-        cleaned = re.sub(r"\s+", " ", cleaned).strip(" ?.!,")
-        # Keep the topic, drop a trailing question clause when a topic exists.
-        question = re.search(
-            r"\b(?:how long|when|what|where|why|which)\b", cleaned, re.I
-        )
-        if question:
-            prefix = cleaned[: question.start()].strip(" ,.;:-")
-            if len(prefix.split()) >= 2:
-                cleaned = prefix
-        return cleaned
-
-    @staticmethod
     def _format_search_history() -> str:
         history = list(Tools._search_history)[-8:]
         if not history:
@@ -5279,34 +5266,6 @@ class GridOrchestrator:
                 f"- {datetime.fromtimestamp(stamp).strftime('%H:%M')}  {query}"
             )
         return "\n".join(lines)
-
-    def _contextual_search_query(self) -> str:
-        if not self.memory or not getattr(self.memory, "history", None):
-            return ""
-        recent = [
-            str(item.get("content") or "")
-            for item in self.memory.history[-16:]
-            if item.get("role") == "user"
-        ]
-        for message in reversed(recent):
-            if re.search(r"\b(?:this|that|same)\s+topic\b", message, re.I):
-                continue
-            cleaned = self._clean_search_context(message)
-            words = cleaned.split()
-            if len(words) < 4:
-                continue
-            if re.search(
-                r"\b(?:when|start|timeline|date|news|latest|update|status|"
-                r"release|price|construction|project|schedule|completed?)\b",
-                cleaned,
-                re.I,
-            ):
-                return cleaned
-        for message in reversed(recent):
-            cleaned = self._clean_search_context(message)
-            if len(cleaned.split()) >= 3:
-                return cleaned
-        return ""
 
     def _auto_detect_tool(self, user_input: str, llm_response: str) -> Optional[Tuple[str, str]]:
         orig = user_input.strip()
@@ -5351,51 +5310,11 @@ class GridOrchestrator:
         ):
             return None
 
-        # File-location questions must never fall through to the generic
-        # "find/search" radio rule. Prefer file_search when a concrete name is
-        # present, otherwise return the working directory.
-        location_intent = re.search(
-            r"\b(?:where(?:'s| is)|location of|path (?:of|to)|locate|find)\b"
-            r"|\b(?:file|folder|directory)\s+(?:location|path)\b",
-            inp,
-        )
-        named = re.search(
-            r"([A-Za-z0-9_.()\-]+\.[A-Za-z0-9]{1,12})\b", orig
-        )
-        if location_intent and named:
-            return ("file_search", named.group(1))
-        if re.search(
-            r"\b(?:where(?:'s| is)|location of|path (?:of|to)|locate|find)\b"
-            r"[^?\n]*\b(?:file|folder|directory)\b"
-            r"|\b(?:file|folder|directory)\s+(?:location|path)\b",
-            inp,
-        ):
-            return ("get_cwd", "")
-
-        # Resolve vague follow-ups such as "ok please search again" against the
-        # recent conversation instead of literally searching for "again".
-        vague_search = re.search(
-            r"\b(?:search|look up|find out)\s+"
-            r"(?:again|more|deeper|further|online|it|this|that)\b",
-            inp,
-        ) or re.search(
-            r"\b(?:search|look up|find out)\b[^\n?]*"
-            r"\b(?:this|that|same)\s+topic\b",
-            inp,
-        )
-        if vague_search:
-            cleaned = self._clean_search_context(orig)
-            if (
-                len(cleaned.split()) >= 3
-                and not re.search(
-                    r"\b(?:this|that|same)\s+topic\b", cleaned, re.I
-                )
-            ):
-                return ("web_search", cleaned)
-            query = self._contextual_search_query()
-            if query:
-                return ("web_search", query)
-            return None
+        route = Planner(self.memory).route(orig)
+        if route is not None:
+            if not route.tool:
+                return None
+            return (route.tool, route.tool_input)
 
         # Direct hit: exact tool name mentioned at start. Prefer the longest
         # match so "screenshot ocr" wins over "screenshot".
