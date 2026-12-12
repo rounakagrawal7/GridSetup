@@ -500,6 +500,10 @@ class GridAPIServer:
         self.orchestrator = orchestrator
         self.config = config or {}
         self.runtime = _runtime()
+        try:
+            self.runtime.PRESERVE_PIPE_TABLES = True
+        except Exception:
+            pass
         self.token = token or ensure_token()
         self.host = host
         self.port = int(port)

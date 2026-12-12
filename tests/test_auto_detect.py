@@ -231,6 +231,22 @@ class AutoDetectTests(unittest.TestCase):
                 Tools.workspace = old_workspace
                 Tools.policy = old_policy
 
+    def test_pipe_tables_are_preserved_for_clients(self):
+        import grid_agent
+
+        old = grid_agent.PRESERVE_PIPE_TABLES
+        grid_agent.PRESERVE_PIPE_TABLES = True
+        try:
+            rendered = GridOrchestrator._render_pipe_table(
+                "Before\n| A | B |\n| --- | --- |\n| 1 | 2 |\nAfter"
+            )
+        finally:
+            grid_agent.PRESERVE_PIPE_TABLES = old
+        self.assertIn("| A | B |", rendered)
+        self.assertIn("| 1 | 2 |", rendered)
+        self.assertIn("Before", rendered)
+        self.assertIn("After", rendered)
+
     def test_search_url_cleanup(self):
         self.assertEqual(
             Tools._clean_search_url(

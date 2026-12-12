@@ -157,6 +157,7 @@ CAPABILITY_GROUPS = [
 ]
 MAX_TOOL_TURNS = 5
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+PRESERVE_PIPE_TABLES = False
 REFS_DIR = "refs"
 PERSONA_FILE = "grid_persona.md"
 DISTILL_EVERY = 5
@@ -5348,6 +5349,8 @@ class GridOrchestrator:
 
     @staticmethod
     def _render_pipe_table(text: str) -> str:
+        if PRESERVE_PIPE_TABLES:
+            return text
         def is_pipe_row(s):
             s = s.strip()
             if not (s.startswith("|") and s.endswith("|")):

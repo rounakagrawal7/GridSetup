@@ -571,6 +571,20 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
                 log_text(self.app.query_one("#chat")),
             )
 
+    async def test_answer_markdown_table_renders_in_chat(self):
+        self.app.finish_prompt(
+            "Here is the summary:\n\n"
+            "| Aspect | Detail |\n"
+            "| --- | --- |\n"
+            "| Land | 139 acres handed to AAI |\n\n"
+            "My analysis follows."
+        )
+        text = log_text(self.app.query_one("#chat"))
+        self.assertIn("Aspect", text)
+        self.assertIn("139 acres handed to AAI", text)
+        self.assertIn("My analysis follows.", text)
+        self.assertNotIn("| --- | --- |", text)
+
     async def test_table_tool_renders_in_chat(self):
         self.app.busy = True
         self.app._begin_run_stats()

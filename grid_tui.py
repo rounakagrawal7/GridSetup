@@ -1937,6 +1937,7 @@ class GridTuiApp(App):
 
             cfg = load_config()
             self.agent_module = grid_agent
+            grid_agent.PRESERVE_PIPE_TABLES = True
             grid_agent.console = self.tool_console
             self.backend = choose_backend(non_interactive=True)
             self.memory = Memory(MEMORY_FILE)
@@ -2315,6 +2316,45 @@ class GridTuiApp(App):
             elif name != "grid.ui" or not value.get("artifactPath"):
                 return
             self._artifact_card(value)
+
+    @staticmethod
+    def _is_pipe_table_row(line: str) -> bool:
+        text = str(line or "").strip()
+        return (
+            len(text) > 2
+            and text.startswith("|")
+            and text.endswith("|")
+        )
+
+    def write_answer(self, answer: str) -> None:
+        if not answer:
+            return
+        text_buf: list[str] = []
+        table_buf: list[str] = []
+
+        def flush_text() -> None:
+            if not text_buf:
+                return
+            chunk = "\n".join(text_buf)
+            if chunk.strip():
+                self.write_chat(chunk.rstrip() + "\n")
+            text_buf.clear()
+
+        def flush_table() -> None:
+            if not table_buf:
+                return
+            self._write_chat_table("\n".join(table_buf))
+            table_buf.clear()
+
+        for line in answer.splitlines():
+            if self._is_pipe_table_row(line):
+                flush_text()
+                table_buf.append(line)
+            else:
+                flush_table()
+                text_buf.append(line)
+        flush_table()
+        flush_text()
 
     def _write_chat_table(self, data: str) -> None:
         rows = []
@@ -5594,11 +5634,17 @@ class GridTuiApp(App):
         self.hide_live()
         if answer:
             self.last_answer = answer
-            self.write_chat(f"\n[bold {M_BRIGHT}]GRID[/]\n{answer}\n")
+            self.write_chat(f"\n[bold {M_BRIGHT}]GRID[/]\n")
+            self.write_answer(answer)
         tables = self._pending_tables
         self._pending_tables = []
-        for data in tables:
-            self._write_chat_table(data)
+        answer_has_table = any(
+            self._is_pipe_table_row(line)
+            for line in str(answer or "").splitlines()
+        )
+        if not answer_has_table:
+            for data in tables:
+                self._write_chat_table(data)
         with self._stream_lock:
             self._stream_buf = ""
         if self.queue:
