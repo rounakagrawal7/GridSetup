@@ -4,9 +4,9 @@
 
 ### General Reconnaissance & Intelligence Dashboard
 
-*Local-first AI agent with **GRID Life** — a persistent agent with goals, a diary and a heartbeat — plus human-approved DNA skill evolution, an 85-tool reconnaissance stack, a four-tab terminal workspace, and Compose Desktop/Android clients.*
+*Local-first AI agent with **GRID Life** — a persistent agent with goals, a diary and a heartbeat — plus human-approved DNA skill evolution, an 86-tool reconnaissance stack, a four-tab terminal workspace, and Compose Desktop/Android clients.*
 
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/) [![Tools](https://img.shields.io/badge/85%20Tools-Recon%2FRadio%2FSAT%2FIoT-orange.svg)](README.md) [![TUI](https://img.shields.io/badge/TUI-Terminal%20Workspace-4B8BBE.svg)](#install-and-run-the-tui) [![Desktop + Android](https://img.shields.io/badge/Desktop%20%2B%20Android-Compose%20Multiplatform-7F52FF.svg)](clients/) [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00FF88.svg)](docs/ADR-0002-kmp-agent-ui.md) [![Local-First](https://img.shields.io/badge/Local--First-Optional%20Sync-green.svg)](README.md) [![User Manual](https://img.shields.io/badge/User%20Manual-GRID_Tools_Test_Guide-blueviolet.svg)](GRID_Tools_Test_Guide.docx)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/) [![Tools](https://img.shields.io/badge/86%20Tools-Recon%2FRadio%2FSAT%2FIoT-orange.svg)](README.md) [![TUI](https://img.shields.io/badge/TUI-Terminal%20Workspace-4B8BBE.svg)](#install-and-run-the-tui) [![Desktop + Android](https://img.shields.io/badge/Desktop%20%2B%20Android-Compose%20Multiplatform-7F52FF.svg)](clients/) [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00FF88.svg)](docs/ADR-0002-kmp-agent-ui.md) [![Local-First](https://img.shields.io/badge/Local--First-Optional%20Sync-green.svg)](README.md) [![User Manual](https://img.shields.io/badge/User%20Manual-GRID_Tools_Test_Guide-blueviolet.svg)](GRID_Tools_Test_Guide.docx)
 
 </div>
 
@@ -53,6 +53,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 - **Full local command parity**: classic slash commands, `/apikey`, provider/model switching, memory, skills and DNA forms all work without `--api`. `/host start` serves desktop/Android from inside the TUI, with a shared run lock.
 - **Investigation follow-ups**: “search again” and “this topic” resolve against recent conversation instead of being searched literally; recent results are cached, and “what have you searched?” lists the session's queries. News questions use `web_search`; OSINT is reserved for concrete domains, IPs, emails, phones and usernames.
 - **Tool results in chat**: if the final answer omits a substantial OSINT/search/document result, the TUI adds a compact preview in chat and points to the activity rail for the full output.
+- **Searchable refs**: large tool outputs are indexed locally with SQLite FTS5. `ref_search`/`/ref search` returns matching ref IDs and snippets, and `ref_read` pulls the full result back without loading everything into the conversation.
 - **Launchers and packaging**: `grid.cmd` / `grid.sh` run from a clone; per-user installers add the `grid` command and desktop/Start Menu shortcuts; `pip install -e .` exposes `grid`, `grid-tui` and `grid-agent`.
 - **GRID Life**: a persistent local agent with identity, goals, commitments, heartbeat, iLog, diary and messages. Start, pause, resume and stop it from the desktop or Android; normal work runs without prompts, while deletion, disk/format and shutdown still ask first.
 - **DNA Level 2**: a shared room where you, GRID and OpenCode can propose skills, inspect diffs and test output, request changes, and approve or reject adoption. Approved skills are staged, tested, verified, recorded in `refs/dna/generations/` and applied only under `skills/`.
@@ -68,8 +69,8 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **361 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
-- The default checkout exposes **85 tools**: 82 built-in tools plus 3 bundled GRID-native skills. The live count in the status bar grows when you adopt more skills. The manual documents the 82 built-ins; the bundled skills are documented in their `SKILL.md` files.
+- Python suite: **364 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
+- The default checkout exposes **86 tools**: 83 built-in tools plus 3 bundled GRID-native skills. `ref_search` searches the local refs index; the live count in the status bar grows when you adopt more skills.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
 ### Security and local data
@@ -132,9 +133,11 @@ The latest release adds a real memory system that works across sessions with **z
 | `remember that ...` | Chat shortcut for `/memory add` |
 | `forget that ...` | Chat shortcut for `/memory forget` |
 | `/ref <id>` | Read a full offloaded tool output |
+| `/ref search <query>` | Search offloaded tool outputs (SQLite FTS5) |
 | `memory_recall` | Tool — search layered memory for context |
 | `memory_status` | Tool — memory layer health |
-| `ref_read` | Tool — pull an offloaded ref by id |
+| `ref_read` | Tool - pull an offloaded ref by id |
+| `ref_search` | Tool - search offloaded refs by keyword and return matching ids + snippets |
 
 The profile refuses credentials, API keys, passwords and secrets. You can also edit `grid_persona.md` directly; it is read again on the next turn.
 
@@ -361,7 +364,7 @@ Useful flags:
 
 If `--check` fails, fix the FAIL lines it prints. Do not launch until all required checks pass.
 
-If the model says it has no tools, make sure Ollama is running and the model supports at least a 16k context. GRID sets `num_ctx=16384`; a smaller context truncates the 85-tool schema.
+If the model says it has no tools, make sure Ollama is running and the model supports at least a 16k context. GRID sets `num_ctx=16384`; a smaller context truncates the 86-tool schema.
 
 To switch models in the terminal, use `/model` for the picker or `/model <name>` to switch directly. A unique substring works too: `/model 12b` resolves to `gemma4:12b-it-qat` if that is the only match. Local thinking is off by default for predictable tool calls; set `"think": true` in `config.json` to enable it. The default stream timeout is 900 seconds; raise `"stream_timeout_seconds"` further only if a large CPU model still needs more time.
 
@@ -552,7 +555,7 @@ An explicit `/life pause` still wins. Advanced subcommands (`status`, `log`, `go
 
 GRID Life uses the same identity as `/persona`. If you set `/persona set TinaGrid`, then:
 - `/life` starts as TinaGrid and knows `Moltbook as TinaGrid`;
-- its prompt includes the persona, the persistent Moltbook history, and the full 85-tool registry;
+- its prompt includes the persona, the persistent Moltbook history, and the full 86-tool registry;
 - `/persona clear` resets the life identity to `GRID` and asks again on the next `/life`.
 
 Public social writes are autonomous in life mode, but every post, reply and profile update is checked first. The operator's name, location, timezone, hostname, local IP, file paths, email/phone, passwords, tokens and API keys are blocked before anything is sent.
@@ -1065,6 +1068,7 @@ The `email` section must already have working SMTP settings. With `mode: "auto"`
 | `grid_micro.py` | Microcontroller IoT (ESP32, Arduino, LoRa) |
 | `grid_skills.py` | Self-authored Python skills |
 | `grid_skilldocs.py` | Agent Skills (`SKILL.md`) discovery, validation and loading |
+| `grid_refs.py` | SQLite FTS5 index and search over offloaded tool outputs |
 | `grid_skill_portability.py` | Agent Skills import/export and external-root validation |
 | `skill_cli.py` | CLI for listing, validating, importing and exporting Agent Skills |
 | `skill_library/` | Built-in SKILL.md procedures (MIT) |
@@ -1229,6 +1233,7 @@ These commands work in the classic terminal and in the TUI. Commands the TUI doe
 | `/plan` | Toggle step-by-step planner mode |
 | `/memory [query\|clear]` | View / recall / clear layered memory |
 | `/ref <id>` | Read an offloaded tool output |
+| `/ref search <query>` | Search offloaded tool outputs |
 | `/apikey` | Configure API keys (YouTube, Shodan, VirusTotal, etc.) |
 | `/attach <path>` | Attach a file to the next message (TUI) |
 | `/cwd` | Show the working directory (TUI) |
@@ -1267,7 +1272,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **361 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **364 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

@@ -145,7 +145,7 @@ HOST_ONLY_COMMANDS = {
     "/jobs": "Dynamic skills",
     "/social": "Moltbook social",
     "/rea": "Authorized reverse engineering",
-    "/ref": "Read an offloaded tool result",
+    "/ref": "Read or search offloaded tool results",
     "/plan": "Toggle planner mode",
     "/comms": "Communication channels",
     "/ctf": "Local CTF sandbox",
@@ -5920,6 +5920,7 @@ class GridTuiApp(App):
             "  /cancel    cancel the current run\n"
             "  /clear     clear chat, activity and session memory\n"
             "  /save      save memory now\n"
+            "  /ref       read <id> or search <query> offloaded tool output\n"
             "  /quit      exit\n\n"
             f"[bold {M}]DNA room[/]\n"
             "  Plain text posts to the open room. @grid asks GRID to reply;\n"

@@ -44,6 +44,7 @@ from grid_game import game_main as game_tool
 from grid_docs import document_read as document_read_tool
 from grid_context import compress_messages
 from grid_optional import nuclei_scan, pio_build, sherlock_scan
+from grid_refs import RefIndex
 from rich.text import Text
 from rich import box
 
@@ -1051,6 +1052,12 @@ class Recaller:
                 f.write(result)
         except (OSError, PermissionError):
             pass
+        try:
+            if Tools.ref_index is None:
+                Tools.ref_index = RefIndex(REFS_DIR)
+            Tools.ref_index.index_file(rid, result, tool_name, target)
+        except Exception:
+            pass
         if self.db is not None:
             try:
                 self.db.store_memory_ref(rid, tool_name, target, result[:500], path)
@@ -1248,6 +1255,7 @@ class Tools:
     skills = None
     skilldocs = None
     mcp = None
+    ref_index = None
     life = None
     cancel_token = None
     policy = None
@@ -4634,6 +4642,31 @@ Comment Data:
         return Tools.recaller.read_ref(rid)
 
     @staticmethod
+    def _ref_search(query: str) -> str:
+        query = str(query or "").strip()
+        if not query:
+            return "Usage: ref_search <query>"
+        try:
+            if Tools.ref_index is None:
+                Tools.ref_index = RefIndex(REFS_DIR)
+            results = Tools.ref_index.search(query, limit=5)
+        except Exception as exc:
+            return f"Ref search failed: {exc}"
+        if not results:
+            return f"No offloaded refs matched '{query}'."
+        lines = [f"Ref search results for '{query}':"]
+        for index, row in enumerate(results, 1):
+            source = row.get("source") or "tool output"
+            target = row.get("target") or ""
+            detail = f" · {target}" if target else ""
+            lines.append(
+                f"{index}. {row.get('ref_id')}  ({source}{detail})\n"
+                f"   {row.get('snippet') or '(no snippet)'}"
+            )
+        lines.append("Use ref_read <id> for the full output.")
+        return "\n".join(lines)
+
+    @staticmethod
     def _pb_sync(_unused: str = "") -> str:
         if not Tools.pb or not Tools.pb.token:
             return "PocketBase not connected. Start it first with /pb."
@@ -4738,6 +4771,7 @@ Tools._reg("memory_add",        Tools._memory_add,     "Persist a durable fact o
 Tools._reg("memory_recall",     Tools._memory_recall,  "Search GRID's layered memory (persona, facts, scenarios) for context relevant to a query. Use when the user references earlier work or asks 'do you remember'.", "query text")
 Tools._reg("memory_status",     Tools._memory_status,  "Show GRID's memory layer status: count of atoms, scenarios, offloaded refs, persona size.", "(ignored)")
 Tools._reg("ref_read",          Tools._ref_read,       "Read the full offloaded output for a saved tool reference id. Use to recover verbose tool output that was saved to disk.", "ref_id")
+Tools._reg("ref_search",        Tools._ref_search,     "Search all offloaded tool outputs by keyword and return matching ref ids with snippets. Use before ref_read when you need to find a previous large result.", "search query")
 Tools._reg("analyze_image",    Tools._analyze_image,  "Full image analysis: OCR text extraction, face detection, QR/barcode decoding, brightness/sharpness. Accepts path to any image file (PNG, JPG, etc.).", "path to image file")
 Tools._reg("screenshot_ocr",    Tools._screenshot_ocr, "Take a screenshot and extract all visible text via OCR. Returns the captured image path and any text found.", "(ignored)")
 Tools._reg("camera_check",      Tools._camera_check,   "Validate a camera stream by connecting and grabbing a frame. Accepts IP:port or full URL (http/rtsp/rtmp). Returns resolution, brightness, sharpness, and live/offline status.", "IP:port or full URL (e.g. '192.168.1.1:8080' or 'rtsp://...')")
@@ -7803,9 +7837,12 @@ def main(argv=None):
                         parts = cmd.split(maxsplit=1)
                         rid = parts[1].strip() if len(parts) > 1 else ""
                         if not rid:
-                            console.print(f"  [{M_DIM}]Usage: /ref <id> — read an offloaded tool output.[/]\n")
+                            console.print(f"  [{M_DIM}]Usage: /ref <id> — read an offloaded tool output; /ref search <query>.[/]\n")
                             continue
-                        console.print(f"  [{M}]{recaller.read_ref(rid)}[/]\n")
+                        if rid.lower().startswith("search "):
+                            console.print(f"  [{M}]{Tools._ref_search(rid[7:].strip())}[/]\n")
+                        else:
+                            console.print(f"  [{M}]{recaller.read_ref(rid)}[/]\n")
                         continue
 
                     if cmd == "/gcal" or cmd.startswith("/gcal "):

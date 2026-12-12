@@ -2540,11 +2540,16 @@ class GridAPIServer:
     def _cmd_ref(self, args: str) -> str:
         tools = getattr(self.runtime, "Tools", None)
         recaller = getattr(tools, "recaller", None) if tools is not None else None
-        if recaller is None:
-            return "Memory layer not active."
         ref_id = args.strip()
         if not ref_id:
-            return "Usage: /ref <id> — read an offloaded tool output."
+            return "Usage: /ref <id> — read an offloaded tool output; /ref search <query>."
+        if ref_id.lower().startswith("search "):
+            search = getattr(tools, "_ref_search", None)
+            if not callable(search):
+                return "Ref search is unavailable."
+            return search(ref_id[7:].strip())
+        if recaller is None:
+            return "Memory layer not active."
         return recaller.read_ref(ref_id)
 
     def _cmd_rea(self, args: str) -> str:
