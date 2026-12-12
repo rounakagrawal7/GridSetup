@@ -122,7 +122,7 @@ def build_bundle(output: str | None = None, zip_it: bool = True) -> Path:
 
     if not zip_it:
         return stage
-    archive = stage.with_suffix(".zip")
+    archive = stage.parent / f"{stage.name}.zip"
     if archive.exists():
         archive.unlink()
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
