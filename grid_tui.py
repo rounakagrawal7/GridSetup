@@ -6047,9 +6047,14 @@ def main(argv=None) -> int:
     if args.token_file and not os.path.isabs(args.token_file):
         args.token_file = str((launch_dir / args.token_file).resolve())
     try:
-        os.chdir(Path(__file__).resolve().parent)
+        from grid_core.paths import prepare_runtime_home
+
+        os.chdir(prepare_runtime_home())
     except OSError:
-        pass
+        try:
+            os.chdir(Path(__file__).resolve().parent)
+        except OSError:
+            pass
 
     host = None
     if args.connect is not None:

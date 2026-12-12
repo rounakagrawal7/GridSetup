@@ -4,7 +4,7 @@ from pathlib import Path
 
 import grid_agent
 from grid_agent import Tools
-from grid_tool_result import ToolResult
+from grid_core.tool_result import ToolResult
 
 
 class ToolResultTests(unittest.TestCase):

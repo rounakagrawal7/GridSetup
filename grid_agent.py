@@ -44,8 +44,8 @@ from grid_game import game_main as game_tool
 from grid_docs import document_read as document_read_tool
 from grid_context import compress_messages
 from grid_optional import nuclei_scan, pio_build, sherlock_scan
-from grid_refs import RefIndex
-from grid_planner import Planner
+from grid_core.refs import RefIndex
+from grid_core.planner import Planner
 from rich.text import Text
 from rich import box
 
@@ -4516,7 +4516,7 @@ Comment Data:
             if isinstance(result, str):
                 result = ANSI_ESCAPE_RE.sub("", result)
             try:
-                from grid_audit import default_audit
+                from grid_core.audit import default_audit
                 from grid_permissions import classify_tool
 
                 result_text = str(result or "").strip().lower()
@@ -4540,7 +4540,7 @@ Comment Data:
             except Exception:
                 pass
             try:
-                from grid_tool_result import ToolResult
+                from grid_core.tool_result import ToolResult
 
                 contract = ToolResult.from_text(
                     tool_name, result, tool_input
@@ -6707,6 +6707,12 @@ def main(argv=None):
         help="run the local AG-UI HTTP API for desktop and Android clients",
     )
     args = parser.parse_args(argv)
+    try:
+        from grid_core.paths import prepare_runtime_home
+
+        os.chdir(prepare_runtime_home())
+    except OSError:
+        pass
 
     if args.resident:
         global console

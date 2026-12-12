@@ -25,12 +25,12 @@ grid-tui = "grid_tui:main"
 grid-agent = "grid_agent:main"
 
 [tool.setuptools]
+packages = ["grid_core"]
 py-modules = [
     "dna_cli",
     "grid_agent",
     "grid_agent_social",
     "grid_api",
-    "grid_audit",
     "grid_awake",
     "grid_context",
     "grid_ctf",
@@ -49,10 +49,8 @@ py-modules = [
     "grid_osint",
     "grid_pb",
     "grid_permissions",
-    "grid_planner",
     "grid_radio",
     "grid_rea",
-    "grid_refs",
     "grid_resident",
     "grid_satellite",
     "grid_sheets",
@@ -63,7 +61,6 @@ py-modules = [
     "grid_tray",
     "grid_tui",
     "grid_tui_host",
-    "grid_tool_result",
     "grid_ui",
     "grid_vision",
     "skill_cli",

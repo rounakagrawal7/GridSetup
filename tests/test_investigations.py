@@ -3,7 +3,7 @@
 import unittest
 
 from grid_agent import GridOrchestrator, Tools
-from grid_planner import Planner
+from grid_core.planner import Planner
 
 
 class FakeBackend:

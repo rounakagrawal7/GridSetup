@@ -37,7 +37,7 @@ jobs:
       - name: Validate PowerShell scripts
         shell: pwsh
         run: |
-          $files = @("run.ps1", "install_autostart.ps1", "uninstall_autostart.ps1", "install_opencode_mcp.ps1", "install_launchers.ps1", "uninstall_launchers.ps1")
+          $files = @("run.ps1", "install_autostart.ps1", "uninstall_autostart.ps1", "install_opencode_mcp.ps1", "install_launchers.ps1", "uninstall_launchers.ps1", "install_grid.ps1")
           foreach ($file in $files) {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$null, [ref]$errors) | Out-Null
@@ -64,6 +64,9 @@ jobs:
 
       - name: Routing evals
         run: python evals/run_evals.py
+
+      - name: Build wheel
+        run: python -m pip wheel . --no-deps -w dist
 
   android:
     runs-on: ubuntu-latest

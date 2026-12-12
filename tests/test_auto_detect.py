@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from grid_agent import GridOrchestrator, Tools, strip_markdown
-from grid_planner import Planner
+from grid_core.planner import Planner
 
 
 class FakeBackend:

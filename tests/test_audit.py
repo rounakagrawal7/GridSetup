@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from grid_audit import AuditLog
+from grid_core.audit import AuditLog
 
 
 class AuditLogTests(unittest.TestCase):

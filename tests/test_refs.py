@@ -4,7 +4,7 @@ from pathlib import Path
 
 import grid_agent
 from grid_agent import Recaller, Tools
-from grid_refs import RefIndex
+from grid_core.refs import RefIndex
 
 
 class RefIndexTests(unittest.TestCase):

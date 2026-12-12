@@ -102,6 +102,8 @@ class LauncherTests(unittest.TestCase):
         text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("install_launchers.ps1", text)
         self.assertIn("uninstall_launchers.ps1", text)
+        self.assertIn("install_grid.ps1", text)
+        self.assertIn("pip wheel . --no-deps", text)
 
     def test_unix_installers_exist(self):
         install = (ROOT / "install_launchers.sh").read_text(encoding="utf-8")
