@@ -12,6 +12,7 @@ import argparse
 import atexit
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -123,6 +124,8 @@ TUI_COMMANDS = {
     "/model": "List or switch models",
     "/copy": "Copy the last response or your prompt",
     "/attach": "Attach a text or image file to the next message",
+    "/cwd": "Show the working directory",
+    "/cd": "Change the working directory",
     "/host": "Start, stop or inspect the local API server",
     "/apikey": "Configure optional API keys",
     "/new": "Start a new host thread",
@@ -1351,7 +1354,9 @@ class GridTuiApp(App):
         padding: 1 2;
     }}
     #activity {{
-        width: 34;
+        width: 46%;
+        min-width: 44;
+        max-width: 72;
         border: none;
         border-left: solid {M_BORDER};
         background: {M_PANEL};
@@ -1788,6 +1793,9 @@ class GridTuiApp(App):
         self.run_lock = threading.Lock()
         self.api_server = None
         self.dna_waker = None
+        self.workspace = str(
+            Path(os.environ.get("GRID_WORKDIR") or os.getcwd()).expanduser()
+        )
         self._tool_calls: dict[str, dict] = {}
         self.agent_module = None
         self.activity_visible = False
@@ -1952,6 +1960,15 @@ class GridTuiApp(App):
                 atexit.register(self._close_db)
 
             self.tools = Tools
+            workspace = Path(
+                getattr(Tools, "workspace", self.workspace)
+            ).expanduser()
+            try:
+                workspace = workspace.resolve()
+            except OSError:
+                pass
+            self.workspace = str(workspace)
+            Tools.workspace = workspace
             try:
                 from grid_dna import DnaStore
                 rooms = DnaStore().list_rooms()
@@ -2112,10 +2129,19 @@ class GridTuiApp(App):
                 str(record.get("input") or ""),
                 str(event.get("content") or ""),
             )
-        elif kind == "CUSTOM" and event.get("name") == "grid.ui":
+        elif kind == "CUSTOM":
+            name = str(event.get("name") or "")
             value = event.get("value")
-            if isinstance(value, dict):
-                self._artifact_card(value)
+            if not isinstance(value, dict):
+                return
+            if name == "grid.artifact":
+                value = {
+                    "artifactPath": value.get("path"),
+                    "artifactKind": value.get("kind"),
+                }
+            elif name != "grid.ui" or not value.get("artifactPath"):
+                return
+            self._artifact_card(value)
 
     def _tool_card(self, name: str, tool_input: str, result: str) -> None:
         risk = classify_tool(name)
@@ -2130,10 +2156,14 @@ class GridTuiApp(App):
         }
         body = Text()
         if tool_input:
-            body.append("Input\n", style=f"bold {M_MUTED}")
-            body.append(tool_input[:400] + "\n\n", style=M_TEXT)
+            lines = tool_input.splitlines()
+            preview = lines[0][:220]
+            if len(lines) > 1:
+                preview += f"  (+{len(lines) - 1} lines)"
+            body.append("→ ", style=M_DIM)
+            body.append(preview + "\n\n", style=M_TEXT)
         body.append("Result\n", style=f"bold {M_MUTED}")
-        body.append((result[:1800] or "(empty)"), style=M_TEXT)
+        body.append((result[:1200] or "(empty)"), style=M_TEXT)
         panel = Panel(
             body,
             title=f"{name} · {RISK_LABELS.get(risk, risk)}",
@@ -2141,13 +2171,29 @@ class GridTuiApp(App):
             padding=(0, 1),
         )
         self.post_renderable(panel, reveal=True)
+        self.post_renderable(Text("\n"))
 
     def _artifact_card(self, value: dict) -> None:
-        path = Path(str(value.get("artifactPath") or ""))
+        raw = str(value.get("artifactPath") or "").strip()
+        if not raw:
+            return
+        path = Path(raw).expanduser()
+        try:
+            path = path.resolve()
+        except OSError:
+            pass
+        if not path.exists():
+            candidate = Path(self.workspace) / raw
+            if candidate.exists():
+                path = candidate
+        if path.is_dir():
+            return
         kind = str(value.get("artifactKind") or "artifact")
         body = Text()
         body.append(f"{path}\n", style=f"bold {M_TEXT}")
         body.append(f"Kind: {kind}\n", style=M_PURPLE)
+        if not path.exists():
+            body.append("Status: missing\n", style=M_WARN)
         try:
             size = path.stat().st_size
             body.append(f"Size: {size} bytes\n", style=M_MUTED)
@@ -2182,6 +2228,7 @@ class GridTuiApp(App):
             ),
             reveal=True,
         )
+        self.post_renderable(Text("\n"))
 
     def set_status(self, text: Any) -> None:
         try:
@@ -2250,6 +2297,10 @@ class GridTuiApp(App):
         line.append(life, style=life_style)
         line.append(separator, style=M_BORDER)
         line.append(f"DNA: {self.dna_label}", style=M_PURPLE)
+        if width >= 125:
+            line.append(separator, style=M_BORDER)
+            directory = Path(self.workspace).name or self.workspace
+            line.append(f"dir:{directory[:20]}", style=M_MUTED)
         if width >= 105:
             line.append(separator, style=M_BORDER)
             line.append(self._elapsed(), style=M_MUTED)
@@ -2332,6 +2383,7 @@ class GridTuiApp(App):
             ("copy-last", "Copy last response", "copy clipboard answer"),
             ("copy-prompt", "Copy last prompt", "copy clipboard question"),
             ("attach-file", "Attach a file to the next message", "attach file path"),
+            ("workspace", "Workspace: change directory", "cd cwd folder directory"),
             ("threads-list", "Host: list threads", "threads sessions history"),
             ("threads-pick", "Host: pick a thread", "threads sessions picker"),
             ("threads-resume", "Host: resume thread…", "threads sessions resume"),
@@ -2461,6 +2513,16 @@ class GridTuiApp(App):
             lambda value: self.attach_file(value) if value else None,
         )
 
+    def prompt_workspace(self) -> None:
+        self.push_screen(
+            PromptScreen(
+                "Working directory",
+                "Folder for relative file and shell operations",
+                default=self.workspace,
+            ),
+            lambda value: self.set_workspace(value) if value else None,
+        )
+
     def _maybe_attach_path(self, text: str) -> bool:
         value = str(text or "").strip().strip('"').strip("'")
         if not value:
@@ -2561,6 +2623,7 @@ class GridTuiApp(App):
             "copy-last": lambda: self.copy_last("answer"),
             "copy-prompt": lambda: self.copy_last("prompt"),
             "attach-file": self.prompt_attach_file,
+            "workspace": self.prompt_workspace,
             "threads-list": self.list_host_threads,
             "threads-pick": self.prompt_thread_picker,
             "threads-resume": self.prompt_resume_thread,
@@ -4269,9 +4332,19 @@ class GridTuiApp(App):
                 f"[{M_DIM}]Model:[/] {getattr(self.backend, 'model', '?')}\n"
                 f"[{M_DIM}]Backend:[/] {getattr(self.backend, 'type', '?')}\n"
                 f"[{M_DIM}]Tools:[/] {len(self.tools.registry) if self.tools else 0}\n"
+                f"[{M_DIM}]Working dir:[/] {self.workspace}\n"
+                f"[{M_DIM}]Config:[/] {Path('config.json').resolve()}\n"
                 f"[{M_DIM}]Turns:[/] {turns}\n"
                 f"[{M_DIM}]Queue:[/] {len(self.queue)}\n"
             )
+        elif name in ("/cwd", "/cd"):
+            target = command.partition(" ")[2].strip()
+            if name == "/cwd" or not target:
+                self.write_chat(
+                    f"\n[{M_DIM}]Working directory:[/] {self.workspace}\n"
+                )
+            else:
+                self.set_workspace(target)
         elif name == "/model":
             if not self.ready:
                 self.write_activity(f"[{M_WARN}]GRID is still starting.[/]")
@@ -4417,6 +4490,39 @@ class GridTuiApp(App):
             self._local_command_worker(command)
         else:
             self.write_activity(f"[{M_WARN}]Unknown command:[/] {name}")
+
+    def set_workspace(self, value: str) -> None:
+        raw = str(value or "").strip().strip('"').strip("'")
+        if not raw:
+            self.write_chat(
+                f"\n[{M_DIM}]Working directory:[/] {self.workspace}\n"
+            )
+            return
+        if self.host is not None:
+            self.write_activity(
+                f"[{M_WARN}]--connect keeps the host's workspace; "
+                "change it from the host TUI or run the local TUI.[/]"
+            )
+            return
+        candidate = Path(raw).expanduser()
+        if not candidate.is_absolute():
+            candidate = Path(self.workspace) / candidate
+        try:
+            candidate = candidate.resolve()
+        except OSError:
+            pass
+        if not candidate.is_dir():
+            self.write_activity(
+                f"[{M_WARN}]Not a directory:[/] {candidate}"
+            )
+            return
+        self.workspace = str(candidate)
+        if self.tools is not None:
+            self.tools.workspace = candidate
+        self.write_chat(
+            f"\n[{M_DIM}]Working directory:[/] {candidate}\n"
+        )
+        self.refresh_status()
 
     @work(thread=True, group="model")
     def switch_model(self, requested: str) -> None:
@@ -5397,6 +5503,8 @@ class GridTuiApp(App):
             "  /provider  change provider (Ollama, LM Studio, OpenRouter, OpenAI)\n"
             "  /copy      copy the last response; /copy prompt copies your question\n"
             "  /attach    attach a text or image file to the next message\n"
+            "  /cwd       show the working directory\n"
+            "  /cd <dir>  change the working directory\n"
             "  /host      start|stop|status the local API server\n"
             "  /apikey    configure optional API keys\n"
             "  /model     list models; /model <name> switches\n"
@@ -5442,6 +5550,22 @@ def main(argv=None) -> int:
         help="path to the host API token file (default: run/api_token)",
     )
     args = parser.parse_args(argv)
+
+    # Run GRID's config/runtime from the clone, but keep the directory the user
+    # launched from as the workspace for relative file and shell operations.
+    try:
+        launch_dir = Path(
+            os.environ.get("GRID_WORKDIR") or Path.cwd()
+        ).expanduser().resolve()
+    except OSError:
+        launch_dir = Path.cwd()
+    os.environ["GRID_WORKDIR"] = str(launch_dir)
+    if args.token_file and not os.path.isabs(args.token_file):
+        args.token_file = str((launch_dir / args.token_file).resolve())
+    try:
+        os.chdir(Path(__file__).resolve().parent)
+    except OSError:
+        pass
 
     host = None
     if args.connect is not None:

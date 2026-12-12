@@ -9,6 +9,10 @@ if command -v readlink >/dev/null 2>&1; then
     fi
 fi
 DIR=$(CDPATH= cd -- "$(dirname -- "$SCRIPT")" && pwd)
+if [ -z "${GRID_WORKDIR:-}" ]; then
+    GRID_WORKDIR=$(pwd)
+    export GRID_WORKDIR
+fi
 cd -- "$DIR"
 
 if [ -x "$DIR/.venv/bin/python" ]; then

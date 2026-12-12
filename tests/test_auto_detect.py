@@ -1,4 +1,6 @@
+import tempfile
 import unittest
+from pathlib import Path
 
 from grid_agent import GridOrchestrator, Tools, strip_markdown
 
@@ -48,6 +50,26 @@ class AutoDetectTests(unittest.TestCase):
             "Search the web for the latest Ollama release and summarize it in two sentences.",
             "web_search",
             "the latest Ollama release",
+        )
+
+    def test_file_location_queries_do_not_route_to_radio(self):
+        self.assert_call(
+            "i cant find the file . can you give me file location please",
+            "get_cwd",
+            "",
+        )
+        self.assert_call(
+            "where is Bunker_Survival_Plan_6Months.txt?",
+            "file_search",
+            "Bunker_Survival_Plan_6Months.txt",
+        )
+        self.assert_call(
+            "file location please", "get_cwd", ""
+        )
+        self.assert_call(
+            "find radio stations in Nepal",
+            "radio",
+            "browser search in Nepal",
         )
 
     def test_satellite_tools_routes_to_help(self):
@@ -184,6 +206,44 @@ class AutoDetectTests(unittest.TestCase):
             finally:
                 Tools.policy = old_policy
                 grid_agent.LIFE_NOTES_DIR = old_dir
+
+    def test_workspace_resolves_relative_file_operations(self):
+        old_workspace = Tools.workspace
+        old_policy = Tools.policy
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            Tools.workspace = root
+            Tools.policy = None
+            try:
+                result = Tools._write_file("notes.txt\n---\nhello workspace")
+                self.assertIn("notes.txt", result)
+                self.assertEqual(
+                    (root / "notes.txt").read_text(encoding="utf-8"),
+                    "hello workspace",
+                )
+                self.assertIn("hello workspace", Tools._read_file("notes.txt"))
+                listing = Tools._list_directory(".")
+                self.assertIn("notes.txt", listing)
+                self.assertEqual(Tools._get_cwd(), str(root))
+                found = Tools._file_search("notes.txt")
+                self.assertIn(str(root / "notes.txt"), found)
+            finally:
+                Tools.workspace = old_workspace
+                Tools.policy = old_policy
+
+    def test_config_round_trip_preserves_model(self):
+        import grid_agent
+
+        old_file = grid_agent.CONFIG_FILE
+        with tempfile.TemporaryDirectory() as tmp:
+            grid_agent.CONFIG_FILE = str(Path(tmp) / "config.json")
+            try:
+                grid_agent.save_config({"model": "gemma4:e4b"})
+                self.assertEqual(
+                    grid_agent.load_config().get("model"), "gemma4:e4b"
+                )
+            finally:
+                grid_agent.CONFIG_FILE = old_file
 
     def test_strip_markdown_for_plain_clients(self):
         clean = strip_markdown(

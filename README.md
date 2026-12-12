@@ -46,7 +46,8 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 
 ### New in this build
 
-- **Terminal workspace (TUI)**: a four-tab Textual workspace with streaming chat, Life controls, DNA rooms and a searchable tool browser. It includes rich tool/artifact cards, modal approvals, light/dark themes, `/` completion, file attach and drag/drop, a command palette, and copy/selection helpers.
+- **Terminal workspace (TUI)**: a four-tab Textual workspace with streaming chat, Life controls, DNA rooms and a searchable tool browser. It includes rich tool/artifact cards, modal approvals, light/dark themes, `/` completion, file attach and drag/drop, a command palette, a per-launch working directory (`/cwd`, `/cd`), and copy/selection helpers.
+- **Readable activity rail**: an adaptive wider panel, compact one-line tool inputs, spaced result cards, and artifact previews only when a real file path is present instead of a card for every tool event.
 - **One tab-aware composer**: Chat, Life, DNA and Tools share a single input. On DNA, plain text posts to the room, `@grid` asks GRID to reply and `@opencode` wakes OpenCode; typing on another tab can no longer leak into Chat.
 - **Full local command parity**: classic slash commands, `/apikey`, provider/model switching, memory, skills and DNA forms all work without `--api`. `/host start` serves desktop/Android from inside the TUI, with a shared run lock.
 - **Launchers and packaging**: `grid.cmd` / `grid.sh` run from a clone; per-user installers add the `grid` command and desktop/Start Menu shortcuts; `pip install -e .` exposes `grid`, `grid-tui` and `grid-agent`.
@@ -64,7 +65,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **340 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
+- Python suite: **346 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
 - The default checkout exposes **85 tools**: 82 built-in tools plus 3 bundled GRID-native skills. The live count in the status bar grows when you adopt more skills. The manual documents the 82 built-ins; the bundled skills are documented in their `SKILL.md` files.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
@@ -280,9 +281,11 @@ grid --connect http://host:8771 --token <token>
 
 `--connect` defaults to `http://127.0.0.1:8771` and reads `run/api_token`. Without `--connect`, the TUI runs in-process and owns the database itself. You can also start the API host from inside the TUI with `/host start`.
 
+**Working directory:** GRID keeps its `config.json`, `refs/` and `run/` data beside the clone, but relative file and shell operations use the directory you launch from. The status bar shows `dir:<name>`; `/cwd` prints the full path and `/cd <dir>` changes it. The installed `grid` command preserves the caller's directory, while desktop shortcuts start in the clone.
+
 **What you get:**
 
-- Four tabs — Chat, Life, DNA, Tools — with streaming responses, modal approvals and rich tool/artifact cards.
+- Four tabs — Chat, Life, DNA, Tools — with streaming responses, modal approvals, rich tool/artifact cards and a readable activity rail.
 - One composer that follows the active tab. On DNA, plain text posts to the room; `@grid` asks GRID to reply and `@opencode` wakes OpenCode.
 - Local Life controls, DNA rooms/proposals, memory, providers, models, sessions, `/apikey`, full slash-command parity and file attachments.
 - `Ctrl+P` command palette, `Ctrl+B` activity rail, `Ctrl+T` light/dark theme, `Ctrl+1..4` tab switching and `F1` help.
@@ -376,7 +379,7 @@ Only one GRID process can own `grid_data.duckdb`. Close the desktop app or stop 
 - **DNA** — rooms and transcripts, plus staged Level 2 proposals with Approve, Reject and Request changes.
 - **Tools** — searchable registry browser, per-tool input, and direct execution through the normal permission policy.
 
-The status bar shows the model, backend, tool count, tokens, Life state, DNA rooms and uptime. `Ctrl+P` opens a filterable command palette; `Ctrl+1..4` jumps between tabs. Type `/` for command completion: the list appears above the composer, and **Tab** or **→** accepts the inline completion. Subcommands and deeper arguments complete too (`/life start`, `/provider ollama`, `/life goal add`, `/memory status`).
+The status bar shows the model, backend, tool count, tokens, Life state, DNA rooms and uptime; on wide terminals it also shows `dir:<name>` for the working directory. `Ctrl+P` opens a filterable command palette; `Ctrl+1..4` jumps between tabs. Type `/` for command completion: the list appears above the composer, and **Tab** or **→** accepts the inline completion. Subcommands and deeper arguments complete too (`/life start`, `/provider ollama`, `/life goal add`, `/memory status`). `/cwd` prints the workspace and `/cd <dir>` changes it.
 
 Local mode has full command parity: commands the TUI does not handle itself are routed to the local command runtime, so `/social`, `/ctf`, `/rea`, `/jobs`, `/persona`, `/pb` and the other classic subcommands work without host mode. `/apikey` configures optional service keys, and `/host` starts or stops the in-process API server.
 
@@ -406,6 +409,8 @@ Local mode has full command parity: commands the TUI does not handle itself are 
 | `/provider` | Change provider: Ollama, LM Studio, OpenRouter or OpenAI |
 | `/copy` | Copy the last response; `/copy prompt` copies your question |
 | `/attach` | Attach a text or image file to the next message |
+| `/cwd` | Show the full working directory |
+| `/cd <dir>` | Change the working directory for file and shell tools |
 | `/host` | Start, stop or inspect the in-process API server |
 | `/apikey` | Configure optional API keys |
 | `/status` | Model, backend, tools, turns, queue |
@@ -479,6 +484,8 @@ powershell -ExecutionPolicy Bypass -File .\uninstall_launchers.ps1
 ```
 
 These launchers are included for every user who clones GRID, but the PATH entry and shortcuts are per-user. Each user opts in by running the installer once; `.\grid.cmd` and `./grid.sh` work from a clone without any installation.
+
+Both launchers keep the directory you invoked them from as the TUI workspace, while GRID's `config.json`, `refs/` and `run/` stay in the clone. Use `/cwd` to check it and `/cd <dir>` to change it.
 
 On Linux/macOS:
 
@@ -1219,6 +1226,8 @@ These commands work in the classic terminal and in the TUI. Commands the TUI doe
 | `/ref <id>` | Read an offloaded tool output |
 | `/apikey` | Configure API keys (YouTube, Shodan, VirusTotal, etc.) |
 | `/attach <path>` | Attach a file to the next message (TUI) |
+| `/cwd` | Show the working directory (TUI) |
+| `/cd <dir>` | Change the working directory (TUI) |
 | `/host` | `start\|stop\|status` the in-process API server (TUI) |
 | `/dna` | DNA tab; `/dna new\|refresh\|propose\|gap` (TUI) |
 | `/status` | Model, backend, tools, turns and queue (TUI) |
@@ -1253,7 +1262,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **340 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **346 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

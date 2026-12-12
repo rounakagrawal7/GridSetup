@@ -538,6 +538,38 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
             )
         )
 
+    async def test_grid_ui_without_artifact_skips_artifact_card(self):
+        self.app._tool_event(
+            {
+                "type": "CUSTOM",
+                "name": "grid.ui",
+                "value": {"root": {"type": "card", "title": "ping"}},
+            }
+        )
+        self.assertEqual(len(self.app.activity_buffer), 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.txt"
+            path.write_text("artifact body", encoding="utf-8")
+            self.app._tool_event(
+                {
+                    "type": "CUSTOM",
+                    "name": "grid.artifact",
+                    "value": {"path": str(path), "kind": "report"},
+                }
+            )
+            self.assertTrue(self.app.activity_buffer)
+
+    async def test_cd_changes_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.app.handle_command(f'/cd "{tmp}"')
+            self.assertEqual(self.app.workspace, str(Path(tmp).resolve()))
+            self.app.handle_command("/cwd")
+            self.assertIn(
+                str(Path(tmp).resolve()),
+                log_text(self.app.query_one("#chat")),
+            )
+
     async def test_start_and_stop_api_host(self):
         with mock.patch("grid_api.GridAPIServer") as server_cls:
             server = server_cls.return_value

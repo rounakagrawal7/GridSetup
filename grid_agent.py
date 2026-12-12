@@ -1252,6 +1252,17 @@ class Tools:
     policy = None
     _last_tool: str | None = None
     _last_input: str = ""
+    workspace: Path = Path(os.environ.get("GRID_WORKDIR") or os.getcwd()).expanduser()
+
+    @staticmethod
+    def _resolve_path(path: str) -> str:
+        """Resolve a user path against the launch/workspace directory."""
+        raw = os.path.expanduser(str(path or "").strip())
+        if not raw:
+            return str(Tools.workspace)
+        if os.path.isabs(raw):
+            return raw
+        return os.path.join(str(Tools.workspace), raw)
 
     _VAGUE_RE = re.compile(r"^(do\s+)?(it|that|same|again|repeat|once more)\b.*", re.IGNORECASE)
 
@@ -1315,12 +1326,17 @@ class Tools:
                 command = 'time /t'
         proc = None
         try:
+            kwargs = {}
+            workspace = str(Tools.workspace)
+            if os.path.isdir(workspace):
+                kwargs["cwd"] = workspace
             proc = subprocess.Popen(
                 command,
                 shell=True,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                **kwargs,
             )
             deadline = time.time() + 30
             while True:
@@ -1345,6 +1361,7 @@ class Tools:
     @staticmethod
     def _create_directory(path: str) -> str:
         try:
+            path = Tools._resolve_path(path)
             os.makedirs(path, exist_ok=True)
             return f"Directory created: {path}"
         except Exception as e:
@@ -1353,6 +1370,7 @@ class Tools:
     @staticmethod
     def _delete_file(filepath: str) -> str:
         try:
+            filepath = Tools._resolve_path(filepath)
             os.remove(filepath)
             return f"Deleted: {filepath}"
         except FileNotFoundError:
@@ -1374,6 +1392,8 @@ class Tools:
             redirected = Tools._life_note_path(filepath)
             if redirected != filepath:
                 filepath = redirected
+        else:
+            filepath = Tools._resolve_path(filepath)
         try:
             os.makedirs(os.path.dirname(filepath) or ".", exist_ok=True)
             with open(filepath, "w", encoding="utf-8") as f:
@@ -1406,6 +1426,7 @@ class Tools:
     @staticmethod
     def _read_file(filepath: str) -> str:
         try:
+            filepath = Tools._resolve_path(filepath)
             with open(filepath.strip(), "r", encoding="utf-8") as f:
                 content = f.read()
             return f"--- {filepath} ---\n{content}\n--- end ---"
@@ -1416,7 +1437,7 @@ class Tools:
 
     @staticmethod
     def _list_directory(path: str) -> str:
-        path = path.strip() or "."
+        path = Tools._resolve_path(path.strip() or ".")
         try:
             entries = os.listdir(path)
             if not entries:
@@ -1434,7 +1455,7 @@ class Tools:
 
     @staticmethod
     def _get_cwd(_unused: str = "") -> str:
-        return os.getcwd()
+        return str(Tools.workspace)
 
     # ── web tools ───────────────────────────────────────────
 
@@ -2625,7 +2646,7 @@ class Tools:
         lines.append(f"Hostname:      {socket.gethostname()}")
         lines.append(f"OS:            {sys.platform}")
         lines.append(f"Python:        {sys.version.split()[0]}")
-        lines.append(f"CWD:           {os.getcwd()}")
+        lines.append(f"CWD:           {Tools.workspace}")
         try:
             lines.append(f"CPU cores:     {os.cpu_count()}")
         except Exception:
@@ -2933,6 +2954,7 @@ Comment Data:
             name_pat, root = parts[0], "."
         else:
             name_pat, root = parts[0], parts[1]
+        root = Tools._resolve_path(root)
         if not os.path.isdir(root):
             return f"Error: directory '{root}' not found."
         try:
@@ -2940,7 +2962,7 @@ Comment Data:
             for dirpath, dirnames, filenames in os.walk(root):
                 for f in filenames:
                     if name_pat.lower() in f.lower() or (name_pat.startswith("*") and f.endswith(name_pat[1:])):
-                        full = os.path.join(dirpath, f)
+                        full = os.path.abspath(os.path.join(dirpath, f))
                         matches.append(full)
                 if len(matches) >= 50:
                     break
@@ -4647,6 +4669,8 @@ class GridOrchestrator:
             f"{getattr(self.backend, 'model', 'local')} model. "
             "You know where you are — you have full computer control over this Windows system, "
             "with access to the filesystem, shell, network, and internet. "
+            f"The working directory is {Tools.workspace}; relative file paths and shell commands resolve there. "
+            "For file-location questions use get_cwd or file_search, never radio. "
             "You know what you can do — you possess 16 capability groups detailed below. "
             "You know your purpose — OSINT gathering, network operations, automation, "
             "data analysis, and system management.\n\n"
@@ -5045,6 +5069,27 @@ class GridOrchestrator:
         ):
             return None
 
+        # File-location questions must never fall through to the generic
+        # "find/search" radio rule. Prefer file_search when a concrete name is
+        # present, otherwise return the working directory.
+        location_intent = re.search(
+            r"\b(?:where(?:'s| is)|location of|path (?:of|to)|locate|find)\b"
+            r"|\b(?:file|folder|directory)\s+(?:location|path)\b",
+            inp,
+        )
+        named = re.search(
+            r"([A-Za-z0-9_.()\-]+\.[A-Za-z0-9]{1,12})\b", orig
+        )
+        if location_intent and named:
+            return ("file_search", named.group(1))
+        if re.search(
+            r"\b(?:where(?:'s| is)|location of|path (?:of|to)|locate|find)\b"
+            r"[^?\n]*\b(?:file|folder|directory)\b"
+            r"|\b(?:file|folder|directory)\s+(?:location|path)\b",
+            inp,
+        ):
+            return ("get_cwd", "")
+
         # Direct hit: exact tool name mentioned at start. Prefer the longest
         # match so "screenshot ocr" wins over "screenshot".
         def _prefix_hit(name: str) -> bool:
@@ -5178,7 +5223,8 @@ class GridOrchestrator:
             (r"(?:list|show|find)\s+(?:all\s+)?(?:public\s+)?(?:KiwiSDR|kiwi|sdr)\s*(?:receivers?|nodes?)?", "radio", "kiwi list"),
             (r"(?:play|listen to)\s+(?:some\s+|the\s+)?(?:radio|music|stations?)\s+(?:from|in|by)\s+(.+)", "radio", lambda m: f"browser bycountry {m.group(1)}"),
             (r"(?:top|best)\s+(\d+)?\s*(?:radio\s+)?stations?\s*(?:world|worldwide|global)?", "radio", lambda m: f"browser top {m.group(1) or '10'}"),
-            (r"(?:search|find|look for)\s+(?:radio\s+)?(?:stations?\s+)?(?:named|called|for|about)?\s*(.+)", "radio", lambda m: f"browser search {m.group(1)}"),
+            (r"(?:search|find|look for)\s+(?:the\s+|some\s+)?(?:radio\s+)?stations?\s*(?:named|called|for|about)?\s*(.*)", "radio", lambda m: f"browser search {m.group(1)}"),
+            (r"(?:search|find|look for)\s+(?:radio|music)\b\s*(.*)", "radio", lambda m: f"browser search {m.group(1)}"),
             # Satellite tracking patterns
             (r"(?:where\s+(?:is|are)\s+)?(?:the\s+)?(?:ISS|International Space Station)\s*(?:\?|\s+now|\s+currently|\s+located|\s+above|\s+where)?", "satellite", "iss"),
             (r"(?:who is |who's |how many ).*iss.*(?:crew|astronaut|people|aboard|onboard|station)", "satellite", "iss"),
