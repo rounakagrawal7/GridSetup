@@ -104,6 +104,7 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("uninstall_launchers.ps1", text)
         self.assertIn("install_grid.ps1", text)
         self.assertIn("pip wheel . --no-deps", text)
+        self.assertIn("build_bundle.py", text)
 
     def test_unix_installers_exist(self):
         install = (ROOT / "install_launchers.sh").read_text(encoding="utf-8")

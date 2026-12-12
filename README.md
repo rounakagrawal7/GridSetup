@@ -59,6 +59,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 - **Structured tool contracts**: tool results now emit a `grid.tool` event with typed sources, artifact paths, error state and character counts; the TUI adds source domains and artifacts to its cards instead of re-parsing text.
 - **One-command setup**: `install_grid.ps1` / `install_grid.sh` create the venv, install dependencies, create config and install launchers in one step.
 - **Package boundary and runtime home**: planner/refs/audit/tool-result modules now live under `grid_core/`; `grid_core/paths.py` bootstraps a config/data home for wheel runs, and CI builds a wheel on every push.
+- **Portable bundle**: `tools/build_bundle.py` produces `dist/GRID-<version>.zip` from tracked files only, excluding config, refs, run data, logs, caches and untracked personal skills.
 - **Golden investigation tests**: offline Raxaul scenarios assert the right tool choice, date/source citations, and the “no confirmed construction start date” caveat.
 - **Launchers and packaging**: `grid.cmd` / `grid.sh` run from a clone; per-user installers add the `grid` command and desktop/Start Menu shortcuts; `pip install -e .` exposes `grid`, `grid-tui` and `grid-agent`.
 - **GRID Life**: a persistent local agent with identity, goals, commitments, heartbeat, iLog, diary and messages. Start, pause, resume and stop it from the desktop or Android; normal work runs without prompts, while deletion, disk/format and shutdown still ask first.
@@ -75,7 +76,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **379 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
+- Python suite: **381 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
 - The default checkout exposes **86 tools**: 83 built-in tools plus 3 bundled GRID-native skills. `ref_search` searches the local refs index; the live count in the status bar grows when you adopt more skills.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
@@ -272,6 +273,14 @@ powershell -ExecutionPolicy Bypass -File .\install_grid.ps1
 ```
 
 Add `-NoLaunch` / `--no-launch` if you only want setup and not an immediate launch. A true standalone executable is still not provided; GRID expects the clone's `config.json`, `refs/` and `run/` folders.
+
+**Portable bundle** for sharing GRID without local state:
+
+```powershell
+.\.venv\Scripts\python.exe tools\build_bundle.py
+```
+
+This creates `dist/GRID-<version>.zip` containing tracked source, `grid_core/`, skills, launchers, tests and docs. It deliberately excludes `config.json`, `refs/`, `run/`, `logs/`, `__pycache__` and untracked personal skills. The recipient unzips it and runs `install_grid.ps1`/`install_grid.sh`.
 
 **Install the `grid` command** (per user, no admin rights):
 
@@ -1077,6 +1086,7 @@ The `email` section must already have working SMTP settings. With `mode: "auto"`
 | `grid.cmd` / `grid.sh` | Repo-local TUI launchers (Windows / Unix) |
 | `install_launchers.ps1` / `install_launchers.sh` | Per-user `grid` command + desktop/Start Menu shortcuts |
 | `install_grid.ps1` / `install_grid.sh` | One-command venv + dependencies + config + launcher setup |
+| `tools/build_bundle.py` | Clean portable source bundle (tracked files only, no local state) |
 | `pyproject.toml` | Editable install exposing `grid`, `grid-tui` and `grid-agent` |
 | `grid_vision.py` | Computer vision — OCR, face detection, camera validation, video forensics |
 | `grid_osint.py` | OSINT engine — domain/IP/email/phone/username intel, camera search, dorking |
@@ -1296,7 +1306,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **379 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **381 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

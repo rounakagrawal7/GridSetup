@@ -68,6 +68,9 @@ jobs:
       - name: Build wheel
         run: python -m pip wheel . --no-deps -w dist
 
+      - name: Build portable bundle
+        run: python tools/build_bundle.py --no-zip
+
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 25
