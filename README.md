@@ -56,6 +56,8 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 - **Searchable refs**: large tool outputs are indexed locally with SQLite FTS5. `ref_search`/`/ref search` returns matching ref IDs and snippets, and `ref_read` pulls the full result back without loading everything into the conversation.
 - **Deterministic planner**: file-location questions, vague search follow-ups, explicit app launches and natural-language OSINT requests now go through `grid_planner.py` before the legacy phrase table.
 - **Security audit**: every tool call is appended to `logs/audit.jsonl` with redacted, truncated input/output previews; `GRID_AUDIT=off` disables it.
+- **Structured tool contracts**: tool results now emit a `grid.tool` event with typed sources, artifact paths, error state and character counts; the TUI adds source domains and artifacts to its cards instead of re-parsing text.
+- **One-command setup**: `install_grid.ps1` / `install_grid.sh` create the venv, install dependencies, create config and install launchers in one step.
 - **Golden investigation tests**: offline Raxaul scenarios assert the right tool choice, date/source citations, and the “no confirmed construction start date” caveat.
 - **Launchers and packaging**: `grid.cmd` / `grid.sh` run from a clone; per-user installers add the `grid` command and desktop/Start Menu shortcuts; `pip install -e .` exposes `grid`, `grid-tui` and `grid-agent`.
 - **GRID Life**: a persistent local agent with identity, goals, commitments, heartbeat, iLog, diary and messages. Start, pause, resume and stop it from the desktop or Android; normal work runs without prompts, while deletion, disk/format and shutdown still ask first.
@@ -72,7 +74,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **371 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
+- Python suite: **377 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
 - The default checkout exposes **86 tools**: 83 built-in tools plus 3 bundled GRID-native skills. `ref_search` searches the local refs index; the live count in the status bar grows when you adopt more skills.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
@@ -257,6 +259,18 @@ The TUI is the recommended terminal surface: one workspace for Chat, Life, DNA a
 # or
 ./.venv/bin/python grid_tui.py
 ```
+
+**One-command setup** (creates `.venv`, installs dependencies, creates `config.json`, installs the per-user command and shortcuts):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install_grid.ps1
+```
+
+```sh
+./install_grid.sh
+```
+
+Add `-NoLaunch` / `--no-launch` if you only want setup and not an immediate launch. A true standalone executable is still not provided; GRID expects the clone's `config.json`, `refs/` and `run/` folders.
 
 **Install the `grid` command** (per user, no admin rights):
 
@@ -1061,6 +1075,7 @@ The `email` section must already have working SMTP settings. With `mode: "auto"`
 | `grid_tui_host.py` | HTTP/SSE client for host mode (threads, approvals, tools, DNA) |
 | `grid.cmd` / `grid.sh` | Repo-local TUI launchers (Windows / Unix) |
 | `install_launchers.ps1` / `install_launchers.sh` | Per-user `grid` command + desktop/Start Menu shortcuts |
+| `install_grid.ps1` / `install_grid.sh` | One-command venv + dependencies + config + launcher setup |
 | `pyproject.toml` | Editable install exposing `grid`, `grid-tui` and `grid-agent` |
 | `grid_vision.py` | Computer vision — OCR, face detection, camera validation, video forensics |
 | `grid_osint.py` | OSINT engine — domain/IP/email/phone/username intel, camera search, dorking |
@@ -1074,6 +1089,7 @@ The `email` section must already have working SMTP settings. With `mode: "auto"`
 | `grid_skilldocs.py` | Agent Skills (`SKILL.md`) discovery, validation and loading |
 | `grid_refs.py` | SQLite FTS5 index and search over offloaded tool outputs |
 | `grid_planner.py` | Deterministic intent router for file, search, app-launch and OSINT safety shortcuts |
+| `grid_tool_result.py` | Structured tool-result contract: sources, artifacts, errors and character counts |
 | `grid_audit.py` | Local redacted JSONL audit log for tool calls |
 | `grid_skill_portability.py` | Agent Skills import/export and external-root validation |
 | `skill_cli.py` | CLI for listing, validating, importing and exporting Agent Skills |
@@ -1278,7 +1294,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **371 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **377 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

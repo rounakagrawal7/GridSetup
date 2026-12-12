@@ -63,6 +63,7 @@ py-modules = [
     "grid_tray",
     "grid_tui",
     "grid_tui_host",
+    "grid_tool_result",
     "grid_ui",
     "grid_vision",
     "skill_cli",

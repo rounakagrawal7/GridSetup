@@ -1257,14 +1257,22 @@ class ToolEventTests(unittest.TestCase):
         result = Tools.execute("fake_echo", "hello")
         self.assertEqual(result, "echo: hello")
         types = [event["type"] for event in self.events]
+        tool_types = [kind for kind in types if kind.startswith("TOOL_CALL")]
         self.assertEqual(
-            types[:4],
+            tool_types[:4],
             [
                 "TOOL_CALL_START",
                 "TOOL_CALL_ARGS",
                 "TOOL_CALL_END",
                 "TOOL_CALL_RESULT",
             ],
+        )
+        self.assertTrue(
+            any(
+                event.get("type") == "CUSTOM"
+                and event.get("name") == "grid.tool"
+                for event in self.events
+            )
         )
         call_id = self.events[0]["toolCallId"]
         tool_events = [
@@ -1280,7 +1288,12 @@ class ToolEventTests(unittest.TestCase):
             )
         )
         self.assertEqual(self.events[0]["toolCallName"], "fake_echo")
-        self.assertEqual(self.events[3]["content"], "echo: hello")
+        result_event = next(
+            event
+            for event in self.events
+            if event.get("type") == "TOOL_CALL_RESULT"
+        )
+        self.assertEqual(result_event["content"], "echo: hello")
 
     def test_rea_result_emits_artifact_event(self):
         self._register(

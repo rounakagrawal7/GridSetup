@@ -590,6 +590,33 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("My analysis follows.", text)
         self.assertNotIn("| --- | --- |", text)
 
+    async def test_tool_contract_is_stored_for_cards(self):
+        self.app._tool_event(
+            {
+                "type": "CUSTOM",
+                "name": "grid.tool",
+                "value": {
+                    "toolCallId": "call-contract",
+                    "tool": "web_search",
+                    "ok": True,
+                    "error": "",
+                    "sources": [
+                        {
+                            "title": "Raxaul",
+                            "url": "https://patnapress.com/x",
+                            "domain": "patnapress.com",
+                        }
+                    ],
+                    "artifacts": [],
+                },
+            }
+        )
+        self.assertIn("call-contract", self.app._tool_contracts)
+        self.assertEqual(
+            self.app._tool_contracts["call-contract"]["sources"][0]["domain"],
+            "patnapress.com",
+        )
+
     async def test_substantive_summary_does_not_add_raw_preview(self):
         self.app._run_tool_results = [
             {

@@ -4539,6 +4539,22 @@ Comment Data:
                 )
             except Exception:
                 pass
+            try:
+                from grid_tool_result import ToolResult
+
+                contract = ToolResult.from_text(
+                    tool_name, result, tool_input
+                ).to_dict()
+                contract["toolCallId"] = call_id
+                emit_event(
+                    {
+                        "type": "CUSTOM",
+                        "name": "grid.tool",
+                        "value": contract,
+                    }
+                )
+            except Exception:
+                pass
             emit_event(
                 {
                     "type": "TOOL_CALL_RESULT",

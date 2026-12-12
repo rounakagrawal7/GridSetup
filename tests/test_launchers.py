@@ -55,6 +55,16 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("./grid.sh", text)
         self.assertIn("grid --connect", text)
 
+    def test_one_command_installers_exist(self):
+        win = (ROOT / "install_grid.ps1").read_text(encoding="utf-8")
+        unix = (ROOT / "install_grid.sh").read_text(encoding="utf-8")
+        self.assertIn("requirements.txt", win)
+        self.assertIn("config.example.json", win)
+        self.assertIn("install_launchers.ps1", win)
+        self.assertIn("requirements.txt", unix)
+        self.assertIn("config.example.json", unix)
+        self.assertIn("install_launchers.sh", unix)
+
     def test_tui_main_uses_launch_directory_as_workspace(self):
         import grid_tui
 

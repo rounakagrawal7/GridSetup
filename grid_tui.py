@@ -1866,6 +1866,7 @@ class GridTuiApp(App):
         self._thinking_frame = 0
         self._pending_tables: list[str] = []
         self._run_tool_results: list[dict] = []
+        self._tool_contracts: dict[str, dict] = {}
         self.chat_policy = None
         self.chat_cancel_token = None
         # Life runtime
@@ -2335,11 +2336,17 @@ class GridTuiApp(App):
                     name,
                     tool_input,
                     str(event.get("content") or ""),
+                    contract=self._tool_contracts.pop(call_id, None),
                 )
         elif kind == "CUSTOM":
             name = str(event.get("name") or "")
             value = event.get("value")
             if not isinstance(value, dict):
+                return
+            if name == "grid.tool":
+                contract_id = str(value.get("toolCallId") or "")
+                if contract_id:
+                    self._tool_contracts[contract_id] = value
                 return
             if name == "grid.artifact":
                 value = {
@@ -2546,7 +2553,13 @@ class GridTuiApp(App):
 
         return re.sub(r"(?:https?://|/go/|/l/)\S+", replace, text)
 
-    def _tool_card(self, name: str, tool_input: str, result: str) -> None:
+    def _tool_card(
+        self,
+        name: str,
+        tool_input: str,
+        result: str,
+        contract: Optional[dict] = None,
+    ) -> None:
         risk = classify_tool(name)
         colors = {
             "read": M_BLUE,
@@ -2569,6 +2582,31 @@ class GridTuiApp(App):
         body.append(
             (self._shorten_urls(result)[:1200] or "(empty)"), style=M_TEXT
         )
+        if isinstance(contract, dict):
+            sources = contract.get("sources") or []
+            domains = []
+            for source in sources[:4]:
+                if not isinstance(source, dict):
+                    continue
+                domain = str(source.get("domain") or "")
+                if domain and domain not in domains:
+                    domains.append(domain)
+            if domains:
+                more = f" (+{len(sources) - len(domains)})" if len(sources) > len(domains) else ""
+                body.append(
+                    f"\nSources: {', '.join(domains)}{more}",
+                    style=M_MUTED,
+                )
+            artifacts = contract.get("artifacts") or []
+            if artifacts:
+                body.append(
+                    f"\nArtifacts: {len(artifacts)}", style=M_MUTED
+                )
+            if not contract.get("ok", True):
+                body.append(
+                    f"\nError: {contract.get('error') or 'tool failed'}",
+                    style=M_ERROR,
+                )
         panel = Panel(
             body,
             title=f"{name} · {RISK_LABELS.get(risk, risk)}",
@@ -5401,6 +5439,7 @@ class GridTuiApp(App):
         self._begin_run_stats()
         self._pending_tables = []
         self._run_tool_results = []
+        self._tool_contracts = {}
         self.last_prompt = prompt
         model_prompt = self._prompt_with_attachment(prompt)
         self.set_status("GRID · thinking…")
@@ -5450,6 +5489,8 @@ class GridTuiApp(App):
             elif name == "grid.stats" and isinstance(value, dict):
                 self._host_stats(value)
             elif name == "grid.ui" and isinstance(value, dict):
+                self._tool_event(event)
+            elif name == "grid.tool" and isinstance(value, dict):
                 self._tool_event(event)
         elif kind == "RUN_ERROR":
             self.host_run_error = str(event.get("message") or "host run failed")
@@ -5926,6 +5967,7 @@ class GridTuiApp(App):
         self._hide_run_stats()
         self._pending_tables = []
         self._run_tool_results = []
+        self._tool_contracts = {}
         self.write_chat(f"[{M_DIM}]Cleared.[/]\n")
 
     def action_help(self) -> None:
