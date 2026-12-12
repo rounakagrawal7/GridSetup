@@ -6,6 +6,7 @@ start a model, open the database or touch the network.
 """
 
 import asyncio
+import json
 import sys
 import tempfile
 import threading
@@ -569,6 +570,44 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
                 str(Path(tmp).resolve()),
                 log_text(self.app.query_one("#chat")),
             )
+
+    async def test_table_tool_renders_in_chat(self):
+        self.app.busy = True
+        self.app._begin_run_stats()
+        self.app._tool_event(
+            {
+                "type": "TOOL_CALL_START",
+                "toolCallId": "call-table",
+                "toolCallName": "table",
+            }
+        )
+        table_input = (
+            "| Aspect | Summary Detail | Takeaway |\n"
+            "| --- | --- | --- |\n"
+            "| Land | 139 acres handed to AAI | Expansion advances |"
+        )
+        self.app._tool_event(
+            {
+                "type": "TOOL_CALL_ARGS",
+                "toolCallId": "call-table",
+                "delta": json.dumps({"input": table_input}),
+            }
+        )
+        self.app._tool_event(
+            {
+                "type": "TOOL_CALL_RESULT",
+                "toolCallId": "call-table",
+                "content": "Rendered 1 row(s) table.",
+            }
+        )
+        self.assertEqual(self.app._pending_tables, [table_input])
+        self.app.finish_prompt("Here is the summary table.")
+        text = log_text(self.app.query_one("#chat"))
+        self.assertIn("Aspect", text)
+        self.assertIn("Summary Detail", text)
+        self.assertIn("Takeaway", text)
+        self.assertIn("139 acres handed to AAI", text)
+        self.assertIn("Here is the summary table.", text)
 
     async def test_activity_cards_shorten_long_urls(self):
         long_url = "https://example.com/" + "a" * 300

@@ -233,6 +233,7 @@ class TuiConsole:
     """A Rich-compatible console that writes into the TUI activity pane."""
 
     encoding = "utf-8"
+    is_tui = True
 
     def __init__(self, app: "GridTuiApp"):
         self.app = app
@@ -1836,6 +1837,7 @@ class GridTuiApp(App):
         self._run_elapsed = 0.0
         self._run_finished = False
         self._thinking_frame = 0
+        self._pending_tables: list[str] = []
         self.chat_policy = None
         self.chat_cancel_token = None
         # Life runtime
@@ -2286,11 +2288,20 @@ class GridTuiApp(App):
                 self._tool_calls[call_id]["input"] += delta
         elif kind == "TOOL_CALL_RESULT" and call_id:
             record = self._tool_calls.pop(call_id, {"name": "tool", "input": ""})
-            self._tool_card(
-                str(record.get("name") or "tool"),
-                str(record.get("input") or ""),
-                str(event.get("content") or ""),
-            )
+            name = str(record.get("name") or "tool")
+            tool_input = str(record.get("input") or "")
+            if name == "table":
+                if tool_input:
+                    self._pending_tables.append(tool_input)
+                self.post_activity(
+                    f"[{M_BLUE}]Table[/] prepared for chat", reveal=True
+                )
+            else:
+                self._tool_card(
+                    name,
+                    tool_input,
+                    str(event.get("content") or ""),
+                )
         elif kind == "CUSTOM":
             name = str(event.get("name") or "")
             value = event.get("value")
@@ -2304,6 +2315,43 @@ class GridTuiApp(App):
             elif name != "grid.ui" or not value.get("artifactPath"):
                 return
             self._artifact_card(value)
+
+    def _write_chat_table(self, data: str) -> None:
+        rows = []
+        for line in str(data or "").splitlines():
+            if not line.strip():
+                continue
+            parts = [p.strip() for p in line.strip().strip("|").split("|")]
+            if not parts or all(not p for p in parts):
+                continue
+            if all(set(p) <= {"-", ":", " "} for p in parts):
+                continue
+            rows.append(parts)
+        if not rows:
+            return
+        width = max(len(row) for row in rows)
+        rows = [row + [""] * (width - len(row)) for row in rows]
+        try:
+            from rich.table import Table as RichTable
+
+            table = RichTable(
+                show_header=True,
+                header_style=f"bold {M_CYAN}",
+                border_style=M_BORDER,
+                expand=True,
+                padding=(0, 1),
+            )
+            for index, header in enumerate(rows[0]):
+                table.add_column(
+                    str(header or f"Column {index + 1}"), overflow="fold"
+                )
+            for row in rows[1:]:
+                table.add_row(*[str(cell) for cell in row])
+            self.write_chat(Text("\n"))
+            self.write_chat(table)
+            self.write_chat(Text("\n"))
+        except Exception:
+            self.write_chat(Text(str(data)))
 
     @staticmethod
     def _shorten_urls(text: str, limit: int = 90) -> str:
@@ -5179,6 +5227,7 @@ class GridTuiApp(App):
     def start_prompt(self, prompt: str) -> None:
         self.busy = True
         self._begin_run_stats()
+        self._pending_tables = []
         self.last_prompt = prompt
         model_prompt = self._prompt_with_attachment(prompt)
         self.set_status("GRID · thinking…")
@@ -5546,6 +5595,10 @@ class GridTuiApp(App):
         if answer:
             self.last_answer = answer
             self.write_chat(f"\n[bold {M_BRIGHT}]GRID[/]\n{answer}\n")
+        tables = self._pending_tables
+        self._pending_tables = []
+        for data in tables:
+            self._write_chat_table(data)
         with self._stream_lock:
             self._stream_buf = ""
         if self.queue:
@@ -5679,6 +5732,7 @@ class GridTuiApp(App):
         self.query_one("#chat", RichLog).clear()
         self.query_one("#activity", RichLog).clear()
         self._hide_run_stats()
+        self._pending_tables = []
         self.write_chat(f"[{M_DIM}]Cleared.[/]\n")
 
     def action_help(self) -> None:

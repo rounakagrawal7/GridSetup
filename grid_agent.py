@@ -4583,7 +4583,11 @@ Comment Data:
             tbl.add_column(h)
         for r in rows[1:]:
             tbl.add_row(*r[:len(rows[0])])
-        console.print(tbl)
+        # The TUI renders this table in the chat pane from the tool input;
+        # printing it here would only dump a fixed-width copy into the narrow
+        # activity rail.
+        if not getattr(console, "is_tui", False):
+            console.print(tbl)
         return f"Rendered {len(rows)-1} row(s) table."
 
     @staticmethod

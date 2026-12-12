@@ -66,7 +66,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **349 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
+- Python suite: **350 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
 - The default checkout exposes **85 tools**: 82 built-in tools plus 3 bundled GRID-native skills. The live count in the status bar grows when you adopt more skills. The manual documents the 82 built-ins; the bundled skills are documented in their `SKILL.md` files.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
@@ -420,7 +420,7 @@ Local mode has full command parity: commands the TUI does not handle itself are 
 | `/save` | Save memory now |
 | `/quit` | Exit |
 
-**Run feedback:** while GRID is working, an animated spinner and elapsed-time line appears above the composer, with live counters for commands, edits, thoughts, reads and tools. When the run finishes, the counters remain as a `Done in …` summary until the next prompt or `/clear`.
+**Run feedback:** while GRID is working, an animated spinner and elapsed-time line appears above the composer, with live counters for commands, edits, thoughts, reads and tools. When the run finishes, the counters remain as a `Done in …` summary until the next prompt or `/clear`. Tables produced by the `table` tool are rendered as real tables in the chat pane, not only in the activity rail.
 
 **Life in the TUI:** Start runs the same local autopilot as the desktop host. Normal work runs without prompts; destructive actions are blocked while Life runs. Chat is paused while Life is running, because both share the same tool policy and cancellation token — stop Life to talk again. Use **Ctrl+P → Life: add goal / complete goal / add commitment / complete commitment** to edit Life items.
 
@@ -1265,7 +1265,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **349 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **350 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 
