@@ -590,6 +590,27 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("My analysis follows.", text)
         self.assertNotIn("| --- | --- |", text)
 
+    async def test_substantive_summary_does_not_add_raw_preview(self):
+        self.app._run_tool_results = [
+            {
+                "name": "web_search",
+                "input": "Raxaul airport construction",
+                "result": (
+                    "Search results:\n"
+                    "1. Bihar Airports: Raxaul airport targeted for "
+                    "commissioning by April 2029.\n"
+                    "2. Land acquisition completed, work orders issued."
+                ),
+            }
+        ]
+        self.app.finish_prompt(
+            "According to timesofindia.indiatimes.com, land acquisition is "
+            "complete and Raxaul Airport is targeted for commissioning by April 2029."
+        )
+        text = log_text(self.app.query_one("#chat"))
+        self.assertIn("April 2029", text)
+        self.assertNotIn("Tool result · web_search", text)
+
     async def test_missing_content_tool_result_is_visible_in_chat(self):
         self.app.busy = True
         self.app._begin_run_stats()

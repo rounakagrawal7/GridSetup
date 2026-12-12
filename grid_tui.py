@@ -2445,11 +2445,16 @@ class GridTuiApp(App):
             body.append(
                 f"→ {self._shorten_urls(tool_input[:180])}\n\n", style=M_DIM
             )
-        body.append(self._shorten_urls(result[:1200]), style=M_TEXT)
-        if len(result) > 1200:
+        body.append(self._shorten_urls(result[:420]), style=M_TEXT)
+        if len(result) > 420:
+            hint = (
+                f"/ref search {tool_input[:60]}"
+                if tool_input
+                else "the activity rail (Ctrl+B)"
+            )
             body.append(
-                f"\n\n… {len(result) - 1200} more chars in the activity rail "
-                "(Ctrl+B).",
+                f"\n\n… {len(result) - 420} more chars. "
+                f"Use {hint} or open the activity rail (Ctrl+B).",
                 style=M_MUTED,
             )
         self.write_chat(Text("\n"))
@@ -2462,6 +2467,31 @@ class GridTuiApp(App):
             )
         )
         self.write_chat(Text("\n"))
+
+    def _answer_has_findings(self, answer: str, result: str) -> bool:
+        text = str(answer or "")
+        if len(text) < 80:
+            return False
+        if re.search(
+            r"\b20\d\d\b|\b(?:january|february|march|april|may|june|july|"
+            r"august|september|october|november|december)\b|"
+            r"\b\d{1,4}\s*acres?\b",
+            text,
+            re.I,
+        ):
+            return True
+        if re.search(
+            r"\b[\w.-]+\.(?:com|org|net|in|gov|co\.uk|io)\b", text, re.I
+        ):
+            return True
+        if re.search(
+            r"\b(?:timesofindia|patnapress|urbanacres|reuters|bbc|thehindu|"
+            r"indianexpress|ndtv|swarajya)\b",
+            text,
+            re.I,
+        ):
+            return True
+        return False
 
     def _append_missing_tool_result(self, answer: str) -> None:
         content_tools = {
@@ -2489,6 +2519,8 @@ class GridTuiApp(App):
             if name not in content_tools or len(result) < 120:
                 continue
             if self._answer_has_tool_result(answer, result):
+                continue
+            if self._answer_has_findings(answer, result):
                 continue
             self._write_tool_result_preview(record)
             break
