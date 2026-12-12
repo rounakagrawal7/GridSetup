@@ -4738,7 +4738,11 @@ class GridOrchestrator:
             "You have access to ALL tools listed in this prompt. "
             "Always check the available tools list before refusing a request. "
             "Never invent or reuse a tool result: a result only exists when a tool actually ran in this turn. "
-            "If the user asks for live data, emit a TOOL_CALL even when memory contains an older answer.\n\n"
+            "If the user asks for live data, emit a TOOL_CALL even when memory contains an older answer. "
+            "When a tool returns data or a report the user asked for, include the concrete findings in your final answer; "
+            "do not merely say you ran a tool or promise to search later. "
+            "For news, current events, project status or general web questions use web_search, not osint. "
+            "Use osint only for a concrete domain, IP, email, phone or username target.\n\n"
 
             "=== CAPABILITY CATEGORIES ===\n\n"
             "1. COMPUTER USE: mouse_move (move cursor), mouse_click (left/right/middle), "
@@ -5183,7 +5187,7 @@ class GridOrchestrator:
             (r"((?:webcam|cctv|camera|cam|ip\s*cam)\s+(?:search|scan|find|lookup|check).*)", "webcam", "{0}"),
             (r"((?:cctv|webcam|camera|cam|ip\s*cam)\s+(?:in|from|at|of)\s+\w+.*)", "webcam", "{0}"),
             (r"(?:open|launch)\s+(?:the\s+)?(?:KiwiSDR|kiwi|sdr)\s+(?:at|on|for)?\s*(\S+)", "radio", lambda m: f"kiwi open {m.group(1)}"),
-            (r"(?:open|launch|start)\s+(.+)", "run_command", lambda m: f"start {m.group(1)}"),
+            (r"^(?:open|launch|start)\s+(?:the\s+)?((?:app|application|program|browser|file explorer|explorer|notepad|calculator|calc|terminal|cmd|powershell|settings|control panel|chrome|firefox|edge|code|vscode|spotify|word|excel)\b.*)$", "run_command", lambda m: f"start {m.group(1)}"),
             (r"(?:show|list)\s+(?:all\s+)?process(?:es)?", "process_manager", "list"),
             (r"(?:what is|what's|tell me|show me|get|show)\s+(?:my\s+)?system\s+(?:info|information|specs?)", "system_info", ""),
             (r"(?:what is|what's|get|show)\s+my\s+(?:ip|ip address|local ip)", "system_info", ""),
@@ -5346,6 +5350,49 @@ class GridOrchestrator:
                 return (tool, self._clean_tool_input(tool, inp_str))
 
         return None
+
+    @staticmethod
+    def _guard_tool_choice(
+        tool_name: str, tool_input: str
+    ) -> Tuple[str, str]:
+        """Keep natural-language questions out of the OSINT username path."""
+        if tool_name != "osint":
+            return tool_name, tool_input
+        text = str(tool_input or "").strip()
+        if not text:
+            return tool_name, tool_input
+        low = text.lower()
+        if low.startswith(
+            ("camera", "flight", "dork", "search", "youtube", "http://", "https://")
+        ):
+            return tool_name, tool_input
+        if "|" in text:
+            return tool_name, tool_input
+        if re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", text):
+            return tool_name, tool_input
+        if re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", text):
+            return tool_name, tool_input
+        if re.fullmatch(r"[A-Za-z0-9_.-]+\.[A-Za-z]{2,}", text):
+            return tool_name, tool_input
+        if re.fullmatch(r"\+?[\d\s().-]{7,}", text):
+            return tool_name, tool_input
+        words = text.split()
+        looks_like_question = text.endswith("?") or bool(
+            re.search(
+                r"\b(?:news|project|construction|when|where|how|why|latest|"
+                r"update|timeline|about|airport|government|today|current|status)\b",
+                low,
+            )
+        )
+        if not looks_like_question and len(words) <= 3:
+            return tool_name, tool_input
+        query = re.sub(
+            r"^(?:osint|search|look up|find)\s+", "", text, flags=re.I
+        )
+        query = re.sub(
+            r"^(?:about|for|on)\s+", "", query, flags=re.I
+        ).strip()
+        return "web_search", query or text
 
     @staticmethod
     def _render_pipe_table(text: str) -> str:
@@ -5555,6 +5602,9 @@ class GridOrchestrator:
                 if skill_name in Tools.skilldocs.skills:
                     tool_name = "skill_load"
                     tool_input = skill_name
+            tool_name, tool_input = self._guard_tool_choice(
+                tool_name, tool_input
+            )
             step_info = f"[bold {M}]Step {turn + 1}:[/] {tool_name}  [{M_DIM}]Input: {_shown(tool_input)}[/]"
             if step_logs is not None:
                 step_logs.append(step_info)
@@ -5574,13 +5624,18 @@ class GridOrchestrator:
                     "content": (
                         f"[Tool result for {tool_name}]: full output saved to ref '{rid}'. "
                         f"Preview:\n{result[:400]}\n\n"
-                        f"Continue based on the preview. Call ref_read {rid} if you need the complete output."
+                        f"Continue based on the preview. Include the concrete findings in your final answer, "
+                        f"not just a promise to search. Call ref_read {rid} if you need the complete output."
                     )
                 })
             else:
                 messages.append({
                     "role": "user",
-                    "content": f"[Tool result for {tool_name}]:\n{result[:3000]}\n\nContinue based on the result above."
+                    "content": (
+                        f"[Tool result for {tool_name}]:\n{result[:3000]}\n\n"
+                        "Continue based on the result above. Include the concrete findings "
+                        "in your final answer, not just a promise to search."
+                    )
                 })
 
             ctx = sum(estimate_tokens(m["content"]) for m in messages)

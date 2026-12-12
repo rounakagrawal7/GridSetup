@@ -52,6 +52,38 @@ class AutoDetectTests(unittest.TestCase):
             "the latest Ollama release",
         )
 
+    def test_osint_natural_language_redirects_to_web_search(self):
+        self.assertEqual(
+            self.orch._guard_tool_choice(
+                "osint",
+                "raxual airport construction news when will it start?",
+            ),
+            (
+                "web_search",
+                "raxual airport construction news when will it start?",
+            ),
+        )
+        self.assertEqual(
+            self.orch._guard_tool_choice("osint", "example.com"),
+            ("osint", "example.com"),
+        )
+        self.assertEqual(
+            self.orch._guard_tool_choice("osint", "arbind.shah Nepal"),
+            ("osint", "arbind.shah Nepal"),
+        )
+
+    def test_embedded_start_does_not_run_a_shell_command(self):
+        self.assert_call(
+            "hey can you search about raxual airport when it will goverment will start construction?",
+            "web_search",
+            "raxual airport when it will goverment will start construction?",
+        )
+        self.assert_call("start notepad", "run_command", "start notepad")
+        self.assert_call("open chrome", "run_command", "start chrome")
+        self.assertIsNone(
+            self.orch._auto_detect_tool("can you start construction?", "")
+        )
+
     def test_file_location_queries_do_not_route_to_radio(self):
         self.assert_call(
             "i cant find the file . can you give me file location please",

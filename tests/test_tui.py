@@ -585,6 +585,59 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("My analysis follows.", text)
         self.assertNotIn("| --- | --- |", text)
 
+    async def test_missing_content_tool_result_is_visible_in_chat(self):
+        self.app.busy = True
+        self.app._begin_run_stats()
+        report = (
+            "OSINT REPORT\n"
+            "Target: raxual airport\n"
+            "Domain intelligence: no matching domain records were found.\n"
+            "Username checks: social profiles for the phrase were not relevant.\n"
+            "Analyst note: this target looks like a news topic, not a username."
+        )
+        self.app._tool_event(
+            {
+                "type": "TOOL_CALL_START",
+                "toolCallId": "call-osint",
+                "toolCallName": "osint",
+            }
+        )
+        self.app._tool_event(
+            {
+                "type": "TOOL_CALL_ARGS",
+                "toolCallId": "call-osint",
+                "delta": json.dumps({"input": "raxual airport"}),
+            }
+        )
+        self.app._tool_event(
+            {
+                "type": "TOOL_CALL_RESULT",
+                "toolCallId": "call-osint",
+                "content": report,
+            }
+        )
+        self.app.finish_prompt(
+            "I ran OSINT, but I should search news instead. I will try again."
+        )
+        text = log_text(self.app.query_one("#chat"))
+        self.assertIn("Tool result · osint", text)
+        self.assertIn("OSINT REPORT", text)
+        self.assertIn("news topic, not a username", text)
+
+    async def test_tool_result_is_not_duplicated_when_answer_uses_it(self):
+        report = (
+            "OSINT REPORT\n"
+            "Target: example.com\n"
+            "Registrar: Example Registrar with a distinctive line for matching."
+        )
+        self.app._run_tool_results = [
+            {"name": "osint", "input": "example.com", "result": report}
+        ]
+        self.app.finish_prompt(report)
+        text = log_text(self.app.query_one("#chat"))
+        self.assertNotIn("Tool result · osint", text)
+        self.assertIn("distinctive line for matching", text)
+
     async def test_live_stream_is_scrollable(self):
         self.app.show_live("\n".join(f"line {i}" for i in range(60)))
         await self.pilot.pause()

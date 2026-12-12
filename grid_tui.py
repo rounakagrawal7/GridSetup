@@ -1865,6 +1865,7 @@ class GridTuiApp(App):
         self._run_finished = False
         self._thinking_frame = 0
         self._pending_tables: list[str] = []
+        self._run_tool_results: list[dict] = []
         self.chat_policy = None
         self.chat_cancel_token = None
         # Life runtime
@@ -2319,6 +2320,10 @@ class GridTuiApp(App):
             record = self._tool_calls.pop(call_id, {"name": "tool", "input": ""})
             name = str(record.get("name") or "tool")
             tool_input = str(record.get("input") or "")
+            result_text = str(event.get("content") or "")
+            self._run_tool_results.append(
+                {"name": name, "input": tool_input, "result": result_text}
+            )
             if name == "table":
                 if tool_input:
                     self._pending_tables.append(tool_input)
@@ -2420,6 +2425,73 @@ class GridTuiApp(App):
             self.write_chat(Text("\n"))
         except Exception:
             self.write_chat(Text(str(data)))
+
+    def _answer_has_tool_result(self, answer: str, result: str) -> bool:
+        normalized = " ".join(str(answer or "").lower().split())
+        if not normalized:
+            return False
+        for line in str(result or "").splitlines():
+            probe = " ".join(line.lower().split())
+            if len(probe) >= 40 and probe[:160] in normalized:
+                return True
+        return False
+
+    def _write_tool_result_preview(self, record: dict) -> None:
+        name = str(record.get("name") or "tool")
+        tool_input = str(record.get("input") or "")
+        result = str(record.get("result") or "")
+        body = Text()
+        if tool_input:
+            body.append(
+                f"→ {self._shorten_urls(tool_input[:180])}\n\n", style=M_DIM
+            )
+        body.append(self._shorten_urls(result[:1200]), style=M_TEXT)
+        if len(result) > 1200:
+            body.append(
+                f"\n\n… {len(result) - 1200} more chars in the activity rail "
+                "(Ctrl+B).",
+                style=M_MUTED,
+            )
+        self.write_chat(Text("\n"))
+        self.write_chat(
+            Panel(
+                body,
+                title=f"Tool result · {name}",
+                border_style=M_BLUE,
+                padding=(0, 1),
+            )
+        )
+        self.write_chat(Text("\n"))
+
+    def _append_missing_tool_result(self, answer: str) -> None:
+        content_tools = {
+            "osint",
+            "web_search",
+            "web_fetch",
+            "http_request",
+            "document_read",
+            "data_analyze",
+            "rea",
+            "youtube_transcript",
+            "db_query",
+            "db_analytics",
+            "read_file",
+            "skill_load",
+            "skill_read",
+            "ref_read",
+            "analyze_image",
+            "screenshot_ocr",
+            "video_analyze",
+        }
+        for record in reversed(self._run_tool_results):
+            name = str(record.get("name") or "")
+            result = str(record.get("result") or "")
+            if name not in content_tools or len(result) < 120:
+                continue
+            if self._answer_has_tool_result(answer, result):
+                continue
+            self._write_tool_result_preview(record)
+            break
 
     @staticmethod
     def _shorten_urls(text: str, limit: int = 90) -> str:
@@ -5296,6 +5368,7 @@ class GridTuiApp(App):
         self.busy = True
         self._begin_run_stats()
         self._pending_tables = []
+        self._run_tool_results = []
         self.last_prompt = prompt
         model_prompt = self._prompt_with_attachment(prompt)
         self.set_status("GRID · thinking…")
@@ -5685,6 +5758,7 @@ class GridTuiApp(App):
         if not answer_has_table:
             for data in tables:
                 self._write_chat_table(data)
+        self._append_missing_tool_result(answer)
         with self._stream_lock:
             self._stream_buf = ""
         if self.queue:
@@ -5819,6 +5893,7 @@ class GridTuiApp(App):
         self.query_one("#activity", RichLog).clear()
         self._hide_run_stats()
         self._pending_tables = []
+        self._run_tool_results = []
         self.write_chat(f"[{M_DIM}]Cleared.[/]\n")
 
     def action_help(self) -> None:
