@@ -5310,7 +5310,7 @@ class GridOrchestrator:
         ):
             return None
 
-        route = Planner(self.memory).route(orig)
+        route = Planner(getattr(self, "memory", None)).route(orig)
         if route is not None:
             if not route.tool:
                 return None
