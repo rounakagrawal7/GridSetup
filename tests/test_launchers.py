@@ -83,7 +83,9 @@ class LauncherTests(unittest.TestCase):
                 else:
                     os.environ["GRID_WORKDIR"] = old_workdir
 
-        self.assertEqual(captured["workspace"], tmp)
+        self.assertEqual(
+            Path(captured["workspace"]).resolve(), Path(tmp).resolve()
+        )
         self.assertEqual(Path(captured["cwd"]).resolve(), ROOT)
 
     def test_ci_validates_launcher_scripts(self):
