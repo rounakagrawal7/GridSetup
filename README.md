@@ -76,7 +76,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **381 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
+- Python suite: **382 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
 - The default checkout exposes **86 tools**: 83 built-in tools plus 3 bundled GRID-native skills. `ref_search` searches the local refs index; the live count in the status bar grows when you adopt more skills.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
@@ -1103,6 +1103,7 @@ The `email` section must already have working SMTP settings. With `mode: "auto"`
 | `grid_core/tool_result.py` | Structured tool-result contract: sources, artifacts, errors and character counts |
 | `grid_core/audit.py` | Local redacted JSONL audit log for tool calls |
 | `grid_core/paths.py` | Clone/editable/wheel runtime-home resolution and first-run config bootstrap |
+| `grid_core/memory.py` | Conversation transcript load/save and recent-turn access |
 | `grid_skill_portability.py` | Agent Skills import/export and external-root validation |
 | `skill_cli.py` | CLI for listing, validating, importing and exporting Agent Skills |
 | `skill_library/` | Built-in SKILL.md procedures (MIT) |
@@ -1306,7 +1307,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **381 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **382 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

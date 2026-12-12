@@ -46,6 +46,7 @@ from grid_context import compress_messages
 from grid_optional import nuclei_scan, pio_build, sherlock_scan
 from grid_core.refs import RefIndex
 from grid_core.planner import Planner
+from grid_core.memory import Memory
 from rich.text import Text
 from rich import box
 
@@ -707,52 +708,6 @@ def ensure_server(backend_type: str) -> str:
 # ═══════════════════════════════════════════════════════════════
 # 3. Memory Module
 # ═══════════════════════════════════════════════════════════════
-
-class Memory:
-    def __init__(self, filename: str):
-        self.filename = filename
-        self.history: List[Dict[str, str]] = []
-        self._load()
-
-    def _load(self):
-        try:
-            with open(self.filename, "r", encoding="utf-8") as f:
-                content = f.read().strip()
-            blocks = re.split(r"\n---\n", content)
-            for block in blocks:
-                block = block.strip()
-                if not block:
-                    continue
-                m = re.match(r"\[USER\]\s*(.+?)\s*\[ASSISTANT\]\s*(.+)", block, re.DOTALL)
-                if m:
-                    self.history.append({"role": "user", "content": m.group(1).strip()})
-                    self.history.append({"role": "assistant", "content": m.group(2).strip()})
-        except FileNotFoundError:
-            pass
-
-    def save(self):
-        try:
-            with open(self.filename, "w", encoding="utf-8") as f:
-                entries = []
-                for i in range(0, len(self.history), 2):
-                    if i + 1 < len(self.history):
-                        u, a = self.history[i], self.history[i + 1]
-                        if u["role"] == "user" and a["role"] == "assistant":
-                            entries.append(f"[USER] {u['content']}\n[ASSISTANT] {a['content']}")
-                f.write("\n---\n".join(entries))
-        except PermissionError:
-            console.print(f"[red][x] Permission denied: cannot write to '{self.filename}'[/red]")
-            console.print("[yellow]  -> Close the file if it's open in another program.[/yellow]")
-            console.print("[yellow]  Press Enter to exit anyway...[/yellow]")
-            input()
-
-    def add_turn(self, user_message: str, assistant_message: str):
-        self.history.append({"role": "user", "content": user_message})
-        self.history.append({"role": "assistant", "content": assistant_message})
-
-    def get_recent(self, max_pairs: int = 5) -> List[Dict[str, str]]:
-        return self.history[-(max_pairs * 2):]
-
 
 # ═══════════════════════════════════════════════════════════════
 # 3b. Recaller — layered memory (persona / atoms / scenarios / refs)
