@@ -52,6 +52,57 @@ class AutoDetectTests(unittest.TestCase):
             "the latest Ollama release",
         )
 
+    def test_search_history_reports_recent_queries(self):
+        import time
+
+        old = list(Tools._search_history)
+        Tools._search_history = [
+            (time.time(), "raxual bihar airport project"),
+            (time.time(), "Raxaul airport tender start date"),
+        ]
+        try:
+            answer = self.orch.process(
+                "what have you searched so far about raxual airport?",
+                auto_detect=True,
+            )
+        finally:
+            Tools._search_history = old
+        self.assertIn("Recent searches:", answer)
+        self.assertIn("raxual bihar airport project", answer)
+        self.assertIn("Raxaul airport tender start date", answer)
+
+    def test_vague_search_uses_conversation_context(self):
+        class MemoryStub:
+            history = [
+                {
+                    "role": "user",
+                    "content": (
+                        "hey give me news about raxual bihar airport project "
+                        "how long it will take before constructions starts?"
+                    ),
+                },
+                {"role": "assistant", "content": "previous answer"},
+                {
+                    "role": "user",
+                    "content": (
+                        "hey what have you searched so far about raxual airport ?"
+                    ),
+                },
+                {"role": "assistant", "content": "previous answer"},
+            ]
+
+        self.orch.memory = MemoryStub()
+        self.assert_call(
+            "ok please search again",
+            "web_search",
+            "raxual bihar airport project",
+        )
+
+    def test_vague_search_without_context_is_not_literal(self):
+        self.assertIsNone(
+            self.orch._auto_detect_tool("ok please search again", "")
+        )
+
     def test_osint_natural_language_redirects_to_web_search(self):
         self.assertEqual(
             self.orch._guard_tool_choice(
@@ -262,6 +313,23 @@ class AutoDetectTests(unittest.TestCase):
             finally:
                 Tools.workspace = old_workspace
                 Tools.policy = old_policy
+
+    def test_synthesis_flags_missing_construction_start_date(self):
+        reply = self.orch._synthesize_tool_result(
+            "when will construction start?",
+            "web_search",
+            "Land acquisition is complete. The airport is targeted for commissioning by April 2029.",
+        )
+        self.assertIn("No source gives a confirmed construction start date", reply)
+
+        dated = self.orch._synthesize_tool_result(
+            "when will construction start?",
+            "web_search",
+            "Construction is expected to start in March 2027.",
+        )
+        self.assertNotIn(
+            "No source gives a confirmed construction start date", dated
+        )
 
     def test_pipe_tables_are_preserved_for_clients(self):
         import grid_agent

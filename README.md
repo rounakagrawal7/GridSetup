@@ -51,6 +51,8 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 - **Live run feedback**: an animated thinking/working line with elapsed seconds, plus live counters for commands, edits, thoughts, reads and tools. The final summary stays above the composer until the next run, and the streaming panel is scrollable with tail-follow that pauses when you scroll up.
 - **One tab-aware composer**: Chat, Life, DNA and Tools share a single input. On DNA, plain text posts to the room, `@grid` asks GRID to reply and `@opencode` wakes OpenCode; typing on another tab can no longer leak into Chat.
 - **Full local command parity**: classic slash commands, `/apikey`, provider/model switching, memory, skills and DNA forms all work without `--api`. `/host start` serves desktop/Android from inside the TUI, with a shared run lock.
+- **Investigation follow-ups**: “search again” and “this topic” resolve against recent conversation instead of being searched literally; recent results are cached, and “what have you searched?” lists the session's queries. News questions use `web_search`; OSINT is reserved for concrete domains, IPs, emails, phones and usernames.
+- **Tool results in chat**: if the final answer omits a substantial OSINT/search/document result, the TUI adds a compact preview in chat and points to the activity rail for the full output.
 - **Launchers and packaging**: `grid.cmd` / `grid.sh` run from a clone; per-user installers add the `grid` command and desktop/Start Menu shortcuts; `pip install -e .` exposes `grid`, `grid-tui` and `grid-agent`.
 - **GRID Life**: a persistent local agent with identity, goals, commitments, heartbeat, iLog, diary and messages. Start, pause, resume and stop it from the desktop or Android; normal work runs without prompts, while deletion, disk/format and shutdown still ask first.
 - **DNA Level 2**: a shared room where you, GRID and OpenCode can propose skills, inspect diffs and test output, request changes, and approve or reject adoption. Approved skills are staged, tested, verified, recorded in `refs/dna/generations/` and applied only under `skills/`.
@@ -66,7 +68,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **357 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
+- Python suite: **361 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
 - The default checkout exposes **85 tools**: 82 built-in tools plus 3 bundled GRID-native skills. The live count in the status bar grows when you adopt more skills. The manual documents the 82 built-ins; the bundled skills are documented in their `SKILL.md` files.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
@@ -1265,7 +1267,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **357 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **361 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

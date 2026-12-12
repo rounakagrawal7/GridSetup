@@ -459,6 +459,11 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(saw_live, "live stream pane never appeared")
         self.assertEqual(live.styles.display, "none")
         self.assertIn("echo: hello grid", log_text(self.app.query_one("#chat")))
+        for _ in range(100):
+            await self.pilot.pause()
+            await asyncio.sleep(0.01)
+            if "demo_tool" in log_text(self.app.query_one("#activity")):
+                break
         self.assertIn("demo_tool", log_text(self.app.query_one("#activity")))
         self.assertEqual(self.app.orchestrator.prompts, ["hello grid"])
 

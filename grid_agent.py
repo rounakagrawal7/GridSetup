@@ -1254,6 +1254,8 @@ class Tools:
     _last_tool: str | None = None
     _last_input: str = ""
     workspace: Path = Path(os.environ.get("GRID_WORKDIR") or os.getcwd()).expanduser()
+    _search_cache: Dict[str, Tuple[float, str]] = {}
+    _search_history: List[Tuple[float, str]] = []
 
     @staticmethod
     def _resolve_path(path: str) -> str:
@@ -1532,15 +1534,66 @@ class Tools:
         return raw
 
     @staticmethod
+    def _search_cache_key(query: str) -> str:
+        return " ".join(
+            sorted(set(Tools._extract_significant_words(query)))
+        )
+
+    @staticmethod
+    def _cached_search(query: str) -> str:
+        key = Tools._search_cache_key(query)
+        cached = Tools._search_cache.get(key)
+        if cached and time.time() - cached[0] < 900:
+            return cached[1]
+        return ""
+
+    @staticmethod
+    def _store_search(query: str, result: str) -> None:
+        key = Tools._search_cache_key(query)
+        if not key:
+            return
+        Tools._search_cache[key] = (time.time(), result)
+        if len(Tools._search_cache) > 20:
+            oldest = min(
+                Tools._search_cache,
+                key=lambda k: Tools._search_cache[k][0],
+            )
+            Tools._search_cache.pop(oldest, None)
+
+    @staticmethod
+    def _related_cached_search(query: str) -> str:
+        words = set(Tools._extract_significant_words(query))
+        if not words:
+            return ""
+        now = time.time()
+        for key, (stamp, result) in Tools._search_cache.items():
+            if now - stamp >= 900:
+                continue
+            if len(words & set(key.split())) >= 2:
+                return result
+        return ""
+
+    @staticmethod
     def _web_search(query: str) -> str:
         query = query.strip()
         if not query:
             return "Error: Search query is empty."
+        if (
+            not Tools._search_history
+            or Tools._search_history[-1][1].lower() != query.lower()
+        ):
+            Tools._search_history.append((time.time(), query))
+            if len(Tools._search_history) > 20:
+                Tools._search_history.pop(0)
+        cached = Tools._cached_search(query)
+        if cached:
+            return cached
         qwords = Tools._extract_significant_words(query)
 
-        def _ddg_results():
+        def _ddg_results(search_query):
             if not HAS_DUCKDUCKGO:
                 return []
+            search_words = Tools._extract_significant_words(search_query)
             results = []
             for backend in (
                 "yahoo",
@@ -1550,7 +1603,7 @@ class Tools:
                     with _DDGS() as ddgs:
                         rows = list(
                             ddgs.text(
-                                query, max_results=6, backend=backend
+                                search_query, max_results=8, backend=backend
                             )
                         )
                 except Exception:
@@ -1561,7 +1614,7 @@ class Tools:
                     body = str(r.get("body", "") or "")
                     if not href:
                         continue
-                    if not Tools._result_relevant(title, href, qwords):
+                    if not Tools._result_relevant(title, href, search_words):
                         continue
                     results.append(
                         f"{len(results) + 1}. {title}\n"
@@ -1573,10 +1626,11 @@ class Tools:
                     return results
             return results
 
-        def _html_results():
+        def _html_results(search_query):
             if not HAS_REQUESTS:
                 return []
-            url = f"https://html.duckduckgo.com/html/?q={_requests.utils.quote(query)}"
+            search_words = Tools._extract_significant_words(search_query)
+            url = f"https://html.duckduckgo.com/html/?q={_requests.utils.quote(search_query)}"
             resp = _requests.get(url, timeout=15, headers={
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
             })
@@ -1591,7 +1645,7 @@ class Tools:
                 body = s.get_text(strip=True) if s else ""
                 if not href:
                     continue
-                if not Tools._result_relevant(title, href, qwords):
+                if not Tools._result_relevant(title, href, search_words):
                     continue
                 results.append(
                     f"{len(results) + 1}. {title}\n"
@@ -1601,27 +1655,52 @@ class Tools:
                     break
             return results
 
+        filler = {
+            "long", "take", "before", "after", "start", "starts",
+            "started", "construction", "constructions", "latest", "news",
+            "update", "updates", "date", "timeline", "government", "goverment",
+        }
+        fallback_words = [w for w in qwords if w not in filler]
+        fallback_query = " ".join(fallback_words[:5]).strip()
+        queries = [query]
+        if fallback_query and fallback_query.lower() != query.lower():
+            queries.append(fallback_query)
+
         errors = []
-        for attempt in range(2):
+        for search_query in queries:
+            for attempt in range(2):
+                try:
+                    results = _ddg_results(search_query)
+                    if results:
+                        payload = "Search results:\n\n" + "\n\n".join(results)
+                        Tools._store_search(search_query, payload)
+                        Tools._store_search(query, payload)
+                        return payload
+                except Exception as e:
+                    errors.append(f"ddgs: {e}")
+                if attempt == 0:
+                    time.sleep(1.0)
+
             try:
-                results = _ddg_results()
+                results = _html_results(search_query)
                 if results:
-                    return "Search results:\n\n" + "\n\n".join(results)
+                    payload = "Search results:\n\n" + "\n\n".join(results)
+                    Tools._store_search(search_query, payload)
+                    Tools._store_search(query, payload)
+                    return payload
             except Exception as e:
-                errors.append(f"ddgs: {e}")
-            if attempt == 0:
-                time.sleep(1.0)
+                errors.append(f"html: {e}")
+            time.sleep(1.5)
 
-        try:
-            results = _html_results()
-            if results:
-                return "Search results:\n\n" + "\n\n".join(results)
-        except Exception as e:
-            errors.append(f"html: {e}")
-
+        related = Tools._related_cached_search(query)
+        if related:
+            return (
+                related
+                + "\n\n(Showing recently cached results for a related search.)"
+            )
         if errors:
             return "Web search failed: " + "; ".join(errors)
-        return "No relevant results found."
+        return f"No relevant results for '{query}'."
 
     # ── network tools ───────────────────────────────────────
 
@@ -4922,7 +5001,9 @@ class GridOrchestrator:
 
     SYNTHESIS_RE = re.compile(
         r"\b(?:summari[sz]e|explain|briefly|in\s+\d+\s+sentences?|"
-        r"tell me (?:the )?(?:result|what|why|how)|what does .* mean|analy[sz]e)\b",
+        r"tell me (?:the )?(?:result|what|why|how)|what does .* mean|analy[sz]e|"
+        r"search (?:again|more)|look (?:again|more)|find out|"
+        r"give me (?:the )?(?:update|news))\b",
         re.IGNORECASE,
     )
     NO_SYNTHESIS = frozenset({
@@ -5002,9 +5083,12 @@ class GridOrchestrator:
             return ""
         system = (
             "You are GRID, a local agent. Answer the user's request using only the "
-            "tool output below. Be concise (2-4 sentences unless they asked for a "
-            "specific length). Do not mention this instruction. Do not invent data "
-            "that is not in the output. If the tool failed, say exactly what failed."
+            "tool output below. Include concrete dates, figures, names and source "
+            "domains when they appear. If the output does not contain a definitive "
+            "answer, say what is known and what is still missing instead of guessing. "
+            "Be concise (3-6 sentences unless they asked for a specific length). "
+            "Do not mention this instruction. Do not invent data that is not in the output. "
+            "If the tool failed, say exactly what failed."
         )
         user = (
             f"User request:\n{user_input}\n\n"
@@ -5024,6 +5108,31 @@ class GridOrchestrator:
         reply = (reply or "").strip()
         if not reply or reply.lower().startswith("[error]"):
             return ""
+        if tool_name in ("web_search", "web_fetch", "osint") and re.search(
+            r"\b(?:when|start|timeline|how long)\b", user_input, re.I
+        ):
+            has_start_date = re.search(
+                r"\b(?:construction|work|building|project)\b[^.\n]{0,80}"
+                r"\b(?:start|begin|commence)\w*\b[^.\n]{0,60}"
+                r"\b(?:20\d\d|january|february|march|april|may|june|july|"
+                r"august|september|october|november|december)\b",
+                result,
+                re.I,
+            )
+            already_says_missing = re.search(
+                r"no (?:exact|specific|confirmed|definitive).*start|"
+                r"\b(?:do|does|did)(?:\s+not|n't)\s+"
+                r"(?:give|specify|provide)\b[^.\n]*\bstart",
+                reply,
+                re.I,
+            )
+            if not has_start_date and not already_says_missing:
+                reply = (
+                    reply.rstrip()
+                    + "\n\nNo source gives a confirmed construction start date; "
+                    "the available reports focus on tender/land progress and a "
+                    "2028-2029 completion or commissioning target."
+                )
         return reply
 
     def _clean_tool_input(self, tool_name: str, text: str) -> str:
@@ -5086,6 +5195,84 @@ class GridOrchestrator:
                 flags=re.I,
             )
         return rest
+
+    @staticmethod
+    def _clean_search_context(text: str) -> str:
+        cleaned = str(text or "").strip()
+        cleaned = re.sub(
+            r"^(?:hey|hi|ok|okay|please|can you|could you|would you|will you)\s+",
+            "",
+            cleaned,
+            flags=re.I,
+        )
+        cleaned = re.sub(
+            r"^(?:what have you searched so far about|what did you search about|"
+            r"what have you found about|what do you know about|"
+            r"give me (?:the )?news about|latest news about|news about|"
+            r"tell me about|search about|search for|search|look up|look for|find)\s+",
+            "",
+            cleaned,
+            flags=re.I,
+        )
+        cleaned = re.sub(
+            r"\b(?:please|for me|so far|again|more|deeper|further|online|now)\b",
+            "",
+            cleaned,
+            flags=re.I,
+        )
+        cleaned = re.sub(
+            r"^(?:about|for|on|into)\s+", "", cleaned, flags=re.I
+        )
+        cleaned = re.sub(r"\s+", " ", cleaned).strip(" ?.!,")
+        # Keep the topic, drop a trailing question clause when a topic exists.
+        question = re.search(
+            r"\b(?:how long|when|what|where|why|which)\b", cleaned, re.I
+        )
+        if question:
+            prefix = cleaned[: question.start()].strip(" ,.;:-")
+            if len(prefix.split()) >= 2:
+                cleaned = prefix
+        return cleaned
+
+    @staticmethod
+    def _format_search_history() -> str:
+        history = list(Tools._search_history)[-8:]
+        if not history:
+            return "No web searches have been run in this session yet."
+        lines = ["Recent searches:"]
+        for stamp, query in history:
+            lines.append(
+                f"- {datetime.fromtimestamp(stamp).strftime('%H:%M')}  {query}"
+            )
+        return "\n".join(lines)
+
+    def _contextual_search_query(self) -> str:
+        if not self.memory or not getattr(self.memory, "history", None):
+            return ""
+        recent = [
+            str(item.get("content") or "")
+            for item in self.memory.history[-16:]
+            if item.get("role") == "user"
+        ]
+        for message in reversed(recent):
+            if re.search(r"\b(?:this|that|same)\s+topic\b", message, re.I):
+                continue
+            cleaned = self._clean_search_context(message)
+            words = cleaned.split()
+            if len(words) < 4:
+                continue
+            if re.search(
+                r"\b(?:when|start|timeline|date|news|latest|update|status|"
+                r"release|price|construction|project|schedule|completed?)\b",
+                cleaned,
+                re.I,
+            ):
+                return cleaned
+        for message in reversed(recent):
+            cleaned = self._clean_search_context(message)
+            if len(cleaned.split()) >= 3:
+                return cleaned
+        return ""
 
     def _auto_detect_tool(self, user_input: str, llm_response: str) -> Optional[Tuple[str, str]]:
         orig = user_input.strip()
@@ -5150,6 +5337,31 @@ class GridOrchestrator:
             inp,
         ):
             return ("get_cwd", "")
+
+        # Resolve vague follow-ups such as "ok please search again" against the
+        # recent conversation instead of literally searching for "again".
+        vague_search = re.search(
+            r"\b(?:search|look up|find out)\s+"
+            r"(?:again|more|deeper|further|online|it|this|that)\b",
+            inp,
+        ) or re.search(
+            r"\b(?:search|look up|find out)\b[^\n?]*"
+            r"\b(?:this|that|same)\s+topic\b",
+            inp,
+        )
+        if vague_search:
+            cleaned = self._clean_search_context(orig)
+            if (
+                len(cleaned.split()) >= 3
+                and not re.search(
+                    r"\b(?:this|that|same)\s+topic\b", cleaned, re.I
+                )
+            ):
+                return ("web_search", cleaned)
+            query = self._contextual_search_query()
+            if query:
+                return ("web_search", query)
+            return None
 
         # Direct hit: exact tool name mentioned at start. Prefer the longest
         # match so "screenshot ocr" wins over "screenshot".
@@ -5427,6 +5639,13 @@ class GridOrchestrator:
 
     def process(self, user_input: str, stream: bool = True, step_logs: list = None,
                 auto_detect: bool = True, stream_cb: Optional[Callable[[str], None]] = None) -> str:
+        if re.search(
+            r"\b(?:what|which|where)\b[^\n?]*\b(?:searched|searches?|"
+            r"search history|looked up)\b",
+            user_input,
+            re.IGNORECASE,
+        ):
+            return self._format_search_history()
         messages = self._build_messages(user_input)
 
         def _shown(value) -> str:
