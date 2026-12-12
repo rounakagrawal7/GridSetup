@@ -1369,6 +1369,14 @@ class GridTuiApp(App):
         color: {M_TEXT};
         padding: 0 1;
     }}
+    #run-stats {{
+        display: none;
+        height: 1;
+        background: {M_PANEL};
+        color: {M_MUTED};
+        padding: 0 1;
+        border-top: solid {M_BORDER};
+    }}
     #completion {{
         display: none;
         height: auto;
@@ -1815,6 +1823,18 @@ class GridTuiApp(App):
         self._stream_buf = ""
         self._stream_last = 0.0
         self._stream_lock = threading.Lock()
+        self.run_active = False
+        self.run_stats = {
+            "commands": 0,
+            "edits": 0,
+            "reads": 0,
+            "tools": 0,
+            "thoughts": 0,
+        }
+        self._run_started = 0.0
+        self._run_elapsed = 0.0
+        self._run_finished = False
+        self._thinking_frame = 0
         self.chat_policy = None
         self.chat_cancel_token = None
         # Life runtime
@@ -1862,6 +1882,7 @@ class GridTuiApp(App):
             yield RichLog(
                 id="activity", wrap=True, markup=True, highlight=True
             )
+        yield Static("", id="run-stats", markup=False)
         yield Static("", id="completion", markup=False)
         yield CommandInput(
             placeholder="Message GRID…",
@@ -1878,6 +1899,7 @@ class GridTuiApp(App):
             f"[{M_MUTED}]Ctrl+P palette   Ctrl+B activity   /help[/]\n"
         )
         self.set_interval(2.0, self._tick_ui)
+        self.set_interval(0.15, self._animate_run_stats)
         self._set_activity_visible(False)
         if self.auto_start:
             self.initialize()
@@ -2103,11 +2125,150 @@ class GridTuiApp(App):
         except Exception:
             pass
 
+    def _tool_activity_kind(self, name: str) -> str:
+        key = str(name or "").strip().lower()
+        if key in ("run_command", "run_code"):
+            return "commands"
+        if key in (
+            "write_file",
+            "delete_file",
+            "create_directory",
+            "save_skill",
+            "delete_skill",
+            "memory_add",
+        ):
+            return "edits"
+        if key in (
+            "read_file",
+            "document_read",
+            "file_search",
+            "list_directory",
+            "get_cwd",
+            "ref_read",
+            "skill_read",
+            "skill_search",
+            "list_skills",
+            "memory_recall",
+            "memory_status",
+            "db_query",
+            "db_analytics",
+        ):
+            return "reads"
+        return "tools"
+
+    def _record_tool_activity(self, name: str) -> None:
+        if not (self.run_active or self.busy):
+            return
+        category = self._tool_activity_kind(name)
+        self.run_stats[category] = int(self.run_stats.get(category, 0)) + 1
+        self.run_stats["thoughts"] = int(self.run_stats.get("thoughts", 0)) + 1
+        try:
+            self.call_from_thread(self._render_run_stats)
+        except RuntimeError:
+            self._render_run_stats()
+
+    def _begin_run_stats(self) -> None:
+        self.run_stats = {
+            "commands": 0,
+            "edits": 0,
+            "reads": 0,
+            "tools": 0,
+            "thoughts": 0,
+        }
+        self.run_active = True
+        self._run_started = time.monotonic()
+        self._run_elapsed = 0.0
+        self._run_finished = False
+        self._thinking_frame = 0
+        self._render_run_stats()
+
+    def _run_stats_parts(self) -> list[str]:
+        rows = (
+            ("commands", "command", "commands"),
+            ("edits", "edit", "edits"),
+            ("thoughts", "thought", "thoughts"),
+            ("reads", "read", "reads"),
+            ("tools", "tool", "tools"),
+        )
+        parts = []
+        for key, singular, plural in rows:
+            count = int(self.run_stats.get(key, 0))
+            if count > 0:
+                parts.append(f"{count} {singular if count == 1 else plural}")
+        return parts
+
+    def _render_run_stats(self) -> None:
+        try:
+            widget = self.query_one("#run-stats", Static)
+        except Exception:
+            return
+        if not self.run_active and not self._run_finished:
+            widget.update("")
+            widget.styles.display = "none"
+            return
+        elapsed = (
+            self._run_elapsed
+            if self._run_finished
+            else max(0.0, time.monotonic() - self._run_started)
+        )
+        parts = self._run_stats_parts()
+        text = Text()
+        if self._run_finished:
+            text.append("✓ ", style=M)
+            text.append(f"Done in {int(elapsed)}s", style=M_MUTED)
+        else:
+            frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+            frame = frames[self._thinking_frame % len(frames)]
+            tool_total = sum(
+                int(value)
+                for key, value in self.run_stats.items()
+                if key != "thoughts"
+            )
+            phase = "thinking" if tool_total == 0 else "working"
+            text.append(f"{frame} ", style=M_BLUE)
+            text.append(f"GRID {phase}… {int(elapsed)}s", style=M_TEXT)
+        if parts:
+            text.append("  ·  " + " · ".join(parts), style=M_MUTED)
+        widget.update(text)
+        widget.styles.display = "block"
+
+    def _animate_run_stats(self) -> None:
+        if not self.run_active:
+            return
+        self._thinking_frame += 1
+        self._render_run_stats()
+        with self._stream_lock:
+            has_text = bool(self._stream_buf)
+        if has_text:
+            return
+        elapsed = max(0.0, time.monotonic() - self._run_started)
+        frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+        frame = frames[self._thinking_frame % len(frames)]
+        tool_total = sum(
+            int(value)
+            for key, value in self.run_stats.items()
+            if key != "thoughts"
+        )
+        phase = "thinking" if tool_total == 0 else "working"
+        self.show_live(f"{frame} GRID {phase}… {int(elapsed)}s")
+
+    def _hide_run_stats(self) -> None:
+        self.run_active = False
+        self._run_finished = False
+        self._run_elapsed = 0.0
+        try:
+            widget = self.query_one("#run-stats", Static)
+            widget.update("")
+            widget.styles.display = "none"
+        except Exception:
+            pass
+
     def _tool_event(self, event: dict) -> None:
         kind = str(event.get("type") or "")
         call_id = str(event.get("toolCallId") or "")
         if kind == "TOOL_CALL_START" and call_id:
             name = str(event.get("toolCallName") or "tool")
+            self._record_tool_activity(name)
             self._tool_calls[call_id] = {"name": name, "input": ""}
             self.post_activity(
                 f"[{M_BLUE}]Tool[/] {escape(name)}", reveal=True
@@ -4993,6 +5154,7 @@ class GridTuiApp(App):
 
     def start_prompt(self, prompt: str) -> None:
         self.busy = True
+        self._begin_run_stats()
         self.last_prompt = prompt
         model_prompt = self._prompt_with_attachment(prompt)
         self.set_status("GRID · thinking…")
@@ -5001,7 +5163,7 @@ class GridTuiApp(App):
         with self._stream_lock:
             self._stream_buf = ""
         self._stream_last = 0.0
-        self.show_live("GRID is thinking…")
+        self.show_live("⠋ GRID is thinking… 0s")
         if self.host is not None:
             self.run_host_prompt(model_prompt)
         else:
@@ -5349,6 +5511,13 @@ class GridTuiApp(App):
 
     def finish_prompt(self, answer: str) -> None:
         self.busy = False
+        self.run_active = False
+        self._run_finished = True
+        if self._run_started:
+            self._run_elapsed = max(
+                0.0, time.monotonic() - self._run_started
+            )
+        self._render_run_stats()
         self.hide_live()
         if answer:
             self.last_answer = answer
@@ -5485,6 +5654,7 @@ class GridTuiApp(App):
     def action_clear(self) -> None:
         self.query_one("#chat", RichLog).clear()
         self.query_one("#activity", RichLog).clear()
+        self._hide_run_stats()
         self.write_chat(f"[{M_DIM}]Cleared.[/]\n")
 
     def action_help(self) -> None:

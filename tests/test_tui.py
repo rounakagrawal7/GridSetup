@@ -570,6 +570,48 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
                 log_text(self.app.query_one("#chat")),
             )
 
+    async def test_run_stats_and_thinking_animation(self):
+        self.app.busy = True
+        self.app._begin_run_stats()
+        for name in ("run_command", "write_file", "read_file", "weather"):
+            self.app._tool_event(
+                {
+                    "type": "TOOL_CALL_START",
+                    "toolCallId": f"call-{name}",
+                    "toolCallName": name,
+                }
+            )
+        self.assertEqual(self.app.run_stats["commands"], 1)
+        self.assertEqual(self.app.run_stats["edits"], 1)
+        self.assertEqual(self.app.run_stats["reads"], 1)
+        self.assertEqual(self.app.run_stats["tools"], 1)
+        self.assertEqual(self.app.run_stats["thoughts"], 4)
+        stats = str(self.app.query_one("#run-stats").render())
+        self.assertIn("1 command", stats)
+        self.assertIn("1 edit", stats)
+        self.assertIn("4 thoughts", stats)
+        self.assertIn("1 read", stats)
+        self.assertIn("1 tool", stats)
+        self.assertEqual(
+            self.app.query_one("#run-stats").styles.display, "block"
+        )
+
+        self.app._animate_run_stats()
+        first = str(self.app.query_one("#live").render())
+        self.app._animate_run_stats()
+        second = str(self.app.query_one("#live").render())
+        self.assertNotEqual(first, second)
+        self.assertIn("GRID working", second)
+
+        self.app.busy = False
+        self.app.run_active = False
+        self.app._run_finished = True
+        self.app._run_elapsed = 12
+        self.app._render_run_stats()
+        done = str(self.app.query_one("#run-stats").render())
+        self.assertIn("Done in 12s", done)
+        self.assertIn("4 thoughts", done)
+
     async def test_start_and_stop_api_host(self):
         with mock.patch("grid_api.GridAPIServer") as server_cls:
             server = server_cls.return_value

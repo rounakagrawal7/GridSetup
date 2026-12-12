@@ -48,6 +48,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 
 - **Terminal workspace (TUI)**: a four-tab Textual workspace with streaming chat, Life controls, DNA rooms and a searchable tool browser. It includes rich tool/artifact cards, modal approvals, light/dark themes, `/` completion, file attach and drag/drop, a command palette, a per-launch working directory (`/cwd`, `/cd`), and copy/selection helpers.
 - **Readable activity rail**: an adaptive wider panel, compact one-line tool inputs, spaced result cards, and artifact previews only when a real file path is present instead of a card for every tool event.
+- **Live run feedback**: an animated thinking/working line with elapsed seconds, plus live counters for commands, edits, thoughts, reads and tools. The final summary stays above the composer until the next run.
 - **One tab-aware composer**: Chat, Life, DNA and Tools share a single input. On DNA, plain text posts to the room, `@grid` asks GRID to reply and `@opencode` wakes OpenCode; typing on another tab can no longer leak into Chat.
 - **Full local command parity**: classic slash commands, `/apikey`, provider/model switching, memory, skills and DNA forms all work without `--api`. `/host start` serves desktop/Android from inside the TUI, with a shared run lock.
 - **Launchers and packaging**: `grid.cmd` / `grid.sh` run from a clone; per-user installers add the `grid` command and desktop/Start Menu shortcuts; `pip install -e .` exposes `grid`, `grid-tui` and `grid-agent`.
@@ -65,7 +66,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **346 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
+- Python suite: **347 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
 - The default checkout exposes **85 tools**: 82 built-in tools plus 3 bundled GRID-native skills. The live count in the status bar grows when you adopt more skills. The manual documents the 82 built-ins; the bundled skills are documented in their `SKILL.md` files.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
@@ -418,6 +419,8 @@ Local mode has full command parity: commands the TUI does not handle itself are 
 | `/clear` | Clear chat, activity and session memory |
 | `/save` | Save memory now |
 | `/quit` | Exit |
+
+**Run feedback:** while GRID is working, an animated spinner and elapsed-time line appears above the composer, with live counters for commands, edits, thoughts, reads and tools. When the run finishes, the counters remain as a `Done in …` summary until the next prompt or `/clear`.
 
 **Life in the TUI:** Start runs the same local autopilot as the desktop host. Normal work runs without prompts; destructive actions are blocked while Life runs. Chat is paused while Life is running, because both share the same tool policy and cancellation token — stop Life to talk again. Use **Ctrl+P → Life: add goal / complete goal / add commitment / complete commitment** to edit Life items.
 
@@ -1262,7 +1265,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **346 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **347 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 
