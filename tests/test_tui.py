@@ -585,6 +585,19 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("My analysis follows.", text)
         self.assertNotIn("| --- | --- |", text)
 
+    async def test_live_stream_is_scrollable(self):
+        self.app.show_live("\n".join(f"line {i}" for i in range(60)))
+        await self.pilot.pause()
+        scroll = self.app.query_one("#live-scroll")
+        self.assertEqual(scroll.styles.display, "block")
+        self.assertGreater(scroll.max_scroll_y, 0)
+        scroll.scroll_to(y=0, animate=False)
+        await self.pilot.pause()
+        self.assertEqual(scroll.scroll_offset.y, 0)
+        self.app.hide_live()
+        await self.pilot.pause()
+        self.assertEqual(scroll.styles.display, "none")
+
     async def test_table_tool_renders_in_chat(self):
         self.app.busy = True
         self.app._begin_run_stats()

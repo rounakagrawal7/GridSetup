@@ -826,51 +826,69 @@ class DnaPane(Vertical):
             self.app.select_dna_proposal(option_id[len("prop:"):])
 
     def set_rooms(self, options: list[tuple[str, str]], selected: str = "") -> None:
-        room_list = self.query_one("#dna-rooms", OptionList)
-        room_list.clear_options()
-        for room_id, label in options:
-            room_list.add_option(Option(label, id=f"room:{room_id}"))
-        if selected:
-            for index, (room_id, _label) in enumerate(options):
-                if room_id == selected:
-                    room_list.highlighted = index
-                    break
-        self.query_one("#dna-archive", Button).disabled = not selected
+        try:
+            room_list = self.query_one("#dna-rooms", OptionList)
+            room_list.clear_options()
+            for room_id, label in options:
+                room_list.add_option(Option(label, id=f"room:{room_id}"))
+            if selected:
+                for index, (room_id, _label) in enumerate(options):
+                    if room_id == selected:
+                        room_list.highlighted = index
+                        break
+            self.query_one("#dna-archive", Button).disabled = not selected
+        except Exception:
+            return
 
     def set_proposals(
         self, options: list[tuple[str, str]], selected: str = ""
     ) -> None:
-        proposal_list = self.query_one("#dna-proposals", OptionList)
-        proposal_list.clear_options()
-        for proposal_id, label in options:
-            proposal_list.add_option(
-                Option(label, id=f"prop:{proposal_id}")
-            )
-        if selected:
-            for index, (proposal_id, _label) in enumerate(options):
-                if proposal_id == selected:
-                    proposal_list.highlighted = index
-                    break
-        elif options:
-            proposal_list.highlighted = 0
+        try:
+            proposal_list = self.query_one("#dna-proposals", OptionList)
+            proposal_list.clear_options()
+            for proposal_id, label in options:
+                proposal_list.add_option(
+                    Option(label, id=f"prop:{proposal_id}")
+                )
+            if selected:
+                for index, (proposal_id, _label) in enumerate(options):
+                    if proposal_id == selected:
+                        proposal_list.highlighted = index
+                        break
+            elif options:
+                proposal_list.highlighted = 0
+        except Exception:
+            return
 
     def set_room_title(self, text: str) -> None:
-        self.query_one("#dna-room-title", Static).update(text)
+        try:
+            self.query_one("#dna-room-title", Static).update(text)
+        except Exception:
+            return
 
     def set_transcript(self, text: Any) -> None:
-        log = self.query_one("#dna-transcript", RichLog)
-        log.clear()
-        if isinstance(text, Text):
-            log.write(text)
-        elif text:
-            log.write(Text(str(text)))
+        try:
+            log = self.query_one("#dna-transcript", RichLog)
+            log.clear()
+            if isinstance(text, Text):
+                log.write(text)
+            elif text:
+                log.write(Text(str(text)))
+        except Exception:
+            return
 
     def set_proposal_detail(self, text: str) -> None:
-        self.query_one("#dna-proposal-detail", Static).update(text)
+        try:
+            self.query_one("#dna-proposal-detail", Static).update(text)
+        except Exception:
+            return
 
     def set_proposal_actions(self, enabled: bool) -> None:
-        for button_id in ("dna-approve", "dna-reject", "dna-changes"):
-            self.query_one(f"#{button_id}", Button).disabled = not enabled
+        try:
+            for button_id in ("dna-approve", "dna-reject", "dna-changes"):
+                self.query_one(f"#{button_id}", Button).disabled = not enabled
+        except Exception:
+            return
 
 
 class ToolsPane(Vertical):
@@ -1110,16 +1128,20 @@ class GridTuiApp(App):
         padding: 0 1;
         scrollbar-size: 1 1;
     }}
-    #live {{
+    #live-scroll {{
         display: none;
         height: auto;
-        max-height: 14;
+        max-height: 20;
         border: round {M};
+        background: {M_PANEL};
+        overflow-y: auto;
+        scrollbar-size: 1 1;
+    }}
+    #live {{
+        height: auto;
         background: {M_PANEL};
         color: #E8F5E9;
         padding: 0 1;
-        overflow-y: auto;
-        scrollbar-size: 1 1;
     }}
     #activity {{
         width: 1fr;
@@ -1343,14 +1365,19 @@ class GridTuiApp(App):
     }}
     #chat-main {{
         background: {M_BG};
-    }}    #chat {{
+    }}
+    #chat {{
         border: none;
         padding: 1 2;
         background: {M_BG};
     }}
-    #live {{
+    #live-scroll {{
         border: none;
         border-top: solid {M_BORDER};
+        background: {M_PANEL};
+    }}
+    #live {{
+        border: none;
         background: {M_PANEL};
         color: {M_TEXT};
         padding: 1 2;
@@ -1875,7 +1902,8 @@ class GridTuiApp(App):
                         yield RichLog(
                             id="chat", wrap=True, markup=True, highlight=True
                         )
-                        yield Static("", id="live", markup=False)
+                        with VerticalScroll(id="live-scroll"):
+                            yield Static("", id="live", markup=False)
                 with TabPane("Life", id="tab-life"):
                     yield LifePane()
                 with TabPane("DNA", id="tab-dna"):
@@ -5599,26 +5627,38 @@ class GridTuiApp(App):
             return
         try:
             live = self.query_one("#live", Static)
+            scroll = self.query_one("#live-scroll", VerticalScroll)
+            at_bottom = (
+                scroll.scroll_offset.y >= scroll.max_scroll_y - 1
+            )
             live.update(text[-6000:])
             if live.styles.display != "block":
                 live.styles.display = "block"
-            live.scroll_end(animate=False)
+            if scroll.styles.display != "block":
+                scroll.styles.display = "block"
+            if at_bottom:
+                scroll.scroll_end(animate=False)
         except Exception:
             pass
 
     def show_live(self, text: str) -> None:
         try:
             live = self.query_one("#live", Static)
+            scroll = self.query_one("#live-scroll", VerticalScroll)
             live.update(text)
             live.styles.display = "block"
+            scroll.styles.display = "block"
+            scroll.scroll_end(animate=False)
         except Exception:
             pass
 
     def hide_live(self) -> None:
         try:
             live = self.query_one("#live", Static)
+            scroll = self.query_one("#live-scroll", VerticalScroll)
             live.update("")
             live.styles.display = "none"
+            scroll.styles.display = "none"
         except Exception:
             pass
 
