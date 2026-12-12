@@ -1507,6 +1507,30 @@ class Tools:
         return run_teardown(input_str, security)
 
     @staticmethod
+    def _clean_search_url(href: str) -> str:
+        """Return a usable result URL, or '' for opaque redirect tokens."""
+        raw = str(href or "").strip()
+        if not raw:
+            return ""
+        if raw.startswith("//"):
+            raw = "https:" + raw
+        try:
+            from urllib.parse import parse_qs, unquote, urlsplit
+
+            parsed = urlsplit(raw)
+            query = parse_qs(parsed.query)
+            target = (query.get("uddg") or [""])[0]
+            if target:
+                return unquote(target)
+            if raw.startswith("/go/") or raw.startswith("/l/"):
+                return ""
+            if not parsed.scheme:
+                return ""
+        except Exception:
+            return ""
+        return raw
+
+    @staticmethod
     def _web_search(query: str) -> str:
         query = query.strip()
         if not query:
@@ -1517,14 +1541,35 @@ class Tools:
             if not HAS_DUCKDUCKGO:
                 return []
             results = []
-            with _DDGS() as ddgs:
-                for i, r in enumerate(ddgs.text(query, max_results=5)):
-                    title = r.get("title", "")
-                    href = r.get("href", "")
-                    body = r.get("body", "")
+            for backend in (
+                "yahoo",
+                "brave,duckduckgo,startpage,mojeek,wikipedia",
+            ):
+                try:
+                    with _DDGS() as ddgs:
+                        rows = list(
+                            ddgs.text(
+                                query, max_results=6, backend=backend
+                            )
+                        )
+                except Exception:
+                    continue
+                for r in rows:
+                    title = str(r.get("title", "") or "")
+                    href = Tools._clean_search_url(r.get("href", ""))
+                    body = str(r.get("body", "") or "")
+                    if not href:
+                        continue
                     if not Tools._result_relevant(title, href, qwords):
                         continue
-                    results.append(f"{i+1}. {title}\n   URL: {href}\n   {body[:300]}")
+                    results.append(
+                        f"{len(results) + 1}. {title}\n"
+                        f"   URL: {href}\n   {body[:300]}"
+                    )
+                    if len(results) >= 5:
+                        break
+                if results:
+                    return results
             return results
 
         def _html_results():
@@ -1539,13 +1584,20 @@ class Tools:
             links = soup.select("a.result__a")
             snippets = soup.select("a.result__snippet")
             results = []
-            for i, (a, s) in enumerate(zip(links, snippets), 1):
+            for a, s in zip(links, snippets):
                 title = a.get_text(strip=True)
-                href = a.get("href", "")
+                href = Tools._clean_search_url(a.get("href", ""))
                 body = s.get_text(strip=True) if s else ""
+                if not href:
+                    continue
                 if not Tools._result_relevant(title, href, qwords):
                     continue
-                results.append(f"{i}. {title}\n   {href}\n   {body[:300]}")
+                results.append(
+                    f"{len(results) + 1}. {title}\n"
+                    f"   URL: {href}\n   {body[:300]}"
+                )
+                if len(results) >= 5:
+                    break
             return results
 
         errors = []

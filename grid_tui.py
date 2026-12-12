@@ -23,6 +23,7 @@ from collections import deque
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 from grid_permissions import RISK_LABELS, classify_tool
 
@@ -2304,6 +2305,27 @@ class GridTuiApp(App):
                 return
             self._artifact_card(value)
 
+    @staticmethod
+    def _shorten_urls(text: str, limit: int = 90) -> str:
+        def replace(match: re.Match) -> str:
+            url = match.group(0)
+            if len(url) <= limit:
+                return url
+            if url.startswith("/go/"):
+                return "/go/v1/…"
+            if url.startswith("/l/"):
+                return "/l/…"
+            try:
+                parts = urlsplit(url)
+                if parts.netloc:
+                    path = parts.path[: max(0, limit - len(parts.netloc) - 12)]
+                    return f"{parts.scheme}://{parts.netloc}{path}…"
+            except Exception:
+                pass
+            return url[:limit] + "…"
+
+        return re.sub(r"(?:https?://|/go/|/l/)\S+", replace, text)
+
     def _tool_card(self, name: str, tool_input: str, result: str) -> None:
         risk = classify_tool(name)
         colors = {
@@ -2318,13 +2340,15 @@ class GridTuiApp(App):
         body = Text()
         if tool_input:
             lines = tool_input.splitlines()
-            preview = lines[0][:220]
+            preview = self._shorten_urls(lines[0][:220])
             if len(lines) > 1:
                 preview += f"  (+{len(lines) - 1} lines)"
             body.append("→ ", style=M_DIM)
             body.append(preview + "\n\n", style=M_TEXT)
         body.append("Result\n", style=f"bold {M_MUTED}")
-        body.append((result[:1200] or "(empty)"), style=M_TEXT)
+        body.append(
+            (self._shorten_urls(result)[:1200] or "(empty)"), style=M_TEXT
+        )
         panel = Panel(
             body,
             title=f"{name} · {RISK_LABELS.get(risk, risk)}",

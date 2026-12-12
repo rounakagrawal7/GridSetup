@@ -231,6 +231,21 @@ class AutoDetectTests(unittest.TestCase):
                 Tools.workspace = old_workspace
                 Tools.policy = old_policy
 
+    def test_search_url_cleanup(self):
+        self.assertEqual(
+            Tools._clean_search_url(
+                "//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fstory"
+            ),
+            "https://example.com/story",
+        )
+        self.assertEqual(
+            Tools._clean_search_url("/go/v1/opaque-token"), ""
+        )
+        self.assertEqual(
+            Tools._clean_search_url("https://example.com/news"),
+            "https://example.com/news",
+        )
+
     def test_config_round_trip_preserves_model(self):
         import grid_agent
 

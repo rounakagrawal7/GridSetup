@@ -570,6 +570,16 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
                 log_text(self.app.query_one("#chat")),
             )
 
+    async def test_activity_cards_shorten_long_urls(self):
+        long_url = "https://example.com/" + "a" * 300
+        shortened = self.app._shorten_urls(f"URL: {long_url}")
+        self.assertIn("https://example.com/", shortened)
+        self.assertIn("…", shortened)
+        self.assertLess(len(shortened), 160)
+        self.assertIn(
+            "/go/v1/…", self.app._shorten_urls("/go/v1/" + "b" * 200)
+        )
+
     async def test_run_stats_and_thinking_animation(self):
         self.app.busy = True
         self.app._begin_run_stats()
