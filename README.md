@@ -875,7 +875,7 @@ python grid_agent.py --api --no-input
 #### Desktop features
 
 - Live user/assistant bubbles, tool cards, REA artifact cards and approval cards.
-- **Light/dark theme** from the sidebar; the palette is shared across the desktop surfaces.
+- **Light/dark theme** from the sidebar; the choice is remembered in `run/desktop_theme.txt` and the palette is shared across the desktop surfaces.
 - **Attach** a text or image file to the next chat message; images are passed by path, text is inlined with a size cap.
 - **Thinking…** row with elapsed time, a **Stop** button, and a `+commands · edits · thoughts · reads · tools` summary.
 - Session token meter and per-reply duration/tokens.

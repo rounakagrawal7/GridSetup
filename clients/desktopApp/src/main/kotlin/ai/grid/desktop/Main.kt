@@ -198,6 +198,7 @@ private val LightPalette = GridPalette(
 
 private var ActivePalette by mutableStateOf(DarkPalette)
 private var DarkMode by mutableStateOf(true)
+private var ThemeRoot: File? = null
 
 private val Background: Color get() = ActivePalette.background
 private val Panel: Color get() = ActivePalette.panel
@@ -224,6 +225,23 @@ private val ToneDefault: Color get() = ActivePalette.toneDefault
 private fun applyDarkMode(enabled: Boolean) {
     DarkMode = enabled
     ActivePalette = if (enabled) DarkPalette else LightPalette
+    ThemeRoot?.let { root ->
+        try {
+            File(root, "run").mkdirs()
+            File(root, "run/desktop_theme.txt").writeText(if (enabled) "dark" else "light")
+        } catch (_: Exception) {
+            // The theme still applies for this session.
+        }
+    }
+}
+
+private fun loadDarkMode(root: File): Boolean {
+    return try {
+        val file = File(root, "run/desktop_theme.txt")
+        if (!file.isFile) true else file.readText().trim().lowercase() != "light"
+    } catch (_: Exception) {
+        true
+    }
 }
 
 private data class SlashSubcommand(
@@ -341,6 +359,8 @@ fun main(args: Array<String>) {
         val baseUrl = argument(args, "--url") ?: "http://127.0.0.1:8771"
         val token = loadToken(args)
         val projectRoot = argument(args, "--root")?.let { File(it) } ?: findProjectRoot()
+        ThemeRoot = projectRoot
+        if (projectRoot != null) applyDarkMode(loadDarkMode(projectRoot))
         Window(
             onCloseRequest = ::exitApplication,
             title = "GRID",
