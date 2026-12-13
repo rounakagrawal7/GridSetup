@@ -2,6 +2,8 @@ package ai.grid.android
 
 import ai.grid.shared.GridAgentClient
 import ai.grid.shared.GridEvent
+import ai.grid.shared.GridUiNode
+import ai.grid.shared.parseGridUi
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -10,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -1952,7 +1955,27 @@ private fun ChatScreen(
                     }
                 }
             }
-            is GridEvent.Ui -> Unit
+            is GridEvent.Ui -> {
+                val index = items.indexOfLast {
+                    it is Item.Tool && it.callId == event.toolCallId
+                }
+                if (index >= 0) {
+                    val old = items[index] as Item.Tool
+                    items[index] = old.copy(
+                        uiRoot = event.root,
+                        surfaceId = event.surfaceId,
+                    )
+                } else {
+                    addDuringRun(
+                        Item.Ui(
+                            surfaceId = event.surfaceId,
+                            root = event.root,
+                            fallback = event.fallback,
+                            artifactPath = event.artifactPath,
+                        )
+                    )
+                }
+            }
             is GridEvent.Custom -> Unit
             is GridEvent.RunFinished -> {
                 finishActivity()
@@ -2033,6 +2056,8 @@ private fun ChatScreen(
                                     name = message.name,
                                     args = message.args,
                                     result = message.content.ifBlank { "(no output)" },
+                                    uiRoot = message.ui.ifBlank { null },
+                                    surfaceId = message.surfaceId,
                                 )
                             )
                         }
@@ -2285,6 +2310,11 @@ private fun ChatScreen(
                         estimated = item.estimated,
                     )
                     is Item.Tool -> ToolCard(item)
+                    is Item.Ui -> GridUiCard(
+                        surfaceId = item.surfaceId,
+                        root = item.root,
+                        fallback = item.fallback,
+                    )
                     is Item.Activity -> ActivityCard(item)
                     is Item.Artifact -> ArtifactCard(item.path)
                     is Item.Approval -> ApprovalCard(
@@ -2481,6 +2511,14 @@ private sealed interface Item {
         val name: String,
         val args: String,
         val result: String?,
+        val uiRoot: String? = null,
+        val surfaceId: String = "",
+    ) : Item
+    data class Ui(
+        val surfaceId: String,
+        val root: String,
+        val fallback: String = "",
+        val artifactPath: String = "",
     ) : Item
     data class Artifact(val path: String) : Item
     data class Approval(
@@ -2596,13 +2634,180 @@ private fun ToolCard(item: Item.Tool) {
             }
             item.result?.let {
                 HorizontalDivider(color = PanelRaised, modifier = Modifier.padding(vertical = 7.dp))
+                val ui = item.uiRoot?.takeIf { root -> root.isNotBlank() }
+                if (ui != null) {
+                    val node = remember(ui) { parseGridUi(ui) }
+                    if (node != null) {
+                        GridUiNodeView(node, it)
+                    } else {
+                        Text(
+                            it.take(1200),
+                            color = GridGreenDim,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                } else {
+                    Text(
+                        it.take(1200),
+                        color = GridGreenDim,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GridUiCard(
+    surfaceId: String,
+    root: String,
+    fallback: String,
+) {
+    val node = remember(root, surfaceId) { parseGridUi(root) }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1A13)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(11.dp)) {
+            if (node == null) {
                 Text(
-                    it.take(1200),
+                    fallback.ifBlank { "Unsupported UI surface." },
                     color = GridGreenDim,
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
                 )
+            } else {
+                GridUiNodeView(node, fallback)
             }
+        }
+    }
+}
+
+@Composable
+private fun GridUiNodeView(
+    node: GridUiNode,
+    fallback: String,
+) {
+    when (node) {
+        is GridUiNode.Card -> {
+            val tone = when (node.tone) {
+                "success" -> Color(0xFF102A19)
+                "warning" -> Color(0xFF2A2410)
+                "danger" -> Color(0xFF2A1414)
+                else -> Color(0xFF101A13)
+            }
+            Surface(
+                color = tone,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(10.dp)) {
+                    if (node.title.isNotBlank()) {
+                        Text(
+                            node.title,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    if (node.subtitle.isNotBlank()) {
+                        Text(node.subtitle, color = Muted, fontSize = 10.sp)
+                    }
+                    if (node.children.isNotEmpty()) {
+                        Spacer(Modifier.height(7.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            node.children.forEach { child ->
+                                GridUiNodeView(child, fallback)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        is GridUiNode.Markdown -> {
+            if (node.text.isNotBlank()) {
+                Text(
+                    node.text,
+                    color = GridGreenDim,
+                    fontSize = 11.sp,
+                    lineHeight = 17.sp,
+                )
+            }
+        }
+        is GridUiNode.KeyValue -> {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                node.items.forEach { item ->
+                    Row(Modifier.fillMaxWidth()) {
+                        Text(
+                            item.label,
+                            color = Muted,
+                            fontSize = 10.sp,
+                            modifier = Modifier.width(110.dp),
+                        )
+                        Text(
+                            item.value.ifBlank { "—" },
+                            color = GridGreenDim,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+        is GridUiNode.Table -> {
+            if (node.columns.isNotEmpty() || node.rows.isNotEmpty()) {
+                val scroll = rememberScrollState()
+                Column(Modifier.fillMaxWidth().horizontalScroll(scroll)) {
+                    Row(
+                        Modifier
+                            .background(PanelRaised, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 5.dp)
+                    ) {
+                        node.columns.forEach { column ->
+                            Text(
+                                column,
+                                color = GridGreen,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.width(130.dp),
+                            )
+                        }
+                    }
+                    node.rows.forEach { row ->
+                        Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
+                            row.forEach { cell ->
+                                Text(
+                                    cell,
+                                    color = GridGreenDim,
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier.width(130.dp),
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = PanelRaised)
+                    }
+                }
+            }
+        }
+        is GridUiNode.Artifact -> {
+            Text(
+                "Artifact: ${node.path}",
+                color = GridGreen,
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+        is GridUiNode.Unknown -> {
+            Text(
+                fallback.ifBlank { "Unsupported component: ${node.type}" },
+                color = Muted,
+                fontSize = 10.sp,
+            )
         }
     }
 }
@@ -3110,6 +3315,11 @@ private fun fullChatText(
             }
             is Item.Artifact -> {
                 text.appendLine("ARTIFACT: ${item.path}")
+                text.appendLine()
+            }
+            is Item.Ui -> {
+                text.appendLine("UI:")
+                text.appendLine(item.fallback)
                 text.appendLine()
             }
             is Item.Approval -> {

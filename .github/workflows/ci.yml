@@ -98,9 +98,9 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build and test Android
+      - name: Build and test clients
         working-directory: clients
         run: |
           chmod +x gradlew
-          ./gradlew :androidApp:testDebugUnitTest :androidApp:assembleDebug --console=plain
+          ./gradlew :shared:jvmTest :desktopApp:compileKotlin :androidApp:testDebugUnitTest :androidApp:assembleDebug --console=plain
 

@@ -1,0 +1,93 @@
+# Client parity contract
+
+GRID has three clients. They should not all become the same app.
+
+| Client | Role | Target |
+|---|---|---|
+| Compose Desktop | Canonical desktop client | Full feature parity with the TUI |
+| Android | LAN companion | Chat, Life, DNA, approvals and notifications |
+| TUI | Reference implementation and fast testbed | Feature-complete terminal client |
+
+## Rules
+
+1. New client logic goes into `clients/shared` first.
+2. Desktop is the reference UI. A feature that is TUI-only is not finished.
+3. Android is deliberately a companion. It does not need Tools management, host lifecycle or a theme editor.
+4. Every AG-UI event must have a defined fallback on every client.
+5. No client may require a second GRID process to own `grid_data.duckdb`.
+
+## Feature matrix
+
+| Capability | TUI | Desktop | Android |
+|---|---|---|---|
+| Streaming chat | Yes | Yes | Yes |
+| Tool cards | Yes | Yes | Yes |
+| Sources / artifacts | Yes | Yes | Partial |
+| Approvals | Yes | Yes | Yes |
+| Threads / replay | Yes | Yes | Yes |
+| Model + provider switch | Yes | Yes | Yes |
+| Slash commands / subcommands | Yes | Yes | Yes |
+| Tables and key/value cards | Yes | Yes | **In progress** |
+| Life workspace | Yes | Yes | Yes |
+| DNA rooms and proposals | Yes | Yes | Yes |
+| Tools tab | Yes | **In progress** | Out of scope |
+| Themes | Yes | Planned | Follow system |
+| Host start/stop | Yes | Yes | Out of scope |
+| Pairing | Yes | Yes | Yes |
+| Security / channel settings | Planned | Planned | Planned |
+| Attachments | Partial | Planned | Planned |
+| Notifications | No | Native OS | WorkManager + foreground |
+
+## Client contracts
+
+### Shared
+
+- AG-UI transport and `GridEvent`
+- `GridUiNode` parser for `grid.ui` surfaces
+- conversation reducer and activity counters
+- tool card, source and artifact models
+- Life and DNA API models
+- slash palette metadata
+
+### Desktop
+
+- Four workspaces: Chat, Life, DNA, Tools
+- Host lifecycle, provider/model switching, pairing
+- Native tool cards, tables, forms, approvals and artifacts
+- Light/dark theme once the palette is extracted
+- Settings for API keys, security policy and channels
+- Installer and auto-update
+
+### Android
+
+- Pairing and encrypted token storage
+- Chat, streaming, tool cards, approvals and history
+- Life: Start/Pause/Resume/Stop, Status/Goals/Diary
+- DNA: rooms, messages, gaps, proposals, generations, notifications
+- Tables and key/value cards from `grid.ui`
+- Attachments and share sheet
+- Settings: host, model/provider, notifications, security/channel status
+
+Android explicitly does **not** get:
+
+- Tools registry management
+- Host start/stop or shutdown
+- Theme editor
+- Shell/terminal controls
+
+## Delivery order
+
+1. Shared `GridUi` parser and tests
+2. Desktop Tools tab
+3. Android `grid.ui` rendering
+4. Shared conversation reducer extraction
+5. Desktop DNA/attachments/theme/settings
+6. Android attachments and notification hardening
+7. Sandbox and egress policy UI
+8. Telegram and Discord channel settings
+9. Standalone installer and auto-update
+10. Skill/plugin ecosystem and subagents
+
+## Definition of done
+
+A feature is complete when it appears in the shared core, has a desktop surface, has an Android fallback or a documented exclusion, and is covered by at least one test or CI smoke path.

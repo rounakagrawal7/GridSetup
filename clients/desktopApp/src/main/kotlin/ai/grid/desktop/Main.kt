@@ -353,6 +353,7 @@ private fun App(
     var showPairDialog by remember { mutableStateOf(false) }
     var showDna by remember { mutableStateOf(false) }
     var showLife by remember { mutableStateOf(false) }
+    var showTools by remember { mutableStateOf(false) }
     var threads by remember { mutableStateOf(emptyList<ThreadSummary>()) }
     var tools by remember { mutableStateOf(emptyList<ToolInfo>()) }
     var totalTokens by remember { mutableStateOf(0) }
@@ -938,10 +939,12 @@ private fun App(
             command == "/life" -> {
                 showLife = true
                 showDna = false
+                showTools = false
             }
             name == "/dna" -> {
                 showDna = true
                 showLife = false
+                showTools = false
             }
             name == "/tokens" -> items.add(
                 Item.Note(
@@ -949,20 +952,10 @@ private fun App(
                         "Last: ${formatDuration(lastLatency)} · ${formatTokens(lastTokens)} tokens"
                 )
             )
-            name == "/tools" -> scope.launch {
-                val list = withContext(Dispatchers.IO) { fetchTools(baseUrl, token) } ?: tools
-                if (list.isEmpty()) {
-                    items.add(Item.Error("Could not load the tool registry."))
-                } else {
-                    items.add(
-                        Item.Note(
-                            "GRID tools (${list.size}):\n" +
-                                list.joinToString("\n") {
-                                    "  ${it.name.padEnd(22)} = ${it.description}"
-                                }
-                        )
-                    )
-                }
+            name == "/tools" -> {
+                showTools = true
+                showLife = false
+                showDna = false
             }
             name == "/tool" -> {
                 val parts = args.split(Regex("\\s+"), limit = 2)
@@ -1022,6 +1015,9 @@ private fun App(
     }
 
     fun openThread(id: String) {
+        showLife = false
+        showDna = false
+        showTools = false
         if (busy) {
             stopRun()
         }
@@ -1202,9 +1198,16 @@ private fun App(
             onDnaRoom = {
                 showDna = true
                 showLife = false
+                showTools = false
             },
             onLifeRoom = {
                 showLife = true
+                showDna = false
+                showTools = false
+            },
+            onToolsRoom = {
+                showTools = true
+                showLife = false
                 showDna = false
             },
             onThreadOpen = { openThread(it) },
@@ -1222,6 +1225,9 @@ private fun App(
                 threadId = GridAgentClient.newThreadId()
                 items.clear()
                 status = "Ready"
+                showLife = false
+                showDna = false
+                showTools = false
             },
             onQuickPrompt = {
                 input = TextFieldValue("")
@@ -1242,6 +1248,14 @@ private fun App(
                     baseUrl = baseUrl,
                     token = token,
                     onClose = { showDna = false },
+                )
+            }
+        } else if (showTools) {
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                ToolsScreen(
+                    baseUrl = baseUrl,
+                    token = token,
+                    onClose = { showTools = false },
                 )
             }
         } else {
@@ -2775,6 +2789,269 @@ private fun DnaRoomScreen(
     }
 }
 
+@Composable
+private fun ToolsScreen(
+    baseUrl: String,
+    token: String,
+    onClose: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var allTools by remember { mutableStateOf(emptyList<ToolInfo>()) }
+    var query by remember { mutableStateOf("") }
+    var selectedName by remember { mutableStateOf("") }
+    var toolInput by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var reloadKey by remember { mutableStateOf(0) }
+    var pendingApproval by remember { mutableStateOf<ToolRunResult?>(null) }
+
+    val filtered = remember(allTools, query) {
+        val needle = query.trim().lowercase()
+        if (needle.isEmpty()) {
+            allTools
+        } else {
+            allTools.filter { tool ->
+                tool.name.lowercase().contains(needle) ||
+                    tool.description.lowercase().contains(needle)
+            }
+        }
+    }
+    val current = allTools.firstOrNull { it.name == selectedName }
+        ?: filtered.firstOrNull()
+
+    LaunchedEffect(reloadKey) {
+        error = ""
+        val loaded = withContext(Dispatchers.IO) { fetchTools(baseUrl, token) }
+        if (loaded == null) {
+            error = "Could not load the tool registry."
+        } else {
+            allTools = loaded
+            if (loaded.none { it.name == selectedName }) {
+                selectedName = loaded.firstOrNull()?.name.orEmpty()
+            }
+        }
+    }
+
+    fun runTool(tool: ToolInfo, approve: Boolean) {
+        if (busy) return
+        busy = true
+        error = ""
+        result = ""
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                postToolRun(baseUrl, token, tool.name, toolInput, approve)
+            }
+            busy = false
+            when {
+                outcome.approvalRequired -> pendingApproval = outcome.copy(tool = tool.name)
+                outcome.ok -> result = outcome.result
+                else -> error = outcome.error.ifBlank { "Tool run failed." }
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(18.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Tool Registry",
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "${allTools.size} tools · host-side execution · approvals enforced",
+                    color = Muted,
+                    fontSize = 11.sp,
+                )
+            }
+            TextButton(onClick = { reloadKey += 1 }, enabled = !busy) {
+                Text("Refresh", color = GridGreenDim, fontSize = 11.sp)
+            }
+            TextButton(onClick = onClose) {
+                Text("Close", color = Muted, fontSize = 11.sp)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            singleLine = true,
+            label = { Text("Filter tools", fontSize = 11.sp) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.weight(1f).fillMaxWidth()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Panel),
+                modifier = Modifier.width(330.dp).fillMaxHeight(),
+            ) {
+                if (filtered.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("No matching tools", color = Muted, fontSize = 12.sp)
+                    }
+                } else {
+                    LazyColumn(Modifier.fillMaxSize().padding(8.dp)) {
+                        itemsIndexed(filtered) { _, tool ->
+                            val active = tool.name == current?.name
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (active) PanelRaised else Color.Transparent)
+                                    .clickable {
+                                        selectedName = tool.name
+                                        toolInput = ""
+                                        result = ""
+                                        error = ""
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    tool.name,
+                                    color = if (active) GridGreen else Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    tool.description.ifBlank { "(no description)" },
+                                    color = Muted,
+                                    fontSize = 10.sp,
+                                    maxLines = 2,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.width(14.dp))
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Panel),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            ) {
+                if (current == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("Select a tool to inspect it", color = Muted, fontSize = 12.sp)
+                    }
+                } else {
+                    Column(Modifier.fillMaxSize().padding(14.dp)) {
+                        Text(
+                            current.name,
+                            color = GridGreen,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            current.description.ifBlank { "(no description)" },
+                            color = GridGreenDim,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Input: ${current.inputDesc.ifBlank { "free text" }}",
+                            color = Muted,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = toolInput,
+                            onValueChange = { toolInput = it },
+                            label = { Text("Tool input", fontSize = 11.sp) },
+                            minLines = 2,
+                            maxLines = 5,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Button(
+                                onClick = { runTool(current, approve = false) },
+                                enabled = !busy,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = GridGreen,
+                                    contentColor = Color.Black,
+                                ),
+                            ) {
+                                if (busy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        color = Color.Black,
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    Text("Run tool", fontSize = 12.sp)
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                "Non-read tools ask for approval.",
+                                color = Muted,
+                                fontSize = 10.sp,
+                            )
+                        }
+                        if (error.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(error, color = Danger, fontSize = 11.sp)
+                        }
+                        if (result.isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            HorizontalDivider(color = PanelRaised)
+                            Spacer(Modifier.height(8.dp))
+                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                                SelectionContainer {
+                                    Text(
+                                        result,
+                                        color = GridGreenDim,
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pendingApproval?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { pendingApproval = null },
+            title = { Text("Run ${pending.tool}?") },
+            text = {
+                Text(
+                    "This tool is classified as '${pending.risk.ifBlank { "confirm" }}' " +
+                        "and needs explicit approval.\n\nInput: " +
+                        toolInput.take(500).ifBlank { "(none)" },
+                    color = Muted,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingApproval = null
+                        val tool = allTools.firstOrNull { it.name == pending.tool }
+                        if (tool != null) runTool(tool, approve = true)
+                    }
+                ) {
+                    Text("Approve and run", color = Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingApproval = null }) {
+                    Text("Cancel", color = Muted)
+                }
+            },
+            containerColor = PanelRaised,
+            titleContentColor = Color.White,
+            textContentColor = Muted,
+        )
+    }
+}
+
 private fun budgetText(room: DnaRoom?): String {
     room ?: return ""
     val turns = if (room.turnBudget > 0) {
@@ -3232,6 +3509,7 @@ private fun Sidebar(
     onPairPhone: () -> Unit,
     onDnaRoom: () -> Unit,
     onLifeRoom: () -> Unit,
+    onToolsRoom: () -> Unit,
     onThreadOpen: (String) -> Unit,
     onRefreshThreads: () -> Unit,
     onClearHistory: () -> Unit,
@@ -3352,6 +3630,11 @@ private fun Sidebar(
             onClick = onLifeRoom,
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Life", fontSize = 11.sp, color = GridGreen) }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onToolsRoom,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Tools", fontSize = 11.sp, color = GridGreen) }
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("HISTORY", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
@@ -4665,8 +4948,78 @@ private data class ModelInfo(val model: String, val models: List<String>)
 private data class ToolInfo(
     val name: String,
     val description: String,
+    val inputDesc: String = "",
     val subcommands: List<SlashSubcommand> = emptyList(),
 )
+
+private data class ToolRunResult(
+    val tool: String,
+    val ok: Boolean,
+    val approvalRequired: Boolean,
+    val risk: String,
+    val result: String,
+    val error: String,
+)
+
+private fun postToolRun(
+    baseUrl: String,
+    token: String,
+    name: String,
+    input: String,
+    approve: Boolean,
+): ToolRunResult {
+    val connection = URI.create("$baseUrl/api/v1/tools/run")
+        .toURL().openConnection() as HttpURLConnection
+    connection.requestMethod = "POST"
+    connection.doOutput = true
+    connection.setRequestProperty("Authorization", "Bearer $token")
+    connection.setRequestProperty("Content-Type", "application/json")
+    connection.connectTimeout = 5000
+    connection.readTimeout = 180_000
+    return try {
+        val body = buildJsonObject {
+            put("name", name)
+            put("input", input)
+            put("approve", approve)
+        }.toString()
+        connection.outputStream.use { it.write(body.toByteArray()) }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        val root = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull()
+        if (code in 200..299) {
+            ToolRunResult(
+                tool = name,
+                ok = root?.get("ok")?.jsonPrimitive?.booleanOrNull ?: true,
+                approvalRequired = false,
+                risk = root?.get("risk")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                result = root?.get("result")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                error = "",
+            )
+        } else {
+            ToolRunResult(
+                tool = name,
+                ok = false,
+                approvalRequired = root?.get("approval_required")?.jsonPrimitive?.booleanOrNull == true,
+                risk = root?.get("risk")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                result = "",
+                error = root?.get("error")?.jsonPrimitive?.contentOrNull
+                    ?: "Tool run failed (HTTP $code).",
+            )
+        }
+    } catch (error: Exception) {
+        ToolRunResult(
+            tool = name,
+            ok = false,
+            approvalRequired = false,
+            risk = "",
+            result = "",
+            error = error.message ?: "Tool run failed.",
+        )
+    } finally {
+        connection.disconnect()
+    }
+}
 
 private fun fetchTools(baseUrl: String, token: String): List<ToolInfo>? {
     return try {
@@ -4687,6 +5040,7 @@ private fun fetchTools(baseUrl: String, token: String): List<ToolInfo>? {
                         val item = element.jsonObject
                         val name = item["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
                         val description = item["description"]?.jsonPrimitive?.contentOrNull ?: ""
+                        val inputDesc = item["input_desc"]?.jsonPrimitive?.contentOrNull ?: ""
                         val subcommands = item["subcommands"]?.jsonArray?.mapNotNull { subElement ->
                             val sub = subElement.jsonObject
                             val subName = sub["name"]?.jsonPrimitive?.contentOrNull
@@ -4697,7 +5051,7 @@ private fun fetchTools(baseUrl: String, token: String): List<ToolInfo>? {
                                 template = sub["template"]?.jsonPrimitive?.contentOrNull,
                             )
                         } ?: emptyList()
-                        ToolInfo(name, description, subcommands)
+                        ToolInfo(name, description, inputDesc, subcommands)
                     }
             }
         } finally {

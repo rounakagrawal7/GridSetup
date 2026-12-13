@@ -2363,6 +2363,7 @@ class GridAPIServer:
             {
                 "name": name,
                 "description": str(info.get("desc") or ""),
+                "input_desc": str(info.get("input_desc") or ""),
                 "enabled": name in enabled,
                 "subcommands": subcommands_for(name),
             }

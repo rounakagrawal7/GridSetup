@@ -79,7 +79,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **391 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
+- Python suite: **392 tests**. Shared Kotlin tests, desktop compile, Android unit tests and the debug APK build run in CI alongside the Python suite.
 - The default checkout exposes **86 tools**: 83 built-in tools plus 3 bundled GRID-native skills. `ref_search` searches the local refs index; the live count in the status bar grows when you adopt more skills.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
@@ -552,6 +552,7 @@ This installs the `grid`, `grid-tui` and `grid-agent` commands into that environ
 - **HISTORY** — persisted threads; click to replay, **Refresh** to reload, **Clear** to delete threads only.
 - **Composer** — `/` commands, subcommands, Enter to send, Stop while streaming.
 - **Tool cards** — native server-driven UI surfaces (tables, key/value grids, findings, artifacts) with copy buttons.
+- **Tools tab** — search the registry, inspect input hints, and run a tool with host-side approval.
 - **Activity row** — `Thinking…` with elapsed time, then `+commands · edits · thoughts · reads · tools`.
 
 ### GRID Life
@@ -951,6 +952,7 @@ The setup screen has no URL or API-token fields. The app stores the host token e
 - Every user, assistant, tool and system message has a **Copy** button.
 - The header **⧉** button copies the entire conversation — messages, tool inputs/results, timing/token stats and system notes — as one block of text.
 - The in-chat activity line matches the desktop: **Thinking…** with elapsed time, then **✓ +1 command · 2 edits · 3 thoughts · 2 reads · 1 tool** once the run finishes.
+- Tables and key/value cards from `grid.ui` now render natively on the phone; unsupported components fall back to the tool text.
 - Discovery uses a UDP broadcast on port **8772**; allow it through the firewall if the phone cannot find the host. The emulator is probed at `10.0.2.2` automatically.
 - LAN exposure should be token-protected; cleartext HTTP is allowed in this development build.
 
@@ -1317,11 +1319,11 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **391 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **392 tests**, **14 Android tests**, **5 shared GRID-UI tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 
-Open `GRID_Tools_Test_Guide.docx` for the complete user manual, tool descriptions, examples, and quick-reference commands. See `docs/ADR-0002-kmp-agent-ui.md` for the desktop/Android protocol and storage decisions.
+Open `GRID_Tools_Test_Guide.docx` for the complete user manual, tool descriptions, examples, and quick-reference commands. See `docs/ADR-0002-kmp-agent-ui.md` for the desktop/Android protocol and storage decisions, and `docs/client-parity.md` for the TUI/desktop/Android feature contract.
 
 ## License
 

@@ -919,6 +919,29 @@ class APITestCase(unittest.TestCase):
         self.assertEqual(self.orch.backend.model, "other-model")
         save.assert_called_once_with({"model": "other-model"})
 
+    def test_tools_info_includes_input_description(self):
+        saved = Tools.registry.get("api_echo")
+        Tools.registry["api_echo"] = {
+            "fn": lambda text: f"api:{text}",
+            "desc": "test tool",
+            "input_desc": "text to echo",
+        }
+        try:
+            response = requests.get(
+                f"{self.base}/tools", headers=self.headers, timeout=5
+            )
+            self.assertEqual(response.status_code, 200)
+            row = next(
+                item for item in response.json()["tools"]
+                if item["name"] == "api_echo"
+            )
+            self.assertEqual(row["input_desc"], "text to echo")
+        finally:
+            if saved is None:
+                Tools.registry.pop("api_echo", None)
+            else:
+                Tools.registry["api_echo"] = saved
+
     def test_tools_run_requires_approval_for_non_read_tools(self):
         saved_registry = dict(Tools.registry)
         saved_enabled = set(Tools.enabled)
