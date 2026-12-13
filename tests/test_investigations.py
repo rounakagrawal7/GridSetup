@@ -28,6 +28,19 @@ class InvestigationGoldenTests(unittest.TestCase):
     def setUp(self):
         self.orch = GridOrchestrator(FakeBackend(), MemoryStub())
 
+    def test_search_history_shortcut_does_not_capture_autopilot_prompt(self):
+        prompt = (
+            "You are GRID, the persistent agent awake on the desktop.\n"
+            "Local context:\n"
+            "- user asked: what have you searched so far about raxual airport?\n"
+            "Goal:\nReview the user's time zone.\n"
+        )
+        answer = self.orch.process(
+            prompt, stream=False, auto_detect=False
+        )
+        self.assertNotIn("No web searches have been run", answer)
+        self.assertNotIn("Recent searches:", answer)
+
     def test_raxaul_prompt_uses_web_search_not_radio_or_shell(self):
         route = Planner(self.orch.memory).route(
             "search about Raxaul airport construction start date latest news "

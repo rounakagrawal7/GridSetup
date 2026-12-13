@@ -5563,7 +5563,7 @@ class GridOrchestrator:
 
     def process(self, user_input: str, stream: bool = True, step_logs: list = None,
                 auto_detect: bool = True, stream_cb: Optional[Callable[[str], None]] = None) -> str:
-        if re.search(
+        if auto_detect and re.search(
             r"\b(?:what|which|where)\b[^\n?]*\b(?:searched|searches?|"
             r"search history|looked up)\b",
             user_input,
