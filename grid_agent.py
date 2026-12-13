@@ -1725,7 +1725,7 @@ def highlight_code(text: str) -> str:
 
 
 # ═══════════════════════════════════════════════════════════════
-# 10. Telegram Bot Integration (placeholder)
+# 10. Telegram Bot Integration
 # ═══════════════════════════════════════════════════════════════
 
 # To integrate:
