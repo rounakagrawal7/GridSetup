@@ -24,6 +24,7 @@ TOP_LEVEL = [
     "config.example.json",
     "requirements.txt",
     "pyproject.toml",
+    "setup.py",
     "grid.cmd",
     "grid.sh",
     "install_grid.ps1",
