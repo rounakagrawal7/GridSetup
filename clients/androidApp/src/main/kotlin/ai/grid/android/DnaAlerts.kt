@@ -35,7 +35,7 @@ class DnaAlertWorker(
         val rooms = try {
             fetchDnaRooms(baseUrl, token)
         } catch (_: Exception) {
-            return Result.success()
+            return if (runAttemptCount < 3) Result.retry() else Result.success()
         }
         val prefs = applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         rooms.forEach { room ->
@@ -86,6 +86,9 @@ class DnaAlertWorker(
             .setContentTitle("DNA proposal ready")
             .setContentText(room.title)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setGroup("dna_review")
+            .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setContentIntent(pending)
             .build()

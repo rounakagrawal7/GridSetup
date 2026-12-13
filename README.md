@@ -875,6 +875,8 @@ python grid_agent.py --api --no-input
 #### Desktop features
 
 - Live user/assistant bubbles, tool cards, REA artifact cards and approval cards.
+- **Light/dark theme** from the sidebar; the palette is shared across the desktop surfaces.
+- **Attach** a text or image file to the next chat message; images are passed by path, text is inlined with a size cap.
 - **Thinking…** row with elapsed time, a **Stop** button, and a `+commands · edits · thoughts · reads · tools` summary.
 - Session token meter and per-reply duration/tokens.
 - Copy button on every user message, assistant reply, note and tool output.
@@ -923,7 +925,7 @@ approval · artifact · chart
 ```
 
 - Desktop renders the tree with native Compose widgets.
-- Android ignores `grid.ui` and keeps the existing text tool card as fallback.
+- Android renders tables, key/value cards, cards, markdown and artifacts natively; unsupported components fall back to the tool text.
 - Every surface carries a `fallback` string; unknown components degrade to text.
 - Server-side macros (`@ui_macro`) bind sensitive data without exposing it to the model.
 - REA maps the report manifest into counts, missing headers, a findings table and an **Open report** artifact.
@@ -953,6 +955,8 @@ The setup screen has no URL or API-token fields. The app stores the host token e
 - The header **⧉** button copies the entire conversation — messages, tool inputs/results, timing/token stats and system notes — as one block of text.
 - The in-chat activity line matches the desktop: **Thinking…** with elapsed time, then **✓ +1 command · 2 edits · 3 thoughts · 2 reads · 1 tool** once the run finishes.
 - Tables and key/value cards from `grid.ui` now render natively on the phone; unsupported components fall back to the tool text.
+- **Attach** a text file to the next message; the host receives the file name and content in the prompt.
+- Returning to the app refreshes the host health, provider/model and thread list; DNA notification checks retry transient network failures.
 - Discovery uses a UDP broadcast on port **8772**; allow it through the firewall if the phone cannot find the host. The emulator is probed at `10.0.2.2` automatically.
 - LAN exposure should be token-protected; cleartext HTTP is allowed in this development build.
 
@@ -1319,7 +1323,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **392 tests**, **14 Android tests**, **5 shared GRID-UI tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **392 tests**, **14 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

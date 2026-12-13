@@ -2,16 +2,24 @@ package ai.grid.android
 
 import ai.grid.shared.GridAgentClient
 import ai.grid.shared.GridEvent
+import ai.grid.shared.GridItem
 import ai.grid.shared.GridUiNode
+import ai.grid.shared.finishActivity
 import ai.grid.shared.parseGridUi
+import ai.grid.shared.reduceGridEvent
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -54,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -83,6 +92,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import java.net.HttpURLConnection
@@ -1764,7 +1774,7 @@ private fun ChatScreen(
     onDna: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val items = remember { mutableStateListOf<Item>() }
+    val items = remember { mutableStateListOf<GridItem>() }
     val listState = rememberLazyListState()
     var input by remember { mutableStateOf(TextFieldValue("")) }
     var busy by remember { mutableStateOf(false) }
@@ -1783,7 +1793,20 @@ private fun ChatScreen(
     var lastLatency by remember { mutableStateOf(0L) }
     var runCount by remember { mutableStateOf(0) }
     var currentAssistantId by remember { mutableStateOf<String?>(null) }
-    var pendingStats by remember { mutableStateOf<GridEvent.Stats?>(null) }
+    var attachmentName by remember { mutableStateOf("") }
+    var attachmentPayload by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val attachmentPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val loaded = readAttachment(context, uri)
+            if (loaded != null) {
+                attachmentName = loaded.first
+                attachmentPayload = loaded.second
+            }
+        }
+    }
     val client = remember(baseUrl, token) { GridAgentClient(baseUrl, token) }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -1819,7 +1842,7 @@ private fun ChatScreen(
             threads = loaded.third
         } else {
             status = if (failure.startsWith("Authentication")) "Auth failed" else "API offline"
-            items.add(Item.Error(failure))
+            items.add(GridItem.Error(failure))
         }
     }
 
@@ -1827,188 +1850,72 @@ private fun ChatScreen(
         if (items.isNotEmpty()) listState.animateScrollToItem(items.lastIndex)
     }
 
-    fun activityIndex(): Int = items.indexOfLast { it is Item.Activity }
-
-    fun addDuringRun(item: Item) {
-        val index = activityIndex()
-        if (index >= 0) items.add(index, item) else items.add(item)
-    }
-
-    fun updateActivity(transform: (Item.Activity) -> Item.Activity) {
-        val index = activityIndex()
-        if (index >= 0) {
-            items[index] = transform(items[index] as Item.Activity)
-        }
-    }
-
-    fun recordTool(name: String) {
-        updateActivity { activity ->
-            when (toolKind(name)) {
-                ToolKind.Command -> activity.copy(
-                    commands = activity.commands + 1,
-                    thoughts = activity.thoughts + 1,
-                )
-                ToolKind.Edit -> activity.copy(
-                    edits = activity.edits + 1,
-                    thoughts = activity.thoughts + 1,
-                )
-                ToolKind.Read -> activity.copy(
-                    reads = activity.reads + 1,
-                    thoughts = activity.thoughts + 1,
-                )
-                ToolKind.Tool -> activity.copy(
-                    tools = activity.tools + 1,
-                    thoughts = activity.thoughts + 1,
-                )
-            }
-        }
-    }
-
-    fun finishActivity() {
-        val index = activityIndex()
-        if (index < 0) return
-        val activity = items[index] as Item.Activity
-        if (activity.total == 0) {
-            items.removeAt(index)
-        } else if (activity.running) {
-            items[index] = activity.copy(running = false)
-        }
-    }
-
-    fun handle(event: GridEvent) {
-        when (event) {
-            is GridEvent.RunStarted -> {
-                threadId = event.threadId
-                status = "Running ${event.runId.take(8)}"
-                currentAssistantId = null
-                pendingStats = null
-            }
-            is GridEvent.StepStarted -> status = event.name
-            is GridEvent.StepFinished -> status = "Working"
-            is GridEvent.MessageStarted -> {
-                currentAssistantId = event.messageId
-                if (items.none { it is Item.Assistant && it.id == event.messageId }) {
-                    items.add(assistantItem(event.messageId, "", pendingStats))
-                    pendingStats = null
-                }
-            }
-            is GridEvent.TextDelta -> {
-                currentAssistantId = event.messageId
-                val index = items.indexOfLast { it is Item.Assistant && it.id == event.messageId }
-                if (index >= 0) {
-                    val old = items[index] as Item.Assistant
-                    items[index] = old.copy(text = old.text + event.delta)
-                } else {
-                    items.add(assistantItem(event.messageId, event.delta, pendingStats))
-                    pendingStats = null
-                }
-            }
-            is GridEvent.MessageFinished -> Unit
-            is GridEvent.ToolStarted -> {
-                addDuringRun(Item.Tool(event.callId, event.name, "", null))
-                recordTool(event.name)
-            }
-            is GridEvent.ToolArgs -> {
-                val index = items.indexOfLast { it is Item.Tool && it.callId == event.callId }
-                if (index >= 0) {
-                    val old = items[index] as Item.Tool
-                    items[index] = old.copy(args = old.args + event.delta)
-                }
-            }
-            is GridEvent.ToolEnded -> Unit
-            is GridEvent.ToolResult -> {
-                val index = items.indexOfLast { it is Item.Tool && it.callId == event.callId }
-                if (index >= 0) {
-                    val old = items[index] as Item.Tool
-                    items[index] = old.copy(result = event.content)
-                }
-            }
-            is GridEvent.Activity -> status = event.activityType
-            is GridEvent.Artifact -> addDuringRun(Item.Artifact(event.path))
-            is GridEvent.ApprovalRequired -> addDuringRun(
-                Item.Approval(
-                    id = event.approvalId,
-                    tool = event.tool,
-                    input = event.input,
-                    risk = event.risk,
-                )
-            )
-            is GridEvent.Stats -> {
-                finishActivity()
-                totalTokens += event.totalTokens
-                lastTokens = event.totalTokens
-                lastLatency = event.durationMs
-                runCount += 1
-                if (event.model.isNotBlank()) model = event.model
-                pendingStats = event
-                val id = currentAssistantId
-                if (id != null) {
-                    val index = items.indexOfLast { it is Item.Assistant && it.id == id }
-                    if (index >= 0) {
-                        val old = items[index] as Item.Assistant
-                        items[index] = old.copy(
-                            durationMs = event.durationMs,
-                            tokens = event.totalTokens,
-                            estimated = event.estimated,
-                        )
-                        pendingStats = null
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && !busy) {
+                scope.launch {
+                    val failure = withContext(Dispatchers.IO) { healthFailure(baseUrl, token) }
+                    if (failure == null) {
+                        val refreshed = withContext(Dispatchers.IO) {
+                            val info = runCatching { fetchProviderInfo(baseUrl, token) }.getOrNull()
+                            val list = runCatching { fetchThreads(baseUrl, token) }
+                                .getOrDefault(emptyList())
+                            info to list
+                        }
+                        refreshed.first?.let { info ->
+                            provider = info.provider
+                            model = info.model
+                            providerOptions = info.providers
+                        }
+                        threads = refreshed.second
+                        if (status == "API offline" || status == "Connecting") {
+                            status = "Ready"
+                        }
+                    } else if (status == "Connecting") {
+                        status = "API offline"
                     }
                 }
             }
-            is GridEvent.Ui -> {
-                val index = items.indexOfLast {
-                    it is Item.Tool && it.callId == event.toolCallId
-                }
-                if (index >= 0) {
-                    val old = items[index] as Item.Tool
-                    items[index] = old.copy(
-                        uiRoot = event.root,
-                        surfaceId = event.surfaceId,
-                    )
-                } else {
-                    addDuringRun(
-                        Item.Ui(
-                            surfaceId = event.surfaceId,
-                            root = event.root,
-                            fallback = event.fallback,
-                            artifactPath = event.artifactPath,
-                        )
-                    )
-                }
-            }
-            is GridEvent.Custom -> Unit
-            is GridEvent.RunFinished -> {
-                finishActivity()
-                status = "Ready"
-                currentAssistantId = null
-                pendingStats = null
-            }
-            is GridEvent.Error -> {
-                finishActivity()
-                items.add(Item.Error(event.message))
-                status = "Error"
-            }
-            is GridEvent.Other -> Unit
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    fun runPrompt(prompt: String) {
-        items.add(Item.User(prompt))
-        items.add(Item.Activity())
+    fun handle(event: GridEvent) {
+        val effects = reduceGridEvent(items, event, currentAssistantId)
+        effects.threadId?.let { threadId = it }
+        effects.status?.let { status = it }
+        if (effects.clearAssistant) {
+            currentAssistantId = null
+        } else {
+            effects.assistantId?.let { currentAssistantId = it }
+        }
+        effects.model?.let { model = it }
+        if (effects.totalTokensDelta != 0) totalTokens += effects.totalTokensDelta
+        effects.lastLatency?.let { lastLatency = it }
+        effects.lastTokens?.let { lastTokens = it }
+        if (effects.runCountDelta != 0) runCount += effects.runCountDelta
+        if (effects.finished || effects.error) busy = false
+    }
+
+    fun runPrompt(prompt: String, modelPrompt: String = prompt) {
+        items.add(GridItem.User(prompt))
+        items.add(GridItem.Activity())
         busy = true
         status = "Sending"
         scope.launch {
             try {
-                client.run(prompt, threadId).collect { handle(it) }
+                client.run(modelPrompt, threadId).collect { handle(it) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 val message = connectionAwareMessage(error, baseUrl)
-                items.add(Item.Error(message))
+                items.add(GridItem.Error(message))
                 status = if (message.startsWith("GRID API is offline")) "API offline" else "Error"
             } finally {
                 busy = false
-                finishActivity()
+                finishActivity(items)
             }
             threads = runCatching {
                 withContext(Dispatchers.IO) { fetchThreads(baseUrl, token) }
@@ -2026,7 +1933,7 @@ private fun ChatScreen(
 
     fun openThread(id: String) {
         if (busy) {
-            items.add(Item.System("Wait for the current response to finish before opening a thread."))
+            items.add(GridItem.System("Wait for the current response to finish before opening a thread."))
             return
         }
         if (id == threadId) return
@@ -2040,10 +1947,10 @@ private fun ChatScreen(
                 items.clear()
                 messages.forEach { message ->
                     when (message.role) {
-                        "user" -> items.add(Item.User(message.content))
+                        "user" -> items.add(GridItem.User(message.content))
                         "assistant" -> if (message.content.isNotBlank()) {
                             items.add(
-                                Item.Assistant(
+                                GridItem.Assistant(
                                     id = message.id.ifBlank { GridAgentClient.newId("msg") },
                                     text = message.content,
                                 )
@@ -2051,7 +1958,7 @@ private fun ChatScreen(
                         }
                         "tool" -> if (message.name.isNotBlank()) {
                             items.add(
-                                Item.Tool(
+                                GridItem.Tool(
                                     callId = message.id,
                                     name = message.name,
                                     args = message.args,
@@ -2065,7 +1972,7 @@ private fun ChatScreen(
                 }
                 status = "Ready"
             } catch (error: Exception) {
-                items.add(Item.Error(error.message ?: "Could not load that thread."))
+                items.add(GridItem.Error(error.message ?: "Could not load that thread."))
                 status = "Error"
             }
         }
@@ -2080,11 +1987,11 @@ private fun ChatScreen(
                 val output = withContext(Dispatchers.IO) {
                     postServerCommand(baseUrl, token, command)
                 }
-                items.add(Item.System(output))
+                items.add(GridItem.System(output))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                items.add(Item.Error(error.message ?: "Command failed"))
+                items.add(GridItem.Error(error.message ?: "Command failed"))
             } finally {
                 busy = false
                 status = "Ready"
@@ -2107,7 +2014,7 @@ private fun ChatScreen(
         val args = command.substringAfter(" ", "").trim()
         val toolName = name.removePrefix("/")
         when {
-            name == "/help" -> items.add(Item.System(helpText()))
+            name == "/help" -> items.add(GridItem.System(helpText()))
             name == "/new" -> {
                 threadId = GridAgentClient.newThreadId()
                 items.clear()
@@ -2120,7 +2027,7 @@ private fun ChatScreen(
             name == "/settings" -> onSettings()
             name == "/tool" -> {
                 if (args.isBlank()) {
-                    items.add(Item.System("Usage: /tool <name> <input>"))
+                    items.add(GridItem.System("Usage: /tool <name> <input>"))
                 } else {
                     runPrompt(args)
                 }
@@ -2128,7 +2035,7 @@ private fun ChatScreen(
             name == "/rea" -> {
                 when {
                     args.isBlank() -> items.add(
-                        Item.System("Usage: /rea authorized <url> | authorize|revoke|list|status")
+                        GridItem.System("Usage: /rea authorized <url> | authorize|revoke|list|status")
                     )
                     args == "list" ||
                         args == "status" ||
@@ -2143,7 +2050,7 @@ private fun ChatScreen(
             toolCommands.any { it.name.equals("/$toolName", ignoreCase = true) } ->
                 runPrompt(if (args.isEmpty()) toolName else "$toolName $args")
             else -> items.add(
-                Item.System("Unknown command: $name\nType /help for available commands.")
+                GridItem.System("Unknown command: $name\nType /help for available commands.")
             )
         }
         return true
@@ -2154,7 +2061,16 @@ private fun ChatScreen(
         if (prompt.isEmpty() || busy) return
         input = TextFieldValue("")
         if (prompt.startsWith("/") && handleSlash(prompt)) return
-        runPrompt(prompt)
+        val attached = attachmentPayload
+        val visiblePrompt = prompt
+        val modelPrompt = if (attached.isNotBlank()) {
+            "[Attached file: $attachmentName]\n---\n$attached\n---\n\n$prompt"
+        } else {
+            visiblePrompt
+        }
+        attachmentName = ""
+        attachmentPayload = ""
+        runPrompt(visiblePrompt, modelPrompt)
     }
 
     val allCommands = remember(toolCommands) {
@@ -2164,7 +2080,7 @@ private fun ChatScreen(
         buildSlashPalette(input.text, allCommands)
     }
 
-    fun resolveApproval(index: Int, approval: Item.Approval, decision: String) {
+    fun resolveApproval(index: Int, approval: GridItem.Approval, decision: String) {
         if (approval.resolved) return
         items[index] = approval.copy(resolved = true)
         scope.launch {
@@ -2173,7 +2089,7 @@ private fun ChatScreen(
             }
             if (!ok) {
                 items[index] = approval.copy(resolved = false)
-                items.add(Item.Error("Approval request failed. Is the host still running?"))
+                items.add(GridItem.Error("Approval request failed. Is the host still running?"))
             }
         }
     }
@@ -2302,28 +2218,29 @@ private fun ChatScreen(
         ) {
             itemsIndexed(items) { index, item ->
                 when (item) {
-                    is Item.User -> UserBubble(item.text)
-                    is Item.Assistant -> AssistantBubble(
+                    is GridItem.User -> UserBubble(item.text)
+                    is GridItem.Assistant -> AssistantBubble(
                         text = item.text,
                         durationMs = item.durationMs,
                         tokens = item.tokens,
                         estimated = item.estimated,
                     )
-                    is Item.Tool -> ToolCard(item)
-                    is Item.Ui -> GridUiCard(
+                    is GridItem.Tool -> ToolCard(item)
+                    is GridItem.Ui -> GridUiCard(
                         surfaceId = item.surfaceId,
                         root = item.root,
                         fallback = item.fallback,
                     )
-                    is Item.Activity -> ActivityCard(item)
-                    is Item.Artifact -> ArtifactCard(item.path)
-                    is Item.Approval -> ApprovalCard(
+                    is GridItem.Activity -> ActivityCard(item)
+                    is GridItem.Artifact -> ArtifactCard(item.path)
+                    is GridItem.Approval -> ApprovalCard(
                         approval = item,
                         onApprove = { resolveApproval(index, item, "approve") },
                         onDeny = { resolveApproval(index, item, "deny") },
                     )
-                    is Item.Error -> MessageCard(item.message, Danger)
-                    is Item.System -> MessageCard(item.message, GridGreenDim)
+                    is GridItem.Error -> MessageCard(item.message, Danger)
+                    is GridItem.System -> MessageCard(item.message, GridGreenDim)
+                    is GridItem.Note -> MessageCard(item.text, Muted)
                 }
             }
         }
@@ -2384,6 +2301,26 @@ private fun ChatScreen(
                     }
                 }
             }
+            if (attachmentName.isNotBlank()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Attached: $attachmentName",
+                        color = GridGreenDim,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = {
+                        attachmentName = ""
+                        attachmentPayload = ""
+                    }) {
+                        Text("Remove", color = Danger, fontSize = 10.sp)
+                    }
+                }
+            }
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Bottom,
@@ -2397,6 +2334,12 @@ private fun ChatScreen(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { send() }),
                 )
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = { attachmentPicker.launch(arrayOf("*/*")) },
+                    enabled = !busy,
+                    modifier = Modifier.height(56.dp),
+                ) { Text("Attach", fontSize = 10.sp) }
                 Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = { send() },
@@ -2437,12 +2380,12 @@ private fun ChatScreen(
                             fetchThreads(baseUrl, token)
                         }
                         items.add(
-                            Item.System(
+                            GridItem.System(
                                 "Cleared $cleared saved thread(s). Memory and profile were not changed."
                             )
                         )
                     } catch (error: Exception) {
-                        items.add(Item.Error(error.message ?: "Could not clear history."))
+                        items.add(GridItem.Error(error.message ?: "Could not clear history."))
                     }
                 }
             },
@@ -2462,7 +2405,7 @@ private fun ChatScreen(
                 provider = providerId
                 model = modelName
                 showModels = false
-                items.add(Item.System(message))
+                items.add(GridItem.System(message))
                 scope.launch {
                     models = runCatching {
                         withContext(Dispatchers.IO) { fetchCurrentModels(baseUrl, token) }
@@ -2473,76 +2416,6 @@ private fun ChatScreen(
         )
     }
 }
-
-private enum class ToolKind { Command, Edit, Read, Tool }
-
-private fun toolKind(name: String): ToolKind = when (name.lowercase()) {
-    "run_command", "run_code" -> ToolKind.Command
-    "write_file", "delete_file", "create_directory", "save_skill", "delete_skill",
-    "memory_add" -> ToolKind.Edit
-    "read_file", "document_read", "file_search", "list_directory", "get_cwd",
-    "ref_read", "skill_read", "skill_search", "list_skills",
-    "memory_recall", "memory_status", "db_query", "db_analytics" ->
-        ToolKind.Read
-    else -> ToolKind.Tool
-}
-
-private sealed interface Item {
-    data class User(val text: String) : Item
-    data class Assistant(
-        val id: String,
-        val text: String,
-        val durationMs: Long = 0,
-        val tokens: Int = 0,
-        val estimated: Boolean = false,
-    ) : Item
-    data class Activity(
-        val commands: Int = 0,
-        val edits: Int = 0,
-        val reads: Int = 0,
-        val thoughts: Int = 0,
-        val tools: Int = 0,
-        val running: Boolean = true,
-    ) : Item {
-        val total: Int get() = commands + edits + reads + tools
-    }
-    data class Tool(
-        val callId: String,
-        val name: String,
-        val args: String,
-        val result: String?,
-        val uiRoot: String? = null,
-        val surfaceId: String = "",
-    ) : Item
-    data class Ui(
-        val surfaceId: String,
-        val root: String,
-        val fallback: String = "",
-        val artifactPath: String = "",
-    ) : Item
-    data class Artifact(val path: String) : Item
-    data class Approval(
-        val id: String,
-        val tool: String,
-        val input: String,
-        val risk: String,
-        val resolved: Boolean = false,
-    ) : Item
-    data class Error(val message: String) : Item
-    data class System(val message: String) : Item
-}
-
-private fun assistantItem(
-    id: String,
-    text: String,
-    stats: GridEvent.Stats?,
-): Item.Assistant = Item.Assistant(
-    id = id,
-    text = text,
-    durationMs = stats?.durationMs ?: 0,
-    tokens = stats?.totalTokens ?: 0,
-    estimated = stats?.estimated ?: false,
-)
 
 @Composable
 private fun UserBubble(text: String) {
@@ -2602,7 +2475,9 @@ private fun AssistantBubble(
 }
 
 @Composable
-private fun ToolCard(item: Item.Tool) {
+private fun ToolCard(item: GridItem.Tool) {
+    val result = item.result
+    val uiRoot = item.uiRoot
     Card(
         colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1A13)),
         modifier = Modifier.fillMaxWidth(),
@@ -2613,8 +2488,8 @@ private fun ToolCard(item: Item.Tool) {
                 Spacer(Modifier.width(6.dp))
                 Text(item.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 Spacer(Modifier.weight(1f))
-                if (item.result != null) {
-                    CopyButton(item.result)
+                if (result != null) {
+                    CopyButton(result)
                 } else {
                     CircularProgressIndicator(
                         modifier = Modifier.size(13.dp),
@@ -2632,9 +2507,9 @@ private fun ToolCard(item: Item.Tool) {
                     modifier = Modifier.padding(top = 5.dp),
                 )
             }
-            item.result?.let {
+            result?.let {
                 HorizontalDivider(color = PanelRaised, modifier = Modifier.padding(vertical = 7.dp))
-                val ui = item.uiRoot?.takeIf { root -> root.isNotBlank() }
+                val ui = uiRoot?.takeIf { root -> root.isNotBlank() }
                 if (ui != null) {
                     val node = remember(ui) { parseGridUi(ui) }
                     if (node != null) {
@@ -2834,7 +2709,7 @@ private fun ArtifactCard(path: String) {
 
 @Composable
 private fun ApprovalCard(
-    approval: Item.Approval,
+    approval: GridItem.Approval,
     onApprove: () -> Unit,
     onDeny: () -> Unit,
 ) {
@@ -3203,7 +3078,7 @@ private fun ModelProviderDialog(
 }
 
 @Composable
-private fun ActivityCard(activity: Item.Activity) {
+private fun ActivityCard(activity: GridItem.Activity) {
     var dots by remember(activity.running) { mutableStateOf(1) }
     var seconds by remember(activity.running) { mutableStateOf(0) }
     LaunchedEffect(activity.running) {
@@ -3255,7 +3130,7 @@ private fun ActivityCard(activity: Item.Activity) {
     }
 }
 
-private fun activityText(activity: Item.Activity): String {
+private fun activityText(activity: GridItem.Activity): String {
     val parts = mutableListOf<String>()
     fun add(count: Int, singular: String, plural: String) {
         if (count > 0) parts.add("$count ${if (count == 1) singular else plural}")
@@ -3272,7 +3147,7 @@ private fun fullChatText(
     threadId: String,
     model: String,
     provider: String,
-    items: List<Item>,
+    items: List<GridItem>,
 ): String {
     val text = StringBuilder()
     text.appendLine("GRID conversation")
@@ -3286,12 +3161,12 @@ private fun fullChatText(
     text.appendLine()
     items.forEach { item ->
         when (item) {
-            is Item.User -> {
+            is GridItem.User -> {
                 text.appendLine("USER:")
                 text.appendLine(item.text)
                 text.appendLine()
             }
-            is Item.Assistant -> {
+            is GridItem.Assistant -> {
                 text.appendLine("GRID:")
                 text.appendLine(item.text.ifBlank { "(no text)" })
                 if (item.durationMs > 0 || item.tokens > 0) {
@@ -3303,7 +3178,7 @@ private fun fullChatText(
                 }
                 text.appendLine()
             }
-            is Item.Tool -> {
+            is GridItem.Tool -> {
                 text.appendLine("TOOL: ${item.name}")
                 if (item.args.isNotBlank()) {
                     text.appendLine("Input: ${item.args}")
@@ -3313,16 +3188,16 @@ private fun fullChatText(
                 )
                 text.appendLine()
             }
-            is Item.Artifact -> {
+            is GridItem.Artifact -> {
                 text.appendLine("ARTIFACT: ${item.path}")
                 text.appendLine()
             }
-            is Item.Ui -> {
+            is GridItem.Ui -> {
                 text.appendLine("UI:")
                 text.appendLine(item.fallback)
                 text.appendLine()
             }
-            is Item.Approval -> {
+            is GridItem.Approval -> {
                 text.appendLine("APPROVAL: ${item.tool} (risk: ${item.risk})")
                 text.appendLine("Input: ${item.input}")
                 text.appendLine(
@@ -3330,17 +3205,22 @@ private fun fullChatText(
                 )
                 text.appendLine()
             }
-            is Item.Error -> {
+            is GridItem.Error -> {
                 text.appendLine("ERROR:")
                 text.appendLine(item.message)
                 text.appendLine()
             }
-            is Item.System -> {
+            is GridItem.System -> {
                 text.appendLine("SYSTEM:")
                 text.appendLine(item.message)
                 text.appendLine()
             }
-            is Item.Activity -> {
+            is GridItem.Note -> {
+                text.appendLine("NOTE:")
+                text.appendLine(item.text)
+                text.appendLine()
+            }
+            is GridItem.Activity -> {
                 if (item.total > 0) {
                     text.appendLine("[${activityText(item)}]")
                     text.appendLine()
@@ -3349,6 +3229,31 @@ private fun fullChatText(
         }
     }
     return text.toString().trimEnd() + "\n"
+}
+
+private fun readAttachment(context: Context, uri: Uri): Pair<String, String>? {
+    return try {
+        val name = context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }?.takeIf { it.isNotBlank() } ?: "attachment"
+        val text = context.contentResolver.openInputStream(uri)?.use { stream ->
+            stream.bufferedReader().readText()
+        } ?: return null
+        val clipped = if (text.length > 60_000) {
+            text.take(60_000) + "\n[attachment truncated]"
+        } else {
+            text
+        }
+        name to clipped
+    } catch (_: Exception) {
+        null
+    }
 }
 
 private fun formatDuration(ms: Long): String =

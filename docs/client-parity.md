@@ -27,15 +27,16 @@ GRID has three clients. They should not all become the same app.
 | Threads / replay | Yes | Yes | Yes |
 | Model + provider switch | Yes | Yes | Yes |
 | Slash commands / subcommands | Yes | Yes | Yes |
-| Tables and key/value cards | Yes | Yes | **In progress** |
+| Tables and key/value cards | Yes | Yes | Yes |
 | Life workspace | Yes | Yes | Yes |
 | DNA rooms and proposals | Yes | Yes | Yes |
-| Tools tab | Yes | **In progress** | Out of scope |
-| Themes | Yes | Planned | Follow system |
+| DNA `@grid` / `@opencode` routing | Yes | Yes | Partial |
+| Tools tab | Yes | Yes | Out of scope |
+| Themes | Yes | Yes | Follow system |
 | Host start/stop | Yes | Yes | Out of scope |
 | Pairing | Yes | Yes | Yes |
 | Security / channel settings | Planned | Planned | Planned |
-| Attachments | Partial | Planned | Planned |
+| Attachments | Partial | Yes | Yes |
 | Notifications | No | Native OS | WorkManager + foreground |
 
 ## Client contracts
@@ -54,7 +55,8 @@ GRID has three clients. They should not all become the same app.
 - Four workspaces: Chat, Life, DNA, Tools
 - Host lifecycle, provider/model switching, pairing
 - Native tool cards, tables, forms, approvals and artifacts
-- Light/dark theme once the palette is extracted
+- Light/dark theme with a shared palette
+- Chat and DNA attachments
 - Settings for API keys, security policy and channels
 - Installer and auto-update
 
@@ -77,16 +79,16 @@ Android explicitly does **not** get:
 
 ## Delivery order
 
-1. Shared `GridUi` parser and tests
-2. Desktop Tools tab
-3. Android `grid.ui` rendering
-4. Shared conversation reducer extraction
-5. Desktop DNA/attachments/theme/settings
-6. Android attachments and notification hardening
-7. Sandbox and egress policy UI
-8. Telegram and Discord channel settings
-9. Standalone installer and auto-update
-10. Skill/plugin ecosystem and subagents
+1. ✅ Shared `GridUi` parser and tests
+2. ✅ Desktop Tools tab
+3. ✅ Android `grid.ui` rendering
+4. ✅ Shared conversation reducer extraction
+5. ✅ Desktop theme, attachments and DNA mention routing
+6. ✅ Android attachments, resume refresh and notification retry
+7. Next: sandbox and egress policy UI
+8. Next: Telegram and Discord channel settings
+9. Next: standalone installer and auto-update
+10. Next: skill/plugin ecosystem and subagents
 
 ## Definition of done
 

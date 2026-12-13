@@ -5,6 +5,9 @@ package ai.grid.desktop
 
 import ai.grid.shared.GridAgentClient
 import ai.grid.shared.GridEvent
+import ai.grid.shared.GridItem
+import ai.grid.shared.finishActivity
+import ai.grid.shared.reduceGridEvent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
@@ -50,6 +53,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -85,6 +89,8 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import java.awt.Desktop
+import java.awt.FileDialog
+import java.awt.Frame
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 import java.io.File
@@ -118,14 +124,107 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.time.Duration.Companion.milliseconds
 
-private val Background = Color(0xFF0B0F0C)
-private val Panel = Color(0xFF111813)
-private val PanelRaised = Color(0xFF162119)
-private val GridGreen = Color(0xFF00FF88)
-private val GridGreenDim = Color(0xFF7CF7B0)
-private val Muted = Color(0xFF8A9B8F)
-private val Danger = Color(0xFFFF6B6B)
-private val Warning = Color(0xFFFFD166)
+private data class GridPalette(
+    val background: Color,
+    val panel: Color,
+    val panelRaised: Color,
+    val green: Color,
+    val greenDim: Color,
+    val muted: Color,
+    val danger: Color,
+    val warning: Color,
+    val onSurface: Color,
+    val onAccent: Color,
+    val selected: Color,
+    val userBubble: Color,
+    val toolSurface: Color,
+    val artifactSurface: Color,
+    val warningSurface: Color,
+    val dangerSurface: Color,
+    val composerSurface: Color,
+    val toneSuccess: Color,
+    val toneWarning: Color,
+    val toneDanger: Color,
+    val toneDefault: Color,
+)
+
+private val DarkPalette = GridPalette(
+    background = Color(0xFF0B0F0C),
+    panel = Color(0xFF111813),
+    panelRaised = Color(0xFF162119),
+    green = Color(0xFF00FF88),
+    greenDim = Color(0xFF7CF7B0),
+    muted = Color(0xFF8A9B8F),
+    danger = Color(0xFFFF6B6B),
+    warning = Color(0xFFFFD166),
+    onSurface = Color.White,
+    onAccent = Color.Black,
+    selected = Color(0xFF173B27),
+    userBubble = Color(0xFF123326),
+    toolSurface = Color(0xFF0F1A13),
+    artifactSurface = Color(0xFF102016),
+    warningSurface = Color(0xFF231E10),
+    dangerSurface = Color(0xFF2A1414),
+    composerSurface = Color(0xFF0E1711),
+    toneSuccess = Color(0xFF102A19),
+    toneWarning = Color(0xFF2A2410),
+    toneDanger = Color(0xFF2A1414),
+    toneDefault = Color(0xFF101A13),
+)
+
+private val LightPalette = GridPalette(
+    background = Color(0xFFF4F7F4),
+    panel = Color(0xFFFFFFFF),
+    panelRaised = Color(0xFFE7EFE9),
+    green = Color(0xFF0B7A4A),
+    greenDim = Color(0xFF166B45),
+    muted = Color(0xFF5F6F64),
+    danger = Color(0xFFB3261E),
+    warning = Color(0xFF8A5A00),
+    onSurface = Color(0xFF102016),
+    onAccent = Color.White,
+    selected = Color(0xFFD7EFDF),
+    userBubble = Color(0xFFDDF3E4),
+    toolSurface = Color(0xFFF0F5F1),
+    artifactSurface = Color(0xFFE6F4EA),
+    warningSurface = Color(0xFFFFF1D6),
+    dangerSurface = Color(0xFFFDE2E0),
+    composerSurface = Color.White,
+    toneSuccess = Color(0xFFDFF5E7),
+    toneWarning = Color(0xFFFFF1D6),
+    toneDanger = Color(0xFFFDE2E0),
+    toneDefault = Color(0xFFEDF3EE),
+)
+
+private var ActivePalette by mutableStateOf(DarkPalette)
+private var DarkMode by mutableStateOf(true)
+
+private val Background: Color get() = ActivePalette.background
+private val Panel: Color get() = ActivePalette.panel
+private val PanelRaised: Color get() = ActivePalette.panelRaised
+private val GridGreen: Color get() = ActivePalette.green
+private val GridGreenDim: Color get() = ActivePalette.greenDim
+private val Muted: Color get() = ActivePalette.muted
+private val Danger: Color get() = ActivePalette.danger
+private val Warning: Color get() = ActivePalette.warning
+private val OnSurface: Color get() = ActivePalette.onSurface
+private val OnAccent: Color get() = ActivePalette.onAccent
+private val SelectedSurface: Color get() = ActivePalette.selected
+private val UserBubbleColor: Color get() = ActivePalette.userBubble
+private val ToolSurface: Color get() = ActivePalette.toolSurface
+private val ArtifactSurface: Color get() = ActivePalette.artifactSurface
+private val WarningSurface: Color get() = ActivePalette.warningSurface
+private val DangerSurface: Color get() = ActivePalette.dangerSurface
+private val ComposerSurface: Color get() = ActivePalette.composerSurface
+private val ToneSuccess: Color get() = ActivePalette.toneSuccess
+private val ToneWarning: Color get() = ActivePalette.toneWarning
+private val ToneDanger: Color get() = ActivePalette.toneDanger
+private val ToneDefault: Color get() = ActivePalette.toneDefault
+
+private fun applyDarkMode(enabled: Boolean) {
+    DarkMode = enabled
+    ActivePalette = if (enabled) DarkPalette else LightPalette
+}
 
 private data class SlashSubcommand(
     val name: String,
@@ -139,21 +238,6 @@ private data class SlashCommand(
     val template: String? = null,
     val subcommands: List<SlashSubcommand> = emptyList(),
 )
-
-private enum class ToolKind { Command, Edit, Read, Tool }
-
-private fun toolKind(name: String): ToolKind {
-    return when (name.lowercase()) {
-        "run_command", "run_code" -> ToolKind.Command
-        "write_file", "delete_file", "create_directory", "save_skill", "delete_skill",
-        "memory_add" -> ToolKind.Edit
-        "read_file", "document_read", "file_search", "list_directory", "get_cwd",
-        "ref_read", "skill_read", "skill_search", "list_skills",
-        "memory_recall", "memory_status", "db_query", "db_analytics" ->
-            ToolKind.Read
-        else -> ToolKind.Tool
-    }
-}
 
 private val SLASH_COMMANDS = listOf(
     SlashCommand("/help", "Show available commands and tools"),
@@ -252,51 +336,6 @@ private val SERVER_COMMANDS = setOf(
     "/pair",
 )
 
-private sealed interface Item {
-    data class User(val text: String) : Item
-    data class Assistant(
-        val id: String,
-        val text: String,
-        val durationMs: Long = 0,
-        val tokens: Int = 0,
-        val estimated: Boolean = false,
-    ) : Item
-    data class Tool(
-        val callId: String,
-        val name: String,
-        val args: String,
-        val result: String?,
-        val ui: String? = null,
-        val surfaceId: String = "",
-    ) : Item
-    data class Artifact(val path: String) : Item
-    data class Ui(
-        val surfaceId: String,
-        val root: String,
-        val artifactPath: String = "",
-        val fallback: String = "",
-    ) : Item
-    data class Activity(
-        val commands: Int = 0,
-        val edits: Int = 0,
-        val reads: Int = 0,
-        val thoughts: Int = 0,
-        val tools: Int = 0,
-        val running: Boolean = true,
-    ) : Item {
-        val total: Int get() = commands + edits + reads + tools
-    }
-    data class Approval(
-        val id: String,
-        val tool: String,
-        val input: String,
-        val risk: String,
-        val resolved: Boolean = false,
-    ) : Item
-    data class Error(val message: String) : Item
-    data class Note(val text: String) : Item
-}
-
 fun main(args: Array<String>) {
     application {
         val baseUrl = argument(args, "--url") ?: "http://127.0.0.1:8771"
@@ -307,15 +346,27 @@ fun main(args: Array<String>) {
             title = "GRID",
             state = rememberWindowState(width = 1180.dp, height = 820.dp),
         ) {
+            val dark = DarkMode
             MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = GridGreen,
-                    onPrimary = Color.Black,
-                    background = Background,
-                    onBackground = Color.White,
-                    surface = Panel,
-                    onSurface = Color.White,
-                )
+                colorScheme = if (dark) {
+                    darkColorScheme(
+                        primary = GridGreen,
+                        onPrimary = OnAccent,
+                        background = Background,
+                        onBackground = OnSurface,
+                        surface = Panel,
+                        onSurface = OnSurface,
+                    )
+                } else {
+                    lightColorScheme(
+                        primary = GridGreen,
+                        onPrimary = OnAccent,
+                        background = Background,
+                        onBackground = OnSurface,
+                        surface = Panel,
+                        onSurface = OnSurface,
+                    )
+                }
             ) {
                 App(baseUrl.trimEnd('/'), token, projectRoot, onExit = ::exitApplication)
             }
@@ -331,7 +382,7 @@ private fun App(
     onExit: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val items = remember { mutableStateListOf<Item>() }
+    val items = remember { mutableStateListOf<GridItem>() }
     val listState = rememberLazyListState()
     val inputFocus = remember { FocusRequester() }
     var token by remember { mutableStateOf(initialToken) }
@@ -361,7 +412,7 @@ private fun App(
     var lastTokens by remember { mutableStateOf(0) }
     var runCount by remember { mutableStateOf(0) }
     var currentAssistantId by remember { mutableStateOf<String?>(null) }
-    var pendingStats by remember { mutableStateOf<GridEvent.Stats?>(null) }
+    var attachmentPath by remember { mutableStateOf("") }
     var setupProvider by remember { mutableStateOf("ollama") }
     var setupUrl by remember { mutableStateOf(providerDefaultUrl("ollama")) }
     var setupKey by remember { mutableStateOf("") }
@@ -430,228 +481,44 @@ private fun App(
         if (apiOnline == true) inputFocus.requestFocus()
     }
 
-    fun activityIndex(): Int = items.indexOfLast { it is Item.Activity }
-
-    fun addDuringRun(item: Item) {
-        val index = activityIndex()
-        if (index >= 0) items.add(index, item) else items.add(item)
-    }
-
-    fun updateActivity(transform: (Item.Activity) -> Item.Activity) {
-        val index = activityIndex()
-        if (index >= 0) {
-            items[index] = transform(items[index] as Item.Activity)
-        }
-    }
-
-    fun recordTool(name: String) {
-        updateActivity { activity ->
-            when (toolKind(name)) {
-                ToolKind.Command -> activity.copy(
-                    commands = activity.commands + 1,
-                    thoughts = activity.thoughts + 1,
-                )
-                ToolKind.Edit -> activity.copy(
-                    edits = activity.edits + 1,
-                    thoughts = activity.thoughts + 1,
-                )
-                ToolKind.Read -> activity.copy(
-                    reads = activity.reads + 1,
-                    thoughts = activity.thoughts + 1,
-                )
-                ToolKind.Tool -> activity.copy(
-                    tools = activity.tools + 1,
-                    thoughts = activity.thoughts + 1,
-                )
-            }
-        }
-    }
-
-    fun finishActivity() {
-        val index = activityIndex()
-        if (index < 0) return
-        val activity = items[index] as Item.Activity
-        if (activity.total == 0) {
-            items.removeAt(index)
-        } else if (activity.running) {
-            items[index] = activity.copy(running = false)
-        }
-    }
-
     fun handle(event: GridEvent) {
-        when (event) {
-            is GridEvent.RunStarted -> {
-                threadId = event.threadId
-                status = "Running ${event.runId.take(10)}"
-                currentAssistantId = null
-                pendingStats = null
-            }
-            is GridEvent.StepStarted -> status = "Step: ${event.name}"
-            is GridEvent.StepFinished -> status = "Working"
-            is GridEvent.MessageStarted -> {
-                currentAssistantId = event.messageId
-                if (items.none { it is Item.Assistant && it.id == event.messageId }) {
-                    val stats = pendingStats
-                    items.add(
-                        Item.Assistant(
-                            event.messageId,
-                            "",
-                            durationMs = stats?.durationMs ?: 0,
-                            tokens = stats?.totalTokens ?: 0,
-                            estimated = stats?.estimated ?: false,
-                        )
-                    )
-                    pendingStats = null
+        val effects = reduceGridEvent(items, event, currentAssistantId)
+        effects.threadId?.let { threadId = it }
+        effects.status?.let { status = it }
+        if (effects.clearAssistant) {
+            currentAssistantId = null
+        } else {
+            effects.assistantId?.let { currentAssistantId = it }
+        }
+        effects.model?.let { model = it }
+        if (effects.totalTokensDelta != 0) totalTokens += effects.totalTokensDelta
+        effects.lastLatency?.let { lastLatency = it }
+        effects.lastTokens?.let { lastTokens = it }
+        if (effects.runCountDelta != 0) runCount += effects.runCountDelta
+        if (effects.finished || effects.error) busy = false
+        if (effects.finished) {
+            scope.launch {
+                val list = withContext(Dispatchers.IO) {
+                    fetchThreads(baseUrl, token)
                 }
+                if (list != null) threads = list
             }
-            is GridEvent.TextDelta -> {
-                currentAssistantId = event.messageId
-                val index = items.indexOfLast { it is Item.Assistant && it.id == event.messageId }
-                if (index >= 0) {
-                    val old = items[index] as Item.Assistant
-                    items[index] = old.copy(text = old.text + event.delta)
-                } else {
-                    val stats = pendingStats
-                    items.add(
-                        Item.Assistant(
-                            event.messageId,
-                            event.delta,
-                            durationMs = stats?.durationMs ?: 0,
-                            tokens = stats?.totalTokens ?: 0,
-                            estimated = stats?.estimated ?: false,
-                        )
-                    )
-                    pendingStats = null
-                }
-            }
-            is GridEvent.MessageFinished -> Unit
-            is GridEvent.ToolStarted -> {
-                addDuringRun(Item.Tool(event.callId, event.name, "", null))
-                recordTool(event.name)
-            }
-            is GridEvent.ToolArgs -> {
-                val index = items.indexOfLast { it is Item.Tool && it.callId == event.callId }
-                if (index >= 0) {
-                    val old = items[index] as Item.Tool
-                    items[index] = old.copy(args = old.args + event.delta)
-                }
-            }
-            is GridEvent.ToolEnded -> Unit
-            is GridEvent.ToolResult -> {
-                val index = items.indexOfLast { it is Item.Tool && it.callId == event.callId }
-                if (index >= 0) {
-                    val old = items[index] as Item.Tool
-                    items[index] = old.copy(result = event.content)
-                }
-            }
-            is GridEvent.Activity -> status = event.activityType
-            is GridEvent.Artifact -> {
-                val richRea = items.any {
-                    it is Item.Tool && it.name == "rea" && it.ui != null
-                }
-                if (!richRea) addDuringRun(Item.Artifact(event.path))
-            }
-            is GridEvent.ApprovalRequired -> addDuringRun(
-                Item.Approval(
-                    id = event.approvalId,
-                    tool = event.tool,
-                    input = event.input,
-                    risk = event.risk,
-                )
-            )
-            is GridEvent.Stats -> {
-                finishActivity()
-                totalTokens += event.totalTokens
-                lastLatency = event.durationMs
-                lastTokens = event.totalTokens
-                runCount += 1
-                pendingStats = event
-                val id = currentAssistantId
-                if (id != null) {
-                    val index = items.indexOfLast { it is Item.Assistant && it.id == id }
-                    if (index >= 0) {
-                        val old = items[index] as Item.Assistant
-                        items[index] = old.copy(
-                            durationMs = event.durationMs,
-                            tokens = event.totalTokens,
-                            estimated = event.estimated,
-                        )
-                        pendingStats = null
-                    }
-                }
-            }
-            is GridEvent.Ui -> {
-                if (event.root.isNotBlank()) {
-                    if (event.toolCallId.isNotBlank()) {
-                        val index = items.indexOfLast {
-                            it is Item.Tool && it.callId == event.toolCallId
-                        }
-                        if (index >= 0) {
-                            val old = items[index] as Item.Tool
-                            items[index] = old.copy(
-                                ui = event.root,
-                                surfaceId = event.surfaceId,
-                            )
-                        } else {
-                            addDuringRun(
-                                Item.Ui(
-                                    surfaceId = event.surfaceId,
-                                    root = event.root,
-                                    artifactPath = event.artifactPath,
-                                    fallback = event.fallback,
-                                )
-                            )
-                        }
-                    } else {
-                        if (event.artifactPath.isNotBlank()) {
-                            val artifactIndex = items.indexOfLast {
-                                it is Item.Artifact && it.path == event.artifactPath
-                            }
-                            if (artifactIndex >= 0) items.removeAt(artifactIndex)
-                        }
-                        addDuringRun(
-                            Item.Ui(
-                                surfaceId = event.surfaceId,
-                                root = event.root,
-                                artifactPath = event.artifactPath,
-                                fallback = event.fallback,
-                            )
-                        )
-                    }
-                }
-            }
-            is GridEvent.Custom -> Unit
-            is GridEvent.RunFinished -> {
-                finishActivity()
-                busy = false
-                status = "Ready"
-                currentAssistantId = null
-                pendingStats = null
-                scope.launch {
-                    val list = withContext(Dispatchers.IO) {
-                        fetchThreads(baseUrl, token)
-                    }
-                    if (list != null) threads = list
-                }
-            }
-            is GridEvent.Error -> {
-                finishActivity()
-                items.add(Item.Error(event.message))
-                busy = false
-                status = "Error"
-                currentAssistantId = null
-                pendingStats = null
-            }
-            is GridEvent.Other -> Unit
         }
     }
 
     fun send(promptOverride: String? = null) {
-        val prompt = (promptOverride ?: input.text).trim()
-        if (prompt.isEmpty() || busy || commandBusy) return
+        val visiblePrompt = (promptOverride ?: input.text).trim()
+        if (visiblePrompt.isEmpty() || busy || commandBusy) return
+        val attached = attachmentPath
+        val prompt = if (attached.isNotBlank()) {
+            promptWithAttachment(attached, visiblePrompt)
+        } else {
+            visiblePrompt
+        }
         if (promptOverride == null) input = TextFieldValue("")
-        items.add(Item.User(prompt))
-        items.add(Item.Activity())
+        attachmentPath = ""
+        items.add(GridItem.User(visiblePrompt))
+        items.add(GridItem.Activity())
         busy = true
         status = "Sending"
         runJob = scope.launch {
@@ -660,12 +527,12 @@ private fun App(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                finishActivity()
+                finishActivity(items)
                 val message = connectionAwareMessage(error, baseUrl)
-                items.add(Item.Error(message))
+                items.add(GridItem.Error(message))
                 status = if (message.startsWith("GRID API is offline")) "API offline" else "Error"
             } finally {
-                finishActivity()
+                finishActivity(items)
                 busy = false
                 runJob = null
             }
@@ -682,12 +549,12 @@ private fun App(
                 val output = withContext(Dispatchers.IO) {
                     postCommand(baseUrl, token, command)
                 }
-                items.add(Item.Note(output))
+                items.add(GridItem.Note(output))
                 status = "Ready"
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                items.add(Item.Error(connectionAwareMessage(error, baseUrl)))
+                items.add(GridItem.Error(connectionAwareMessage(error, baseUrl)))
                 status = "Error"
             } finally {
                 commandBusy = false
@@ -697,7 +564,7 @@ private fun App(
 
     fun saveAndExit() {
         if (busy) {
-            items.add(Item.Note("Wait for the current response to finish before /exit."))
+            items.add(GridItem.Note("Wait for the current response to finish before /exit."))
             return
         }
         if (commandBusy) return
@@ -708,7 +575,7 @@ private fun App(
                 val output = withContext(Dispatchers.IO) {
                     postCommand(baseUrl, token, "/save")
                 }
-                items.add(Item.Note("$output\nClosing GRID."))
+                items.add(GridItem.Note("$output\nClosing GRID."))
                 status = "Saved"
                 delay(900)
                 onExit()
@@ -716,7 +583,7 @@ private fun App(
                 throw cancelled
             } catch (error: Exception) {
                 items.add(
-                    Item.Error(
+                    GridItem.Error(
                         "Could not save before exit: ${connectionAwareMessage(error, baseUrl)}"
                     )
                 )
@@ -728,7 +595,7 @@ private fun App(
 
     fun shutdownHost() {
         if (busy) {
-            items.add(Item.Note("Wait for the current response to finish before /shutdown."))
+            items.add(GridItem.Note("Wait for the current response to finish before /shutdown."))
             return
         }
         if (commandBusy) return
@@ -739,7 +606,7 @@ private fun App(
                 val output = withContext(Dispatchers.IO) {
                     postShutdown(baseUrl, token)
                 }
-                items.add(Item.Note("$output\nDesktop closing."))
+                items.add(GridItem.Note("$output\nDesktop closing."))
                 status = "Host stopped"
                 delay(900)
                 onExit()
@@ -747,7 +614,7 @@ private fun App(
                 throw cancelled
             } catch (error: Exception) {
                 items.add(
-                    Item.Error(
+                    GridItem.Error(
                         "Shutdown failed: ${connectionAwareMessage(error, baseUrl)}"
                     )
                 )
@@ -759,7 +626,7 @@ private fun App(
 
     fun openProviderDialog() {
         if (busy || commandBusy) {
-            items.add(Item.Note("Wait for the current response to finish before switching providers."))
+            items.add(GridItem.Note("Wait for the current response to finish before switching providers."))
             return
         }
         showProviderDialog = true
@@ -900,7 +767,7 @@ private fun App(
         val toolName = name.removePrefix("/")
         when {
             name == "/help" -> items.add(
-                Item.Note(
+                GridItem.Note(
                     "Slash commands:\n" +
                         SLASH_COMMANDS.joinToString("\n") {
                             "  ${it.name.padEnd(10)} = ${it.description}"
@@ -922,14 +789,14 @@ private fun App(
             name == "/shutdown" -> {
                 if (busy) {
                     items.add(
-                        Item.Note("Wait for the current response to finish before /shutdown.")
+                        GridItem.Note("Wait for the current response to finish before /shutdown.")
                     )
                 } else if (!commandBusy) {
                     confirmShutdown = true
                 }
             }
             name == "/model" -> items.add(
-                Item.Note(
+                GridItem.Note(
                     "Active model: ${model.ifBlank { "(unknown)" }}\n" +
                         "Available: ${models.joinToString(", ").ifBlank { "(none detected)" }}\n" +
                         "Use Change model in the sidebar to switch."
@@ -947,7 +814,7 @@ private fun App(
                 showTools = false
             }
             name == "/tokens" -> items.add(
-                Item.Note(
+                GridItem.Note(
                     "Session: $runCount runs · ${formatTokens(totalTokens)} tokens\n" +
                         "Last: ${formatDuration(lastLatency)} · ${formatTokens(lastTokens)} tokens"
                 )
@@ -960,7 +827,7 @@ private fun App(
             name == "/tool" -> {
                 val parts = args.split(Regex("\\s+"), limit = 2)
                 if (parts.isEmpty() || parts[0].isBlank()) {
-                    items.add(Item.Note("Usage: /tool <name> <input>"))
+                    items.add(GridItem.Note("Usage: /tool <name> <input>"))
                 } else {
                     val rest = parts.getOrNull(1).orEmpty()
                     send(("${parts[0]} $rest").trim())
@@ -969,7 +836,7 @@ private fun App(
             name == "/rea" -> {
                 when {
                     args.isBlank() -> items.add(
-                        Item.Note("Usage: /rea authorized <url> | authorize|revoke|list|status")
+                        GridItem.Note("Usage: /rea authorized <url> | authorize|revoke|list|status")
                     )
                     args == "list" ||
                         args == "status" ||
@@ -985,13 +852,13 @@ private fun App(
                 send(("$toolName $args").trim())
             }
             else -> items.add(
-                Item.Note("Unknown command: $name\nType /help for available commands.")
+                GridItem.Note("Unknown command: $name\nType /help for available commands.")
             )
         }
         return true
     }
 
-    fun resolveApproval(index: Int, approval: Item.Approval, decision: String) {
+    fun resolveApproval(index: Int, approval: GridItem.Approval, decision: String) {
         if (approval.resolved) return
         items[index] = approval.copy(resolved = true)
         scope.launch {
@@ -1000,7 +867,7 @@ private fun App(
             }
             if (!ok) {
                 items[index] = approval.copy(resolved = false)
-                items.add(Item.Error("Approval request failed. Is GRID --api still running?"))
+                items.add(GridItem.Error("Approval request failed. Is GRID --api still running?"))
             }
         }
     }
@@ -1010,7 +877,7 @@ private fun App(
         runJob?.cancel()
         runJob = null
         busy = false
-        finishActivity()
+        finishActivity(items)
         status = "Stopped"
     }
 
@@ -1022,7 +889,7 @@ private fun App(
             stopRun()
         }
         if (commandBusy) {
-            items.add(Item.Note("Wait for the current command to finish before opening a thread."))
+            items.add(GridItem.Note("Wait for the current command to finish before opening a thread."))
             return
         }
         if (id == threadId) return
@@ -1032,7 +899,7 @@ private fun App(
                 fetchThreadMessages(baseUrl, token, id)
             }
             if (messages == null) {
-                items.add(Item.Error("Could not load that thread."))
+                items.add(GridItem.Error("Could not load that thread."))
                 status = "Error"
                 return@launch
             }
@@ -1040,18 +907,18 @@ private fun App(
             items.clear()
             messages.forEach { message ->
                 when (message.role) {
-                    "user" -> items.add(Item.User(message.content))
+                    "user" -> items.add(GridItem.User(message.content))
                     "assistant" -> if (message.content.isNotBlank()) {
-                        items.add(Item.Assistant(message.id, message.content))
+                        items.add(GridItem.Assistant(message.id, message.content))
                     }
                     "tool" -> if (message.name.isNotBlank()) {
                         items.add(
-                            Item.Tool(
+                            GridItem.Tool(
                                 callId = message.id,
                                 name = message.name,
                                 args = message.args,
                                 result = message.content.ifBlank { "(no output)" },
-                                ui = message.ui.ifBlank { null },
+                                uiRoot = message.ui.ifBlank { null },
                                 surfaceId = message.surfaceId,
                             )
                         )
@@ -1073,7 +940,7 @@ private fun App(
 
     fun clearHistory() {
         if (busy) {
-            items.add(Item.Note("Stop the current response before clearing history."))
+            items.add(GridItem.Note("Stop the current response before clearing history."))
             return
         }
         if (commandBusy) return
@@ -1087,13 +954,13 @@ private fun App(
                 threads = emptyList()
                 threadId = GridAgentClient.newThreadId()
                 items.clear()
-                items.add(Item.Note(result.message))
+                items.add(GridItem.Note(result.message))
                 status = "Ready"
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 items.add(
-                    Item.Error(
+                    GridItem.Error(
                         "Could not clear history: ${connectionAwareMessage(error, baseUrl)}"
                     )
                 )
@@ -1110,12 +977,12 @@ private fun App(
                 val message = withContext(Dispatchers.IO) {
                     postUiAction(baseUrl, token, surfaceId, action, payload)
                 }
-                items.add(Item.Note(message))
+                items.add(GridItem.Note(message))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 items.add(
-                    Item.Error(
+                    GridItem.Error(
                         "UI action failed: ${connectionAwareMessage(error, baseUrl)}"
                     )
                 )
@@ -1130,9 +997,9 @@ private fun App(
             }
             items.add(
                 if (ok) {
-                    Item.Note("Approval sent: $decision")
+                    GridItem.Note("Approval sent: $decision")
                 } else {
-                    Item.Error("Approval request failed.")
+                    GridItem.Error("Approval request failed.")
                 }
             )
         }
@@ -1140,7 +1007,7 @@ private fun App(
 
     fun changeModel(requested: String) {
         if (busy || commandBusy) {
-            items.add(Item.Note("Wait for the current response to finish before switching models."))
+            items.add(GridItem.Note("Wait for the current response to finish before switching models."))
             return
         }
         scope.launch {
@@ -1151,7 +1018,7 @@ private fun App(
                 model = requested
                 status = "Model: $requested"
             } else {
-                items.add(Item.Error("Could not switch model. Check that GRID --api is running."))
+                items.add(GridItem.Error("Could not switch model. Check that GRID --api is running."))
             }
         }
     }
@@ -1215,7 +1082,7 @@ private fun App(
             onClearHistory = {
                 if (busy || commandBusy) {
                     items.add(
-                        Item.Note("Stop the current response before clearing history.")
+                        GridItem.Note("Stop the current response before clearing history.")
                     )
                 } else {
                     confirmClearHistory = true
@@ -1233,6 +1100,8 @@ private fun App(
                 input = TextFieldValue("")
                 send(it)
             },
+            darkMode = DarkMode,
+            onToggleTheme = { applyDarkMode(!DarkMode) },
         )
         if (showLife) {
             Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -1275,9 +1144,9 @@ private fun App(
                 ) {
                     itemsIndexed(items) { index, item ->
                         when (item) {
-                            is Item.User -> UserBubble(item.text)
-                            is Item.Assistant -> AssistantBubble(item)
-                            is Item.Tool -> ToolCard(
+                            is GridItem.User -> UserBubble(item.text)
+                            is GridItem.Assistant -> AssistantBubble(item)
+                            is GridItem.Tool -> ToolCard(
                                 item = item,
                                 onAction = { action, payload ->
                                     sendUiAction(
@@ -1291,8 +1160,8 @@ private fun App(
                                 },
                                 onOpenArtifact = { openPath(it) },
                             )
-                            is Item.Artifact -> ArtifactCard(item.path)
-                            is Item.Ui -> UiSurfaceCard(
+                            is GridItem.Artifact -> ArtifactCard(item.path)
+                            is GridItem.Ui -> UiSurfaceCard(
                                 item = item,
                                 onAction = { action, payload ->
                                     sendUiAction(item.surfaceId, action, payload)
@@ -1302,14 +1171,15 @@ private fun App(
                                 },
                                 onOpenArtifact = { openPath(it) },
                             )
-                            is Item.Activity -> ActivityCard(item)
-                            is Item.Approval -> ApprovalCard(
+                            is GridItem.Activity -> ActivityCard(item)
+                            is GridItem.Approval -> ApprovalCard(
                                 approval = item,
                                 onApprove = { resolveApproval(index, item, "approve") },
                                 onDeny = { resolveApproval(index, item, "deny") },
                             )
-                            is Item.Error -> ErrorCard(item.message)
-                            is Item.Note -> NoteCard(item.text)
+                            is GridItem.Error -> ErrorCard(item.message)
+                            is GridItem.Note -> NoteCard(item.text)
+                            is GridItem.System -> NoteCard(item.message)
                         }
                     }
                 }
@@ -1319,6 +1189,23 @@ private fun App(
                 )
             }
             Spacer(Modifier.height(12.dp))
+            if (attachmentPath.isNotBlank()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Attached: ${File(attachmentPath).name}",
+                        color = GridGreenDim,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = { attachmentPath = "" }) {
+                        Text("Remove", color = Danger, fontSize = 10.sp)
+                    }
+                }
+            }
             Composer(
                 input = input,
                 busy = busy || commandBusy,
@@ -1330,6 +1217,9 @@ private fun App(
                 onCommand = { handleSlashCommand(it) },
                 onSend = { send() },
                 onStop = { stopRun() },
+                onAttach = {
+                    chooseAttachmentFile()?.let { attachmentPath = it }
+                },
             )
         }
         }
@@ -1361,7 +1251,7 @@ private fun App(
                 }
             },
             containerColor = PanelRaised,
-            titleContentColor = Color.White,
+            titleContentColor = OnSurface,
             textContentColor = Muted,
         )
     }
@@ -1381,7 +1271,7 @@ private fun App(
                 showProviderDialog = false
                 status = "Provider: ${providerLabel(newProvider)}"
                 items.add(
-                    Item.Note("Switched to ${providerLabel(newProvider)} · $newModel")
+                    GridItem.Note("Switched to ${providerLabel(newProvider)} · $newModel")
                 )
                 scope.launch {
                     providerInfo = withContext(Dispatchers.IO) {
@@ -1424,7 +1314,7 @@ private fun App(
                 }
             },
             containerColor = PanelRaised,
-            titleContentColor = Color.White,
+            titleContentColor = OnSurface,
             textContentColor = Muted,
         )
     }
@@ -1475,7 +1365,7 @@ private fun SetupScreen(
             modifier = Modifier.widthIn(max = 620.dp).fillMaxWidth(0.86f),
         ) {
             Column(Modifier.padding(24.dp)) {
-                Text("Start GRID", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+                Text("Start GRID", color = OnSurface, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "Choose a provider. GRID writes config.json and starts the local host for you.",
@@ -1504,7 +1394,7 @@ private fun SetupScreen(
                     enabled = !busy,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = GridGreen,
-                        contentColor = Color.Black,
+                        contentColor = OnAccent,
                     ),
                     modifier = Modifier.fillMaxWidth().height(44.dp),
                 ) {
@@ -1577,7 +1467,7 @@ private fun ProviderForm(
             Text(
                 selected.name,
                 fontSize = 12.sp,
-                color = if (selected.available) Color.White else Muted,
+                color = if (selected.available) OnSurface else Muted,
             )
             Spacer(Modifier.weight(1f))
             Text("▾", color = Muted, fontSize = 12.sp)
@@ -1593,7 +1483,7 @@ private fun ProviderForm(
                             Text(
                                 option.name,
                                 fontSize = 12.sp,
-                                color = if (option.available) Color.White else Muted,
+                                color = if (option.available) OnSurface else Muted,
                             )
                             Text(
                                 if (option.available) option.description else "Not installed",
@@ -1817,7 +1707,7 @@ private fun ProviderDialog(
             }
         },
         containerColor = PanelRaised,
-        titleContentColor = Color.White,
+        titleContentColor = OnSurface,
         textContentColor = Muted,
     )
 }
@@ -1973,7 +1863,7 @@ private fun PairPhoneDialog(
             }
         },
         containerColor = PanelRaised,
-        titleContentColor = Color.White,
+        titleContentColor = OnSurface,
         textContentColor = Muted,
     )
 }
@@ -2103,7 +1993,7 @@ private fun LifeScreen(
                 enabled = !busy && life?.running != true,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = GridGreen,
-                    contentColor = Color.Black,
+                    contentColor = OnAccent,
                 ),
             ) { Text("Start", fontSize = 11.sp) }
             Spacer(Modifier.width(6.dp))
@@ -2155,7 +2045,7 @@ private fun LifeScreen(
                             line.startsWith("Running tool") || line.startsWith("Tool") -> Warning
                             line.startsWith("Stop requested") -> Warning
                             line.startsWith("Thinking") || line.startsWith("Resting") -> Muted
-                            else -> Color.White
+                            else -> OnSurface
                         }
                         Text(
                             line,
@@ -2191,7 +2081,7 @@ private fun LifeScreen(
                 }
                 Text(
                     body,
-                    color = if (tab == "Status") GridGreenDim else Color.White,
+                    color = if (tab == "Status") GridGreenDim else OnSurface,
                     fontSize = 10.sp,
                     lineHeight = 14.sp,
                     fontFamily = FontFamily.Monospace,
@@ -2371,6 +2261,16 @@ private fun DnaRoomScreen(
                 error = "GRID could not start replying. Is the host online?"
             }
             busy = false
+        }
+    }
+
+    fun sendDnaMessage() {
+        val text = input.text.trim()
+        if (text.isEmpty() || busy || room?.status == "thinking") return
+        if (text.contains("@grid", ignoreCase = true)) {
+            askGrid()
+        } else {
+            sendUserMessage()
         }
     }
 
@@ -2705,12 +2605,14 @@ private fun DnaRoomScreen(
                 value = input,
                 onValueChange = { input = it },
                 modifier = Modifier.weight(1f),
-                placeholder = { Text("Message the room…", color = Muted) },
+                placeholder = {
+                    Text("Message the room… @grid asks GRID · @opencode wakes OpenCode", color = Muted)
+                },
                 maxLines = 3,
             )
             Spacer(Modifier.width(8.dp))
             Button(
-                onClick = { sendUserMessage() },
+                onClick = { sendDnaMessage() },
                 enabled = !busy && room?.status != "thinking" && input.text.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = PanelRaised,
@@ -2723,7 +2625,7 @@ private fun DnaRoomScreen(
                 enabled = !busy && room?.status != "thinking" && input.text.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = GridGreen,
-                    contentColor = Color.Black,
+                    contentColor = OnAccent,
                 ),
             ) { Text("Ask GRID") }
         }
@@ -2856,7 +2758,7 @@ private fun ToolsScreen(
             Column(Modifier.weight(1f)) {
                 Text(
                     "Tool Registry",
-                    color = Color.White,
+                    color = OnSurface,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -2910,7 +2812,7 @@ private fun ToolsScreen(
                             ) {
                                 Text(
                                     tool.name,
-                                    color = if (active) GridGreen else Color.White,
+                                    color = if (active) GridGreen else OnSurface,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )
@@ -2972,13 +2874,13 @@ private fun ToolsScreen(
                                 enabled = !busy,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = GridGreen,
-                                    contentColor = Color.Black,
+                                    contentColor = OnAccent,
                                 ),
                             ) {
                                 if (busy) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(14.dp),
-                                        color = Color.Black,
+                                        color = OnAccent,
                                         strokeWidth = 2.dp,
                                     )
                                 } else {
@@ -3046,7 +2948,7 @@ private fun ToolsScreen(
                 }
             },
             containerColor = PanelRaised,
-            titleContentColor = Color.White,
+            titleContentColor = OnSurface,
             textContentColor = Muted,
         )
     }
@@ -3111,7 +3013,7 @@ private fun DnaManageDialog(
                 rooms.forEach { item ->
                     Surface(
                         color = if (item.id == activeId) {
-                            Color(0xFF173B27)
+                            SelectedSurface
                         } else {
                             PanelRaised
                         },
@@ -3124,7 +3026,7 @@ private fun DnaManageDialog(
                         Column(Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
                             Text(
                                 item.title + if (item.archived) " (archived)" else "",
-                                color = Color.White,
+                                color = OnSurface,
                                 fontSize = 12.sp,
                             )
                             Text(
@@ -3182,7 +3084,7 @@ private fun DnaManageDialog(
                         Column(Modifier.weight(1f)) {
                             Text(
                                 "${row.name} · ${row.kind}",
-                                color = Color.White,
+                                color = OnSurface,
                                 fontSize = 11.sp,
                             )
                             Text(
@@ -3271,7 +3173,7 @@ private fun DnaMessageCard(
         horizontalArrangement = if (message.sender == "user") Arrangement.End else Arrangement.Start,
     ) {
         Surface(
-            color = if (message.sender == "user") Color(0xFF123326) else PanelRaised,
+            color = if (message.sender == "user") UserBubbleColor else PanelRaised,
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth(0.86f),
         ) {
@@ -3304,7 +3206,7 @@ private fun DnaMessageCard(
                 }
                 Text(
                     message.content,
-                    color = Color.White,
+                    color = OnSurface,
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
                     modifier = Modifier.padding(end = 6.dp),
@@ -3410,7 +3312,7 @@ private fun DnaMessageCard(
                                 )
                                 Text(
                                     message.proposalPreview.take(1400),
-                                    color = Color.White,
+                                    color = OnSurface,
                                     fontSize = 9.sp,
                                     lineHeight = 13.sp,
                                     fontFamily = FontFamily.Monospace,
@@ -3474,7 +3376,7 @@ private fun DnaMessageCard(
                                     )
                                     Text(
                                         file.diff.take(4000),
-                                        color = Color.White,
+                                        color = OnSurface,
                                         fontSize = 9.sp,
                                         lineHeight = 13.sp,
                                         fontFamily = FontFamily.Monospace,
@@ -3515,6 +3417,8 @@ private fun Sidebar(
     onClearHistory: () -> Unit,
     onNewThread: () -> Unit,
     onQuickPrompt: (String) -> Unit,
+    darkMode: Boolean,
+    onToggleTheme: () -> Unit,
 ) {
     var modelMenu by remember { mutableStateOf(false) }
     Column(
@@ -3535,7 +3439,7 @@ private fun Sidebar(
                     .background(if (tokenReady) GridGreen else Danger, RoundedCornerShape(50))
             )
             Spacer(Modifier.width(8.dp))
-            Text(status, color = Color.White, fontSize = 13.sp)
+            Text(status, color = OnSurface, fontSize = 13.sp)
         }
         Spacer(Modifier.height(14.dp))
         Text("THREAD", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
@@ -3695,6 +3599,17 @@ private fun Sidebar(
                 Text(prompt, fontSize = 11.sp, maxLines = 2)
             }
         }
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = onToggleTheme,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                if (darkMode) "Light theme" else "Dark theme",
+                fontSize = 11.sp,
+                color = GridGreenDim,
+            )
+        }
         Spacer(Modifier.weight(1f))
         if (!tokenReady) {
             Text(
@@ -3712,7 +3627,7 @@ private fun Sidebar(
 private fun Header(status: String, threadId: String) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("Command Center", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            Text("Command Center", color = OnSurface, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
             Text(threadId, color = Muted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
         }
         Text(status, color = GridGreenDim, fontSize = 12.sp)
@@ -3725,21 +3640,21 @@ private fun Header(status: String, threadId: String) {
 private fun UserBubble(text: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         Surface(
-            color = Color(0xFF123326),
+            color = UserBubbleColor,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth(0.78f),
         ) {
             Box(Modifier.padding(start = 13.dp, top = 10.dp, end = 10.dp, bottom = 13.dp)) {
                 Text(
                     text,
-                    color = Color.White,
+                    color = OnSurface,
                     modifier = Modifier.padding(end = 26.dp),
                     fontSize = 14.sp,
                 )
                 CopyButton(
                     text = text,
                     modifier = Modifier.align(Alignment.TopEnd),
-                    tint = Color.White.copy(alpha = 0.6f),
+                    tint = OnSurface.copy(alpha = 0.6f),
                 )
             }
         }
@@ -3747,7 +3662,7 @@ private fun UserBubble(text: String) {
 }
 
 @Composable
-private fun AssistantBubble(item: Item.Assistant) {
+private fun AssistantBubble(item: GridItem.Assistant) {
     Surface(
         color = PanelRaised,
         shape = RoundedCornerShape(14.dp),
@@ -3758,7 +3673,7 @@ private fun AssistantBubble(item: Item.Assistant) {
                 SelectionContainer(Modifier.weight(1f)) {
                     Text(
                         item.text.ifBlank { "…" },
-                        color = Color.White,
+                        color = OnSurface,
                         fontSize = 14.sp,
                         lineHeight = 21.sp,
                     )
@@ -3844,37 +3759,39 @@ private fun copyToClipboard(text: String) {
 
 @Composable
 private fun ToolCard(
-    item: Item.Tool,
+    item: GridItem.Tool,
     onAction: (String, String) -> Unit,
     onApproval: (String, String) -> Unit,
     onOpenArtifact: (String) -> Unit,
 ) {
+    val result = item.result
+    val uiRoot = item.uiRoot
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1A13)),
+        colors = CardDefaults.cardColors(containerColor = ToolSurface),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(13.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("TOOL", color = GridGreen, fontSize = 10.sp, letterSpacing = 1.5.sp)
                 Spacer(Modifier.width(8.dp))
-                Text(item.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(item.name, color = OnSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
-                if (item.result == null) {
+                if (result == null) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(14.dp),
                         color = GridGreen,
                         strokeWidth = 2.dp,
                     )
                 } else {
-                    CopyButton(item.result)
+                    CopyButton(result)
                 }
             }
-            if (!item.ui.isNullOrBlank()) {
+            if (!uiRoot.isNullOrBlank()) {
                 Spacer(Modifier.height(8.dp))
                 GridUiRenderer(
                     surfaceId = item.surfaceId.ifBlank { "tool:${item.callId}" },
-                    root = item.ui,
-                    fallback = item.result.orEmpty(),
+                    root = uiRoot,
+                    fallback = result.orEmpty(),
                     onAction = onAction,
                     onApproval = onApproval,
                     onOpenArtifact = onOpenArtifact,
@@ -3884,7 +3801,7 @@ private fun ToolCard(
                     Spacer(Modifier.height(7.dp))
                     Text(item.args, color = Muted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                 }
-                item.result?.let { result ->
+                result?.let { result ->
                     Spacer(Modifier.height(9.dp))
                     HorizontalDivider(color = PanelRaised)
                     Spacer(Modifier.height(8.dp))
@@ -3904,7 +3821,7 @@ private fun ToolCard(
 
 @Composable
 private fun UiSurfaceCard(
-    item: Item.Ui,
+    item: GridItem.Ui,
     onAction: (String, String) -> Unit,
     onApproval: (String, String) -> Unit,
     onOpenArtifact: (String) -> Unit,
@@ -3966,10 +3883,10 @@ private fun JsonObject.uiArray(key: String): List<JsonObject> =
         ?: emptyList()
 
 private fun uiToneColor(tone: String): Color = when (tone) {
-    "success" -> Color(0xFF102A19)
-    "warning" -> Color(0xFF2A2410)
-    "danger" -> Color(0xFF2A1414)
-    else -> Color(0xFF101A13)
+    "success" -> ToneSuccess
+    "warning" -> ToneWarning
+    "danger" -> DangerSurface
+    else -> ToneDefault
 }
 
 @Composable
@@ -4016,7 +3933,7 @@ private fun UiCard(
             if (title.isNotBlank()) {
                 Text(
                     title,
-                    color = Color.White,
+                    color = OnSurface,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -4065,13 +3982,13 @@ private fun UiMarkdown(text: String) {
                 )
                 line.startsWith("### ") -> Text(
                     line.removePrefix("### "),
-                    color = Color.White,
+                    color = OnSurface,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 line.startsWith("## ") || line.startsWith("# ") -> Text(
                     line.removePrefix("## ").removePrefix("# "),
-                    color = Color.White,
+                    color = OnSurface,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -4175,7 +4092,7 @@ private fun UiButton(node: JsonObject, onAction: (String, String) -> Unit) {
     when (style) {
         "primary" -> Button(
             onClick = onClick,
-            colors = ButtonDefaults.buttonColors(containerColor = GridGreen, contentColor = Color.Black),
+            colors = ButtonDefaults.buttonColors(containerColor = GridGreen, contentColor = OnAccent),
         ) { Text(label, fontSize = 11.sp) }
         "danger" -> OutlinedButton(onClick = onClick) {
             Text(label, color = Danger, fontSize = 11.sp)
@@ -4210,7 +4127,7 @@ private fun UiForm(node: JsonObject, onAction: (String, String) -> Unit) {
     val submitLabel = node.uiString("submitLabel").ifBlank { "Submit" }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (title.isNotBlank()) {
-            Text(title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(title, color = OnSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
         fields.forEach { field ->
             val name = field.uiString("name")
@@ -4275,7 +4192,7 @@ private fun UiForm(node: JsonObject, onAction: (String, String) -> Unit) {
                 }.toString()
                 onAction(action, payload)
             },
-            colors = ButtonDefaults.buttonColors(containerColor = GridGreen, contentColor = Color.Black),
+            colors = ButtonDefaults.buttonColors(containerColor = GridGreen, contentColor = OnAccent),
         ) {
             Text(submitLabel, fontSize = 11.sp)
         }
@@ -4290,14 +4207,14 @@ private fun UiApproval(node: JsonObject, onApproval: (String, String) -> Unit) {
     val risk = node.uiString("risk")
     val input = node.uiString("input")
     Surface(
-        color = Color(0xFF231E10),
+        color = WarningSurface,
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(12.dp)) {
             Text("APPROVAL REQUIRED", color = Warning, fontSize = 10.sp, letterSpacing = 1.5.sp)
             Spacer(Modifier.height(5.dp))
-            Text(tool, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(tool, color = OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Text("risk: $risk", color = Muted, fontSize = 10.sp)
             if (input.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
@@ -4322,7 +4239,7 @@ private fun UiApproval(node: JsonObject, onApproval: (String, String) -> Unit) {
                         },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = GridGreen,
-                            contentColor = Color.Black,
+                            contentColor = OnAccent,
                         ),
                     ) { Text("Approve", fontSize = 11.sp) }
                     Spacer(Modifier.width(8.dp))
@@ -4342,7 +4259,7 @@ private fun UiArtifact(node: JsonObject, onOpenArtifact: (String) -> Unit) {
     val label = node.uiString("label").ifBlank { "Open" }
     val kind = node.uiString("kind")
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF102016)),
+        colors = CardDefaults.cardColors(containerColor = ArtifactSurface),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -4384,7 +4301,7 @@ private fun UiChart(node: JsonObject) {
     val title = node.uiString("title")
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         if (title.isNotBlank()) {
-            Text(title, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text(title, color = OnSurface, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         }
         Row(
             modifier = Modifier.fillMaxWidth().height(96.dp),
@@ -4418,7 +4335,7 @@ private fun UiChart(node: JsonObject) {
 @Composable
 private fun ArtifactCard(path: String) {
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF102016)),
+        colors = CardDefaults.cardColors(containerColor = ArtifactSurface),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -4437,7 +4354,7 @@ private fun ArtifactCard(path: String) {
 
 @Composable
 private fun ApprovalCard(
-    approval: Item.Approval,
+    approval: GridItem.Approval,
     onApprove: () -> Unit,
     onDeny: () -> Unit,
 ) {
@@ -4447,13 +4364,13 @@ private fun ApprovalCard(
         armed = true
     }
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF231E10)),
+        colors = CardDefaults.cardColors(containerColor = WarningSurface),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(14.dp)) {
             Text("APPROVAL REQUIRED", color = Warning, fontSize = 10.sp, letterSpacing = 1.5.sp)
             Spacer(Modifier.height(6.dp))
-            Text(approval.tool, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(approval.tool, color = OnSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text("risk: ${approval.risk}", color = Muted, fontSize = 11.sp)
             Spacer(Modifier.height(7.dp))
             SelectionContainer {
@@ -4472,7 +4389,7 @@ private fun ApprovalCard(
                     Button(
                         onClick = onApprove,
                         enabled = armed,
-                        colors = ButtonDefaults.buttonColors(containerColor = GridGreen, contentColor = Color.Black),
+                        colors = ButtonDefaults.buttonColors(containerColor = GridGreen, contentColor = OnAccent),
                     ) { Text("Approve") }
                     Spacer(Modifier.width(8.dp))
                     OutlinedButton(onClick = onDeny, enabled = armed) { Text("Deny") }
@@ -4483,7 +4400,7 @@ private fun ApprovalCard(
 }
 
 @Composable
-private fun ActivityCard(activity: Item.Activity) {
+private fun ActivityCard(activity: GridItem.Activity) {
     var dots by remember(activity.running) { mutableStateOf(1) }
     var seconds by remember(activity.running) { mutableStateOf(0) }
     LaunchedEffect(activity.running) {
@@ -4506,7 +4423,7 @@ private fun ActivityCard(activity: Item.Activity) {
         else -> "+$summary"
     }
     Surface(
-        color = Color(0xFF0E1711),
+        color = ComposerSurface,
         shape = RoundedCornerShape(8.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -4538,7 +4455,7 @@ private fun ActivityCard(activity: Item.Activity) {
     }
 }
 
-private fun activityText(activity: Item.Activity): String {
+private fun activityText(activity: GridItem.Activity): String {
     val parts = mutableListOf<String>()
     fun add(count: Int, singular: String, plural: String) {
         if (count > 0) parts.add("$count ${if (count == 1) singular else plural}")
@@ -4554,7 +4471,7 @@ private fun activityText(activity: Item.Activity): String {
 @Composable
 private fun ErrorCard(message: String) {
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF2A1414)),
+        colors = CardDefaults.cardColors(containerColor = DangerSurface),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Text(message, color = Danger, modifier = Modifier.padding(13.dp), fontSize = 12.sp)
@@ -4564,7 +4481,7 @@ private fun ErrorCard(message: String) {
 @Composable
 private fun NoteCard(message: String) {
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF102016)),
+        colors = CardDefaults.cardColors(containerColor = ArtifactSurface),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Box(Modifier.padding(start = 13.dp, top = 10.dp, end = 10.dp, bottom = 13.dp)) {
@@ -4603,6 +4520,7 @@ private fun Composer(
     onCommand: (String) -> Boolean,
     onSend: () -> Unit,
     onStop: () -> Unit,
+    onAttach: () -> Unit,
 ) {
     val text = input.text
     val toolCommands = tools.map {
@@ -4738,7 +4656,7 @@ private fun Composer(
                                 Modifier
                                     .fillMaxWidth()
                                     .background(
-                                        if (index == selected) Color(0xFF173B27) else Color.Transparent,
+                                        if (index == selected) SelectedSurface else Color.Transparent,
                                         RoundedCornerShape(6.dp),
                                     )
                                     .clickable { apply(entry) }
@@ -4827,6 +4745,14 @@ private fun Composer(
                 enabled = enabled,
             )
             Spacer(Modifier.width(10.dp))
+            OutlinedButton(
+                onClick = onAttach,
+                enabled = enabled && !busy,
+                modifier = Modifier.height(56.dp),
+            ) {
+                Text("Attach", fontSize = 11.sp)
+            }
+            Spacer(Modifier.width(10.dp))
             if (runActive) {
                 OutlinedButton(
                     onClick = onStop,
@@ -4846,13 +4772,13 @@ private fun Composer(
                         }
                     },
                     enabled = enabled && !busy && text.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = GridGreen, contentColor = Color.Black),
+                    colors = ButtonDefaults.buttonColors(containerColor = GridGreen, contentColor = OnAccent),
                     modifier = Modifier.height(56.dp),
                 ) {
                     if (busy) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
-                            color = Color.Black,
+                            color = OnAccent,
                             strokeWidth = 2.dp,
                         )
                     } else {
@@ -6200,6 +6126,36 @@ private fun openPath(path: String) {
             // The report stays on disk even when no handler is registered.
         }
     }
+}
+
+private fun chooseAttachmentFile(): String? {
+    return try {
+        val dialog = FileDialog(null as Frame?, "Attach a file to GRID", FileDialog.LOAD)
+        dialog.isVisible = true
+        val name = dialog.file ?: return null
+        val file = File(dialog.directory ?: "", name)
+        if (!file.isFile || file.length() > 5_000_000) return null
+        file.absolutePath
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun promptWithAttachment(path: String, prompt: String): String {
+    val file = File(path)
+    val suffix = file.extension.lowercase()
+    if (suffix in setOf("png", "jpg", "jpeg", "gif", "bmp", "webp")) {
+        return "[Attached image: ${file.absolutePath}]\n$prompt\n" +
+            "Use analyze_image on the attached path if needed."
+    }
+    val text = try {
+        file.readText()
+    } catch (error: Exception) {
+        return "$prompt\n\n[Attachment could not be read: ${error.message}]"
+    }.let {
+        if (it.length > 60_000) it.take(60_000) + "\n[attachment truncated]" else it
+    }
+    return "[Attached file: ${file.absolutePath}]\n---\n$text\n---\n\n$prompt"
 }
 
 private fun argument(args: Array<String>, name: String): String? {
