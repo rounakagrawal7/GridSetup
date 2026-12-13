@@ -15,6 +15,7 @@ from rich.panel import Panel
 
 from grid_core.memory import Memory
 from grid_core.planner import Planner
+from grid_core.text import estimate_tokens, strip_markdown
 from grid_tools import Tools
 
 console = Console()
@@ -24,13 +25,14 @@ M_BORDER = "grey"
 PRESERVE_PIPE_TABLES = False
 MAX_TOOL_TURNS = 5
 
+_BIND_NAMES = ("CAPABILITY_GROUPS", "console", "M", "M_DIM")
+
 
 def bind_runtime(namespace: dict) -> None:
     module = __import__(__name__)
-    for key, value in namespace.items():
-        if key.startswith("__"):
-            continue
-        setattr(module, key, value)
+    for key in _BIND_NAMES:
+        if key in namespace:
+            setattr(module, key, namespace[key])
 
 
 def set_preserve_pipe_tables(value: bool) -> None:

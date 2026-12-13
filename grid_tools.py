@@ -10,7 +10,6 @@ from __future__ import annotations
 import contextvars
 import json
 import os
-import random
 import re
 import shlex
 import shutil
@@ -21,13 +20,74 @@ import time
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from rich.console import Console
-from rich.panel import Panel
-from rich.table import Table
 
+from grid_agent_social import moltbook_social
+from grid_core.config import PERSONA_FILE, load_config
+from grid_core.deps import pip_install as _pip_install_core
+from grid_core.input import prompt_input
 from grid_core.refs import RefIndex
+from grid_core.text import strip_markdown_compact as _strip_markdown
+from grid_ctf import ctf_main as ctf_tool
+from grid_docs import document_read as document_read_tool
+from grid_flight import flight_search, flight_tracker
+from grid_game import game_main as game_tool
+from grid_google import google_calendar
+from grid_micro import micro_main
+from grid_optional import nuclei_scan, pio_build, sherlock_scan
+from grid_osint import OSINT
+from grid_radio import radio_main
+from grid_satellite import satellite_main
+from grid_sheets import google_sheets
+from grid_vision import Vision
+
+HAS_REQUESTS = False
+HAS_BEAUTIFULSOUP = False
+HAS_DUCKDUCKGO = False
+HAS_PYAUTOGUI = False
+HAS_OLLAMA = False
+
+try:
+    import requests as _requests
+
+    HAS_REQUESTS = True
+except ImportError:
+    _requests = None
+
+try:
+    from bs4 import BeautifulSoup as _BeautifulSoup
+
+    HAS_BEAUTIFULSOUP = True
+except ImportError:
+    _BeautifulSoup = None
+
+try:
+    from ddgs import DDGS as _DDGS
+
+    HAS_DUCKDUCKGO = True
+except ImportError:
+    try:
+        from duckduckgo_search import DDGS as _DDGS
+
+        HAS_DUCKDUCKGO = True
+    except ImportError:
+        _DDGS = None
+
+try:
+    import pyautogui as _pag
+
+    HAS_PYAUTOGUI = True
+except ImportError:
+    _pag = None
+
+try:
+    import ollama as _ollama
+
+    HAS_OLLAMA = True
+except ImportError:
+    _ollama = None
 
 console = Console()
 emit_event = lambda event: None
@@ -40,15 +100,144 @@ _POLICY_OVERRIDE = contextvars.ContextVar(
     "grid_policy_override", default=None
 )
 
+# Live runtime state that must follow the CLI/TUI process. Everything else is
+# imported directly so this module can be loaded and tested on its own.
+_BIND_NAMES = (
+    "_POLICY_OVERRIDE",
+    "console",
+    "emit_event",
+    "REFS_DIR",
+    "LIFE_NOTES_DIR",
+    "M",
+    "M_DIM",
+)
+
 
 def bind_runtime(namespace: dict) -> None:
     """Inject live agent globals into this module without an import cycle."""
     module = sys.modules[__name__]
-    for key, value in namespace.items():
-        if key.startswith("__"):
-            continue
-        setattr(module, key, value)
+    for key in _BIND_NAMES:
+        if key in namespace:
+            setattr(module, key, namespace[key])
 
+
+def _pip_install(pip_name: str) -> bool:
+    return _pip_install_core(pip_name, console=console)
+
+
+def refresh_optional_imports() -> None:
+    """Re-attempt optional imports after ``--install-missing`` installs them."""
+    global HAS_REQUESTS, HAS_BEAUTIFULSOUP, HAS_DUCKDUCKGO
+    global HAS_PYAUTOGUI, HAS_OLLAMA
+    global _requests, _BeautifulSoup, _DDGS, _pag, _ollama
+
+    try:
+        import requests as _requests_module
+
+        _requests = _requests_module
+        HAS_REQUESTS = True
+    except ImportError:
+        pass
+    try:
+        from bs4 import BeautifulSoup as _soup
+
+        _BeautifulSoup = _soup
+        HAS_BEAUTIFULSOUP = True
+    except ImportError:
+        pass
+    try:
+        from ddgs import DDGS as _ddgs
+
+        _DDGS = _ddgs
+        HAS_DUCKDUCKGO = True
+    except ImportError:
+        try:
+            from duckduckgo_search import DDGS as _ddgs
+
+            _DDGS = _ddgs
+            HAS_DUCKDUCKGO = True
+        except ImportError:
+            pass
+    try:
+        import pyautogui as _pag_module
+
+        _pag = _pag_module
+        HAS_PYAUTOGUI = True
+    except ImportError:
+        pass
+    try:
+        import ollama as _ollama_module
+
+        _ollama = _ollama_module
+        HAS_OLLAMA = True
+    except ImportError:
+        pass
+
+
+def read_input(prompt: str) -> str:
+    return prompt_input(prompt)
+
+
+_WMO_CODES = {
+    0: "Clear sky",
+    1: "Mainly clear",
+    2: "Partly cloudy",
+    3: "Overcast",
+    45: "Fog",
+    48: "Depositing rime fog",
+    51: "Light drizzle",
+    53: "Moderate drizzle",
+    55: "Dense drizzle",
+    61: "Slight rain",
+    63: "Moderate rain",
+    65: "Heavy rain",
+    66: "Light freezing rain",
+    67: "Heavy freezing rain",
+    71: "Slight snow",
+    73: "Moderate snow",
+    75: "Heavy snow",
+    77: "Snow grains",
+    80: "Slight rain showers",
+    81: "Moderate rain showers",
+    82: "Violent rain showers",
+    85: "Slight snow showers",
+    86: "Heavy snow showers",
+    95: "Thunderstorm",
+    96: "Thunderstorm with slight hail",
+    99: "Thunderstorm with heavy hail",
+}
+
+_LOCATIONS = {
+    # Countries
+    "nepal", "india", "usa", "uk", "australia", "canada", "germany", "france",
+    "japan", "china", "brazil", "russia", "italy", "spain", "mexico", "korea",
+    "singapore", "malaysia", "indonesia", "thailand", "vietnam", "philippines",
+    "pakistan", "bangladesh", "sri_lanka", "afghanistan", "iran", "iraq",
+    "turkey", "egypt", "nigeria", "south_africa", "argentina", "chile",
+    "colombia", "peru", "netherlands", "sweden", "norway", "denmark",
+    "finland", "poland", "portugal", "belgium", "switzerland", "austria",
+    "new_zealand", "dubai", "uae", "qatar", "saudi_arabia", "oman",
+    "kuwait", "bahrain", "jordan", "israel", "lebanon", "myanmar",
+    "cambodia", "laos", "taiwan", "mongolia", "kazakhstan", "uzbekistan",
+    "ukraine", "romania", "hungary", "czech", "slovakia", "croatia",
+    "serbia", "bulgaria", "greece", "portugal_",
+    # Major cities
+    "london", "new_york", "los_angeles", "chicago", "san_francisco",
+    "washington", "mumbai", "delhi", "bangalore", "kathmandu", "pokhara",
+    "kolkata", "chennai", "hyderabad", "pune", "ahmedabad", "jaipur",
+    "lucknow", "surat", "bhopal", "chandigarh", "goa", "shillong",
+    "dhaka", "colombo", "kuala_lumpur", "bangkok", "manila", "jakarta",
+    "hanoi", "seoul", "tokyo", "shanghai", "beijing", "hong_kong",
+    "shenzhen", "guangzhou", "moscow", "st_petersburg",
+    "paris", "berlin", "rome", "madrid", "barcelona", "lisbon",
+    "amsterdam", "brussels", "vienna", "prague", "budapest", "warsaw",
+    "stockholm", "oslo", "helsinki", "copenhagen", "dublin",
+    "toronto", "vancouver", "montreal", "sydney", "melbourne", "brisbane",
+    "perth", "adelaide", "auckland", "wellington",
+    "cairo", "casablanca", "nairobi", "lagos", "addis_ababa",
+    "riyadh", "doha", "muscat", "dubai", "abu_dhabi",
+    "santiago", "lima", "bogota", "caracas", "buenos_aires",
+}
 
 class Tools:
     registry: Dict[str, Dict] = {}
@@ -1764,6 +1953,8 @@ class Tools:
             bu = cfg.get("base_url", "http://localhost:11434")
             mdl = cfg.get("model", "")
             if mdl:
+                from grid_agent import LLMBackend
+
                 backend = LLMBackend(bt, mdl, bu)
                 analysis_prompt = f"""Analyze this YouTube video and produce a structured report with:
 1. Executive Summary — 2-3 sentence overview
@@ -3562,3 +3753,92 @@ Comment Data:
 
 # ── register tools ──────────────────────────────────────────
 
+
+def register_tools() -> None:
+    Tools._reg("run_command",      Tools._run_command,      "Execute any shell/terminal command", "the full command string")
+    Tools._reg("create_directory", Tools._create_directory, "Create one or more directories", "path to create")
+    Tools._reg("delete_file",      Tools._delete_file,      "Delete a file", "full file path")
+    Tools._reg("write_file",       Tools._write_file,       "Write or overwrite a file (text, code, etc.)", "first line = path, then ---, then content")
+    Tools._reg("read_file",        Tools._read_file,        "Read the contents of a file", "full file path")
+    Tools._reg("document_read",    document_read_tool,      "Convert a local PDF, DOCX, XLSX, PPTX, HTML, CSV, JSON or text document to Markdown/text for analysis.", "local file path")
+    Tools._reg("list_directory",   Tools._list_directory,   "List files and folders in a directory", "directory path (use . for current)")
+    Tools._reg("get_cwd",          Tools._get_cwd,          "Show the current working directory", "(ignored)")
+    Tools._reg("web_fetch",        Tools._web_fetch,        "Fetch a web page and return its text content", "full URL to fetch")
+    Tools._reg("web_search",       Tools._web_search,       "Search the web using DuckDuckGo", "search query string")
+    Tools._reg("rea",              Tools._rea,              "Authorized passive reverse-engineering teardown of a web target. Use 'rea authorized <url>' or add the host to security.authorized_targets. Writes a Markdown report to refs/rea/.", "authorized <url> | <url>")
+    Tools._reg("ping",             Tools._ping,             "Ping a host to check connectivity", "hostname or IP")
+    Tools._reg("nmap_scan",        Tools._nmap_scan,        "Run Nmap scan (fast by default; supports -sV -A -O -sC -p --script= -T0-5)", "target [optional flags]")
+    Tools._reg("netstat",          Tools._netstat,          "Show active network connections", "(ignored)")
+    Tools._reg("dns_lookup",       Tools._dns_lookup,       "Perform a DNS lookup (nslookup)", "hostname or domain")
+    Tools._reg("system_info",      Tools._system_info,      "Show detailed OS/hardware/system info", "(ignored)")
+    Tools._reg("process_manager",  Tools._process_manager,  "List processes or kill one (e.g. 'kill 1234')", "'list' or 'kill <pid>'")
+    Tools._reg("screenshot",       Tools._screenshot,       "Capture a screenshot of the screen", "(ignored)")
+    Tools._reg("file_search",      Tools._file_search,      "Search for files by name (pattern [root_dir])", "'*.txt C:\\' or 'invoice .'")
+    Tools._reg("weather",          Tools._weather,          "Get current weather for a location", "city name (e.g. 'London')")
+    Tools._reg("http_request",     Tools._http_request,     "Make an HTTP request (METHOD URL [body])", "GET https://api.example.com")
+    Tools._reg("data_analyze",     Tools._data_analyze,     "Load & analyze data (CSV/JSON) from URL/file/inline with pandas. Supports query:, groupby:, plot:, describe, or raw pandas expression. Pass inline CSV as: describe\ncol1,col2\nval1,val2", "URL/filepath or inline CSV with command")
+    Tools._reg("run_code",         Tools._run_code,         "Execute arbitrary Python code with pandas, numpy, matplotlib pre-loaded. Use _result = ... to return a value. Can load data, compute stats, generate plots.", "Python code to execute")
+    Tools._reg("osint",            Tools._osint,            "Open-source intelligence gathering. Accepts domain, IP, email, username, URL, camera, dork, search, and flight sub-commands. Runs DNS, SSL, subdomains, tech detection, web analysis, geolocation, username platform checks, flight tracking. Use 'osint flight <callsign>' or 'osint flight_tracker [lat lon r]'.", "domain/IP/email/username/URL or 'search <query>' or 'dork <category>' or 'camera [country]' or 'flight <callsign>'")
+    Tools._reg("dork",             Tools._dork_search,      "Google dork search for OSINT. Categories: cameras, admin, logs, config, db, docs, cloud, dev, servers. Or pass any custom dork query string.", "category name or custom dork query (e.g. 'cameras' or 'inurl:admin intitle:login')")
+    Tools._reg("webcam",           Tools._webcam_search,    "Search for public/open webcam and CCTV streams online. Use 'webcam' for general search or 'webcam <query>' for specific locations/devices.", "optional search query (e.g., 'Japan' or 'Hikvision')")
+    Tools._reg("ghostcam",         Tools._ghostcam_scan,    "Launch or manage the local ghostcam-finder (omnieye) tool – scans for unsecured webcam streams on the public IPv4 space. Starts a web UI on http://localhost:5173.", "'start' to launch, 'stop' to kill")
+    Tools._reg("table",            Tools._table,            "Format data as a table. Input: pipe-delimited rows like | h1 | h2 |\\n| v1 | v2 |", "pipe-delimited table data")
+    Tools._reg("mouse_move",       Tools._mouse_move,       "Move mouse cursor to coordinates", "x y (e.g. '500 300')")
+    Tools._reg("mouse_click",      Tools._mouse_click,      "Click mouse button at coordinates", "'left' or 'right 500 300'")
+    Tools._reg("mouse_scroll",     Tools._mouse_scroll,     "Scroll mouse wheel", "positive=up, negative=down (e.g. '3' or '-5')")
+    Tools._reg("mouse_pos",        Tools._mouse_pos,        "Get current mouse cursor position", "(ignored)")
+    Tools._reg("type_text",        Tools._type_text,        "Type text at current cursor position", "text to type")
+    Tools._reg("press_keys",       Tools._press_keys,       "Press key or keyboard shortcut", "'enter' or 'ctrl c' or 'alt tab'")
+    Tools._reg("screen_res",       Tools._screen_res,      "Get screen resolution", "(ignored)")
+    Tools._reg("comms",            Tools._comms,           "Communication tools reference. Type 'comms' or 'comms help' for a full list of all netcat, telegram, email, and pocketbase commands with examples.", "help or a specific command name")
+    Tools._reg("nc_listen",        Tools._nc_listen,       "Advanced TCP/UDP listener with SSL, multi-connection, hex dump, response reply", "port [--udp] [--ssl] [--count N] [--timeout N] [--hex] [--response msg]")
+    Tools._reg("nc_connect",       Tools._nc_connect,      "Advanced TCP/UDP client with SSL, hex dump, wait/read modes", "host port [--send msg] [--ssl] [--udp] [--timeout N] [--hex] [--wait]")
+    Tools._reg("nc_scan",          Tools._nc_scan,         "Multi-threaded TCP port scanner with banner grab, top-ports mode", "host [ports|--top N] [--timeout N] [--threads N] [--banner]")
+    Tools._reg("nc_banner_grab",   Tools._nc_banner_grab,  "Advanced banner grabber with SSL/TLS support and custom hex probes", "host port [--ssl] [--timeout N] [--probe hex_bytes]")
+    Tools._reg("nc_transfer",      Tools._nc_transfer,     "File transfer over TCP (send or receive mode)", "send|recv <file> <host|port> [<host> <port>] [--timeout N]")
+    Tools._reg("nc_proxy",         Tools._nc_proxy,        "Simple TCP proxy/forwarder (listen -> forward)", "<listen_port> <forward_host> <forward_port> [--timeout N]")
+    Tools._reg("nc_chat",          Tools._nc_chat,         "Netcat chat — listen, accept one connection, exchange messages. Modes: --llm (AI responds), --relay (you respond), --connect (join a server)", "<port> [--timeout N] [--llm|--relay|--connect host port]")
+    Tools._reg("telegram_send",    Tools._telegram_send,   "Send a message via Telegram bot (requires TELEGRAM_BOT_TOKEN)", "message text")
+    Tools._reg("telegram_status",  Tools._telegram_status, "Check if Telegram bot is configured and ready", "(ignored)")
+    Tools._reg("email_send",       Tools._email_send,      "Send an email via SMTP (supports --smtp --port --user --pass --from flags, or config.json email section)", "to_addr subject [body] [--smtp server] [--port N] [--user U] [--pass P] [--from F]")
+    Tools._reg("db_query",          Tools._db_query,        "Run a read-only SQL query on the agent's DuckDB database (tool_logs, scan_results, web_cache, sessions). Tables: tool_logs, scan_results, web_cache, sessions.", "SQL SELECT/WITH/EXPLAIN/DESCRIBE/SHOW query")
+    Tools._reg("db_analytics",     Tools._db_analytics,    "Show usage analytics for the current session: top tools, error rates, slowest calls.", "(ignored)")
+    Tools._reg("pb_status",         Tools._pb_status,      "Check if PocketBase server is running and show its status.", "(ignored)")
+    Tools._reg("pb_sync",           Tools._pb_sync,        "Sync conversation history to PocketBase.", "(ignored)")
+    Tools._reg("pb_upload",         Tools._pb_upload,      "Upload a file to PocketBase as an artifact.", "path to file")
+    Tools._reg("memory_add",        Tools._memory_add,     "Persist a durable fact or preference the user explicitly asks you to remember. Input is the fact only; never claim to remember something without calling this.", "fact text")
+    Tools._reg("memory_recall",     Tools._memory_recall,  "Search GRID's layered memory (persona, facts, scenarios) for context relevant to a query. Use when the user references earlier work or asks 'do you remember'.", "query text")
+    Tools._reg("memory_status",     Tools._memory_status,  "Show GRID's memory layer status: count of atoms, scenarios, offloaded refs, persona size.", "(ignored)")
+    Tools._reg("ref_read",          Tools._ref_read,       "Read the full offloaded output for a saved tool reference id. Use to recover verbose tool output that was saved to disk.", "ref_id")
+    Tools._reg("ref_search",        Tools._ref_search,     "Search all offloaded tool outputs by keyword and return matching ref ids with snippets. Use before ref_read when you need to find a previous large result.", "search query")
+    Tools._reg("analyze_image",    Tools._analyze_image,  "Full image analysis: OCR text extraction, face detection, QR/barcode decoding, brightness/sharpness. Accepts path to any image file (PNG, JPG, etc.).", "path to image file")
+    Tools._reg("screenshot_ocr",    Tools._screenshot_ocr, "Take a screenshot and extract all visible text via OCR. Returns the captured image path and any text found.", "(ignored)")
+    Tools._reg("camera_check",      Tools._camera_check,   "Validate a camera stream by connecting and grabbing a frame. Accepts IP:port or full URL (http/rtsp/rtmp). Returns resolution, brightness, sharpness, and live/offline status.", "IP:port or full URL (e.g. '192.168.1.1:8080' or 'rtsp://...')")
+    Tools._reg("detect_faces",      Tools._detect_faces,   "Detect faces in an image file. Returns face count, positions, sizes, and saves an annotated copy.", "path to image file")
+    Tools._reg("compare_faces",     Tools._compare_faces,  "Compare two face/headshot images for similarity. Uses histogram + template matching. Input: path1 | path2", "path1 | path2 (pipe-separated)")
+    Tools._reg("video_analyze",     Tools._video_analyze,  "Extract keyframes and metadata from a video file. Returns resolution, duration, FPS, sharpness per keyframe, and OCR text found in keyframes. Saves extracted frames to a folder.", "path to video file (MP4, AVI, etc.)")
+    Tools._reg("youtube_transcript", Tools._youtube_transcript, "Fetch transcript from a YouTube video, clean it, and analyze it with the LLM for summary and insights. Accepts any YouTube URL (youtube.com, youtu.be).", "YouTube video URL")
+    Tools._reg("save_skill",         Tools._save_skill,       "Create a new reusable skill from Python code. Input format: name: <name>\\ndescription: <desc>\\ninput_desc: <input_desc>\\ncode: <Python code with def run(input):>. The code must have a `def run(input: str) -> str:` function. Optionally add `schema: <JSON>` for typed parameters.", "'name: my_skill\\ndescription: ...\\ninput_desc: ...\\ncode: ...'")
+    Tools._reg("delete_skill",       Tools._delete_skill,     "Delete a skill by name. Input: the skill name to remove.", "skill_name")
+    Tools._reg("list_skills",        Tools._list_skills,      "List all user-created skills with status.", "(ignored)")
+    Tools._reg("skill_search",       Tools._skill_search,     "Search procedural SKILL.md skills by name or description. Use before a specialized workflow.", "query text")
+    Tools._reg("skill_load",         Tools._skill_load,       "Load a SKILL.md procedure by name. Returns its instructions and metadata.", "skill name")
+    Tools._reg("skill_read",         Tools._skill_read,       "Read a reference or script inside a SKILL.md skill. Input: skill-name/relative/path.", "skill-name/references/file.md")
+    Tools._reg("mcp_servers",        Tools._mcp_servers,      "List configured Model Context Protocol servers and their status.", "(ignored)")
+    Tools._reg("mcp_tools",          Tools._mcp_tools,        "List tools exposed by a configured MCP server. Input: server name.", "server name")
+    Tools._reg("mcp_call",           Tools._mcp_call,         "Call a tool on a configured MCP server. Input: server tool [json-arguments].", "server tool {\"key\": \"value\"}")
+    Tools._reg("sherlock_scan",     sherlock_scan,           "Search 400+ social networks for a username with Sherlock (optional binary).", "username")
+    Tools._reg("nuclei_scan",       nuclei_scan,             "Run a Nuclei template scan on an authorized target (optional binary). Input must start with 'authorized'.", "authorized <url-or-host>")
+    Tools._reg("pio_build",         pio_build,               "Build/upload an ESP32/Arduino project with PlatformIO (optional binary).", "project directory")
+    Tools._reg("social",             moltbook_social,         "Moltbook social platform: persona, register, profile, post, reply, feed, search, vote, submolts, follow, agents, switch, auto, auto-daemon, writeup, history. Use 'history' to review past activity. Pass only the subcommand, not the tool name.", "'history' or 'persona set MyName' or 'auto' or 'feed hot 10' or 'post general | title | content'")
+    Tools._reg("gcal",               google_calendar,         "Google Calendar integration. Sub-commands: setup, calendars, events, event, create, update, delete, search. Use 'gcal help' for full reference.", "'gcal events' or 'gcal create primary | Meeting | 2026-07-29T14:00:00 | 2026-07-29T15:00:00'")
+    Tools._reg("gsheet",             google_sheets,          "Google Sheets + Excel + data analytics. Sub-commands: list, read, create, write, append (Google Sheets); open, new, edit, addrow (local .xlsx); stats, analyze, plot (analytics). Use 'gsheet help' for full reference.", "'gsheet list' or 'gsheet stats data.xlsx' or 'gsheet open budget.xlsx'")
+    Tools._reg("radio",              radio_main,             "HAM radio / SDR: search radio stations (Radio-Browser), discover KiwiSDR nodes (open/stream/status), tune RTL-SDR (scan/list/tune). All sub-commands: browser, kiwi, rtlsdr. Use 'radio help' for full reference.", "'radio browser top 10' or 'radio kiwi list' or 'radio kiwi open <host>' or 'radio rtlsdr scan' or 'radio help'")
+    Tools._reg("micro",              micro_main,              "Microcontroller connectivity: connect to ESP32/Arduino/LoRa via serial (USB) or TCP/IP (WiFi). Scan serial ports, send commands, read sensor data, monitor serial output, control pins/relays/LEDs. All sub-commands: scan, connect, disconnect, send, read, monitor, info, lora. Use 'micro help' for full reference.", "'micro scan' or 'micro connect COM3' or 'micro send LED ON' or 'micro read 5' or 'micro lora send hello' or 'micro help'")
+    Tools._reg("satellite",          satellite_main,          "Satellite tracking: ISS position/location/crew, satellite passes by lat/lon, satellite position in sky/altitude, TLE element sets for any NORAD ID, search satellite catalog, list by group (weather/gps/starlink/etc), analyze orbital data. All sub-commands: iss, position, passes, tle, search, list, analyze. Use 'satellite help' for full reference.", "'satellite iss' or 'satellite position 25544' or 'satellite passes 51.5 -0.1 25544' or 'satellite tle 25544' or 'satellite search hubble' or 'satellite list weather' or 'satellite help'")
+    Tools._reg("ctf",                ctf_tool,                "Local Capture-The-Flag sandbox for GRID to play: spawn isolated vulnerable challenges on this machine (SQL injection, python env-var jail, base64 hidden file, ROT13 cipher, localhost banner grab). Fully offline — artifacts under ./ctf_range/. Commands: start, status, hint, submit <flag>, score, reset, list, help. Use for autonomous practice and to distill memory with exploit scenarios.", "'ctf start' or 'ctf start sql_injection' or 'ctf submit GRID_CTF{...}' or 'ctf score'")
+    Tools._reg("game",               game_tool,               "Playable game environments for GRID. Two modes: WORLD — an open-world exploration sandbox (GRADDR) where you move (north/south/east/west), look, take items, hunt monsters, and must reach the Signal Cache (tile 'C') to win; no dependencies, state persists under ./game_state/. Commands: world map, world look, world status, world move <dir>, world take, world inventory, world attack, world hunt, world rest, world use <item>, world new, world help. MINIGRID — bridge to Gymnasium MiniGrid RL benchmarks (needs pip install gymnasium minigrid): minigrid status, minigrid envlist, minigrid start <env>, minigrid step [action], minigrid reset. Use for autonomous play and to distill memory with strategy scenarios.", "'game world map' or 'game world move north' or 'game world attack' or 'game minigrid start MiniGrid-Empty-8x8-v0' or 'game minigrid step forward' or 'game help'")
+    Tools.SCHEMA = Tools._build_schema()
+
+
+Tools.register_tools = staticmethod(register_tools)

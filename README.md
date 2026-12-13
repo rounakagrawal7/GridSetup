@@ -62,7 +62,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 - **Portable bundle**: `tools/build_bundle.py` produces `dist/GRID-<version>.zip` from tracked files only, excluding config, refs, run data, logs, caches and untracked personal skills.
 - **Thread-safe DuckDB access**: `GridDB` now hands each worker/UI thread its own DuckDB cursor connection. GRID Life reads from the TUI timer no longer collide with the Life heartbeat, fixing `ResourceInUseException` during long runs.
 - **Autopilot isolation**: chat-only shortcuts (such as “what have you searched?”) no longer fire on the autopilot’s wake prompt, so Life goals execute tools instead of returning search history every cycle.
-- **Monolith split**: the tool registry/implementations moved to `grid_tools.py` and the prompt/routing/tool-turn engine moved to `grid_orchestrator.py`; `grid_agent.py` is now the CLI, shared runtime and registration/binding layer.
+- **Monolith split**: the tool registry/implementations and registration calls moved to `grid_tools.py`, the prompt/routing/tool-turn engine moved to `grid_orchestrator.py`, and shared config/text/dependency helpers moved to `grid_core/`. `grid_agent.py` is now the CLI, backend and life-runtime bootstrap that binds only live process state into the extracted modules.
 - **Golden investigation tests**: offline Raxaul scenarios assert the right tool choice, date/source citations, and the “no confirmed construction start date” caveat.
 - **Launchers and packaging**: `grid.cmd` / `grid.sh` run from a clone; per-user installers add the `grid` command and desktop/Start Menu shortcuts; `pip install -e .` exposes `grid`, `grid-tui` and `grid-agent`.
 - **GRID Life**: a persistent local agent with identity, goals, commitments, heartbeat, iLog, diary and messages. Start, pause, resume and stop it from the desktop or Android; normal work runs without prompts, while deletion, disk/format and shutdown still ask first.
@@ -79,7 +79,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **388 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
+- Python suite: **391 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
 - The default checkout exposes **86 tools**: 83 built-in tools plus 3 bundled GRID-native skills. `ref_search` searches the local refs index; the live count in the status bar grows when you adopt more skills.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
@@ -1083,8 +1083,8 @@ The `email` section must already have working SMTP settings. With `mode: "auto"`
 
 | File | Purpose |
 |---|---|
-| `grid_agent.py` | Main app — CLI, tool registry, orchestrator, **layered memory** |
-| `grid_tools.py` | Extracted tool registry and all tool implementations |
+| `grid_agent.py` | Main CLI, backend selection, Life wiring and runtime bootstrap; layered memory recall |
+| `grid_tools.py` | Extracted tool registry, registration calls, tool dependencies and all tool implementations |
 | `grid_orchestrator.py` | Extracted prompt construction, routing and multi-turn tool execution |
 | `grid_tui.py` | Textual terminal workspace — Chat, Life, DNA, Tools, palette, themes and host controls |
 | `grid_tui_host.py` | HTTP/SSE client for host mode (threads, approvals, tools, DNA) |
@@ -1110,6 +1110,10 @@ The `email` section must already have working SMTP settings. With `mode: "auto"`
 | `grid_core/audit.py` | Local redacted JSONL audit log for tool calls |
 | `grid_core/paths.py` | Clone/editable/wheel runtime-home resolution and first-run config bootstrap |
 | `grid_core/memory.py` | Conversation transcript load/save and recent-turn access |
+| `grid_core/config.py` | Config file path and JSON loading shared by the CLI and tools |
+| `grid_core/text.py` | Markdown stripping and token estimation shared by CLI, orchestrator and tools |
+| `grid_core/deps.py` | Runtime optional-dependency installer used by both CLI and tools |
+| `grid_core/input.py` | Standalone prompt helper for tools that run outside the CLI session |
 | `grid_skill_portability.py` | Agent Skills import/export and external-root validation |
 | `skill_cli.py` | CLI for listing, validating, importing and exporting Agent Skills |
 | `skill_library/` | Built-in SKILL.md procedures (MIT) |
@@ -1313,7 +1317,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **388 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **391 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 
