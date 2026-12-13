@@ -89,8 +89,8 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 - `run/api_token` is the full host token; `run/dna_token` is scoped to `/api/v1/dna/*` and is what `dna_cli.py` and OpenCode use by default.
 - `python tools/check_secrets.py` scans every tracked file for credential-shaped values and runs in CI on each push.
 - Tool calls are appended locally to `logs/audit.jsonl` with truncated, redacted input/output previews. Set `GRID_AUDIT=off` to disable it or `GRID_AUDIT_LOG` to choose another path.
-- **Network egress policy**: `security.network` supports `open`, `allowlist` and `deny` modes with exact host, suffix (`*.example.com`), CIDR and deny overrides. `web_fetch`, `web_search`, `http_request` and URL-backed data analysis enforce it.
-- **Shell sandbox**: `security.sandbox.mode: "docker"` runs `run_command`/`run_code` in a disposable container with a workspace mount, resource limits and `--network none` by default. If Docker is unavailable, the tool fails closed instead of running on the host.
+- **Network egress policy**: `security.network` supports `open`, `allowlist` and `deny` modes with exact host, suffix (`*.example.com`), CIDR and deny overrides. `web_fetch`, `web_search`, `http_request` and URL-backed data analysis enforce it. The default is `open` for compatibility; set `allowlist` to enforce.
+- **Shell sandbox**: `security.sandbox.mode: "docker"` runs `run_command`/`run_code` in a disposable container with a workspace mount, resource limits and `--network none` by default. If Docker is unavailable, the tool fails closed instead of running on the host. The default is `host`; set `docker` to contain execution.
 - If a real key was ever pasted into a tracked file, rotate it first. Removing it from the current tree is not enough because it remains in git history.
 
 ```json
