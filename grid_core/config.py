@@ -9,9 +9,9 @@ MEMORY_FILE = "memory.md"
 PERSONA_FILE = "grid_persona.md"
 
 
-def load_config() -> dict:
+def load_config(path=None) -> dict:
     try:
-        with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+        with open(path or CONFIG_FILE, "r", encoding="utf-8") as f:
             return json.load(f)
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return {}

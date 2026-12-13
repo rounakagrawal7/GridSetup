@@ -31,7 +31,12 @@ from grid_db import GridDB
 from grid_pb import PocketBaseManager
 from grid_skills import SkillManager
 from grid_context import compress_messages
-from grid_core.config import CONFIG_FILE, MEMORY_FILE, PERSONA_FILE, load_config
+from grid_core.config import (
+    CONFIG_FILE,
+    MEMORY_FILE,
+    PERSONA_FILE,
+    load_config as _load_config,
+)
 from grid_core.deps import pip_install as _pip_install_core
 from grid_core.refs import RefIndex
 from grid_core.planner import Planner
@@ -137,6 +142,11 @@ console = Console()
 # ═══════════════════════════════════════════════════════════════
 # 0. Config
 # ═══════════════════════════════════════════════════════════════
+
+def load_config(path=None) -> dict:
+    """Load JSON config, honoring the CLI's configurable path."""
+    return _load_config(path or CONFIG_FILE)
+
 
 def save_config(cfg: dict):
     """Merge cfg into existing config so unrelated keys (e.g. grid_persona) survive."""

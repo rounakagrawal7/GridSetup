@@ -49,9 +49,12 @@ class ModuleBoundaryTests(unittest.TestCase):
 
     def test_tools_use_shared_config_and_text_helpers(self):
         self.assertIs(grid_tools.load_config, grid_core.config.load_config)
-        self.assertIs(grid_agent.load_config, grid_core.config.load_config)
         self.assertIs(grid_agent.strip_markdown, grid_core.text.strip_markdown)
         self.assertIs(grid_agent.estimate_tokens, grid_core.text.estimate_tokens)
+        self.assertEqual(
+            grid_agent.load_config("missing-config.json"),
+            {},
+        )
 
     def test_tool_constants_moved_with_the_tools(self):
         self.assertIn("nepal", grid_tools._LOCATIONS)
