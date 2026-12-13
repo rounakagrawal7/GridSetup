@@ -60,6 +60,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 - **One-command setup**: `install_grid.ps1` / `install_grid.sh` create the venv, install dependencies, create config and install launchers in one step.
 - **Package boundary and runtime home**: planner/refs/audit/tool-result modules now live under `grid_core/`; `grid_core/paths.py` bootstraps a config/data home for wheel runs, and CI builds a wheel on every push.
 - **Portable bundle**: `tools/build_bundle.py` produces `dist/GRID-<version>.zip` from tracked files only, excluding config, refs, run data, logs, caches and untracked personal skills.
+- **Thread-safe DuckDB access**: `GridDB` now hands each worker/UI thread its own DuckDB cursor connection. GRID Life reads from the TUI timer no longer collide with the Life heartbeat, fixing `ResourceInUseException` during long runs.
 - **Golden investigation tests**: offline Raxaul scenarios assert the right tool choice, date/source citations, and the “no confirmed construction start date” caveat.
 - **Launchers and packaging**: `grid.cmd` / `grid.sh` run from a clone; per-user installers add the `grid` command and desktop/Start Menu shortcuts; `pip install -e .` exposes `grid`, `grid-tui` and `grid-agent`.
 - **GRID Life**: a persistent local agent with identity, goals, commitments, heartbeat, iLog, diary and messages. Start, pause, resume and stop it from the desktop or Android; normal work runs without prompts, while deletion, disk/format and shutdown still ask first.
@@ -76,7 +77,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **382 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
+- Python suite: **383 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
 - The default checkout exposes **86 tools**: 83 built-in tools plus 3 bundled GRID-native skills. `ref_search` searches the local refs index; the live count in the status bar grows when you adopt more skills.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
@@ -1307,7 +1308,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **382 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **383 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

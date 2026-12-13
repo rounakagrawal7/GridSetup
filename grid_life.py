@@ -108,12 +108,17 @@ class LifeEngine:
         persona: Optional[str] = None,
     ):
         self.db = db
-        self.conn = db.conn
         self.cfg = _merge_config(config)
         self.now_fn = now_fn or datetime.now
         self.persona = (persona or "").strip()
         self._ensure_schema()
         self._seed()
+
+    @property
+    def conn(self):
+        # Resolve through GridDB so each worker/UI thread gets its own
+        # DuckDB connection instead of sharing one busy connection.
+        return self.db.conn
 
     # -- schema and seed -------------------------------------------------
 

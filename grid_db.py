@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -11,10 +12,31 @@ import duckdb
 class GridDB:
     def __init__(self, path: str = "grid_data.duckdb"):
         self.path = path
-        self.conn = duckdb.connect(path)
+        self._master = duckdb.connect(path)
+        self._local = threading.local()
+        self._connections = []
+        self._connections_lock = threading.Lock()
         self.session_id = str(uuid.uuid4())
         self._init_schema()
         self._init_session()
+
+    @property
+    def conn(self):
+        """A separate DuckDB connection per thread.
+
+        DuckDB connections refuse concurrent calls on the same connection.
+        Cursors are lightweight connections to the same database, so the Life
+        worker, TUI timer and tool threads can read/write without colliding.
+        """
+        if self._master is None:
+            raise RuntimeError("database is closed")
+        connection = getattr(self._local, "conn", None)
+        if connection is None:
+            connection = self._master.cursor()
+            self._local.conn = connection
+            with self._connections_lock:
+                self._connections.append(connection)
+        return connection
 
     def _init_schema(self):
         self.conn.execute("DROP TABLE IF EXISTS web_cache CASCADE")
@@ -337,7 +359,17 @@ class GridDB:
             self.end_session()
         except Exception:
             pass
+        with self._connections_lock:
+            connections = list(self._connections)
+            self._connections.clear()
+        for connection in connections:
+            try:
+                connection.close()
+            except Exception:
+                pass
+        master, self._master = self._master, None
         try:
-            self.conn.close()
+            if master is not None:
+                master.close()
         except Exception:
             pass

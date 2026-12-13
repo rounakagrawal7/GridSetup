@@ -64,6 +64,29 @@ class LifeEngineTests(unittest.TestCase):
         self.assertIn("local-first", identity["values"])
         self.assertIn("GRID Life identity", self.life.identity_text())
 
+    def test_parallel_life_reads_use_separate_connections(self):
+        import threading
+
+        errors = []
+
+        def read_loop():
+            try:
+                for _ in range(20):
+                    self.life.status_text()
+                    self.life.goals_text()
+                    self.life.diary_text(3)
+            except Exception as exc:  # pragma: no cover - regression path
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=read_loop) for _ in range(4)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(errors, [])
+
     def test_pause_and_resume(self):
         self.life.set_paused(True)
         result = self.life.tick(self.now)
