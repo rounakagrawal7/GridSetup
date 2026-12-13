@@ -2727,6 +2727,7 @@ private fun ToolsScreen(
     var busy by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableStateOf(0) }
     var pendingApproval by remember { mutableStateOf<ToolRunResult?>(null) }
+    var securityLine by remember { mutableStateOf("") }
 
     val filtered = remember(allTools, query) {
         val needle = query.trim().lowercase()
@@ -2745,6 +2746,10 @@ private fun ToolsScreen(
     LaunchedEffect(reloadKey) {
         error = ""
         val loaded = withContext(Dispatchers.IO) { fetchTools(baseUrl, token) }
+        val security = withContext(Dispatchers.IO) { fetchSecurity(baseUrl, token) }
+        if (security != null) {
+            securityLine = "Network: ${security.networkMode} · Sandbox: ${security.sandboxMode}"
+        }
         if (loaded == null) {
             error = "Could not load the tool registry."
         } else {
@@ -2787,6 +2792,9 @@ private fun ToolsScreen(
                     color = Muted,
                     fontSize = 11.sp,
                 )
+                if (securityLine.isNotBlank()) {
+                    Text(securityLine, color = GridGreenDim, fontSize = 10.sp)
+                }
             }
             TextButton(onClick = { reloadKey += 1 }, enabled = !busy) {
                 Text("Refresh", color = GridGreenDim, fontSize = 11.sp)
@@ -4897,6 +4905,43 @@ private data class ToolInfo(
     val inputDesc: String = "",
     val subcommands: List<SlashSubcommand> = emptyList(),
 )
+
+private data class SecurityInfo(
+    val networkMode: String,
+    val sandboxMode: String,
+)
+
+private fun fetchSecurity(baseUrl: String, token: String): SecurityInfo? {
+    return try {
+        val connection = URI.create("$baseUrl/api/v1/security")
+            .toURL().openConnection() as HttpURLConnection
+        connection.requestMethod = "GET"
+        connection.setRequestProperty("Authorization", "Bearer $token")
+        connection.connectTimeout = 3000
+        connection.readTimeout = 5000
+        try {
+            if (connection.responseCode != 200) {
+                null
+            } else {
+                val root = Json.parseToJsonElement(
+                    connection.inputStream.bufferedReader().readText()
+                ).jsonObject
+                val network = root["network"]?.jsonObject
+                val sandbox = root["sandbox"]?.jsonObject
+                SecurityInfo(
+                    networkMode = network?.get("mode")?.jsonPrimitive?.contentOrNull
+                        ?: "unknown",
+                    sandboxMode = sandbox?.get("mode")?.jsonPrimitive?.contentOrNull
+                        ?: "unknown",
+                )
+            }
+        } finally {
+            connection.disconnect()
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
 
 private data class ToolRunResult(
     val tool: String,

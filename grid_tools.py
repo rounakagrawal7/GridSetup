@@ -29,6 +29,8 @@ from grid_core.config import PERSONA_FILE, load_config
 from grid_core.deps import pip_install as _pip_install_core
 from grid_core.input import prompt_input
 from grid_core.refs import RefIndex
+from grid_core.sandbox import run_sandboxed, sandbox_policy
+from grid_core.security import egress_allowed
 from grid_core.text import strip_markdown_compact as _strip_markdown
 from grid_ctf import ctf_main as ctf_tool
 from grid_docs import document_read as document_read_tool
@@ -323,6 +325,15 @@ class Tools:
 
     @staticmethod
     def _run_command(command: str) -> str:
+        policy = sandbox_policy(load_config())
+        if policy.get("mode") == "docker":
+            return run_sandboxed(
+                command,
+                str(Tools.workspace),
+                policy,
+                timeout=30,
+                cancel_token=Tools.cancel_token,
+            )
         if os.name == 'nt':
             cmd = command.strip().lower()
             if cmd in ('date', 'date; time', 'date && time'):
@@ -469,6 +480,9 @@ class Tools:
         url = url.strip()
         if not url.startswith(("http://", "https://")):
             url = "https://" + url
+        allowed, reason = egress_allowed(url, load_config())
+        if not allowed:
+            return f"Blocked by security.network: {reason}"
         if Tools.db:
             cached = Tools.db.get_web_cache(url)
             if cached:
@@ -577,6 +591,11 @@ class Tools:
 
     @staticmethod
     def _web_search(query: str) -> str:
+        allowed, reason = egress_allowed(
+            "https://duckduckgo.com", load_config()
+        )
+        if not allowed:
+            return f"Blocked by security.network: {reason}"
         query = query.strip()
         if not query:
             return "Error: Search query is empty."
@@ -1665,15 +1684,36 @@ class Tools:
     # sending responses back. It also supports /command shortcuts.
 
     @staticmethod
+    def _telegram_credentials():
+        cfg = load_config().get("telegram") or {}
+        token = os.environ.get("TELEGRAM_BOT_TOKEN") or cfg.get("token") or ""
+        chat = os.environ.get("TELEGRAM_CHAT_ID") or cfg.get("chat_id") or ""
+        return str(token).strip(), str(chat).strip()
+
+    @staticmethod
     def _telegram_send(params: str) -> str:
-        return "Telegram not configured. Set TELEGRAM_BOT_TOKEN env var and restart."
+        message = str(params or "").strip()
+        if not message:
+            return "Usage: telegram_send <message>"
+        token, chat = Tools._telegram_credentials()
+        if not token or not chat:
+            return "Telegram not configured. Set telegram.token and telegram.chat_id."
+        from grid_telegram import TelegramBot, TelegramError
+
+        try:
+            return TelegramBot(token, [chat]).send(chat, message)
+        except TelegramError as exc:
+            return f"Telegram error: {exc}"
 
     @staticmethod
     def _telegram_status(params: str) -> str:
-        token = os.environ.get("TELEGRAM_BOT_TOKEN")
-        if token:
-            return f"Telegram bot token found (len={len(token)}). Use /comms to start."
-        return "Telegram not configured. Set TELEGRAM_BOT_TOKEN env var."
+        token, chat = Tools._telegram_credentials()
+        if token and chat:
+            return (
+                f"Telegram configured: token len={len(token)}, "
+                f"chat={chat}. Use /comms to start the bot."
+            )
+        return "Telegram not configured. Set telegram.token and telegram.chat_id."
 
     @staticmethod
     def _detect_smtp(email_addr: str) -> tuple:
@@ -2204,6 +2244,9 @@ Comment Data:
             return "Error: URL required."
         if not url.startswith(("http://", "https://")):
             url = "https://" + url
+        allowed, reason = egress_allowed(url, load_config())
+        if not allowed:
+            return f"Blocked by security.network: {reason}"
         try:
             headers = {"User-Agent": "GRID-Agent/2.0"}
             if method == "GET":
@@ -2260,6 +2303,9 @@ Comment Data:
             if spec.startswith(("http://", "https://")):
                 if not HAS_REQUESTS:
                     return "Error: 'requests' required for URL data fetching."
+                allowed, reason = egress_allowed(spec, load_config())
+                if not allowed:
+                    return f"Blocked by security.network: {reason}"
                 resp = _requests.get(spec, timeout=30, headers={"User-Agent": "GRID-Agent/2.0"})
                 resp.raise_for_status()
                 ct = resp.headers.get("content-type", "")
@@ -2366,6 +2412,15 @@ Comment Data:
 
     @staticmethod
     def _run_code(code: str) -> str:
+        policy = sandbox_policy(load_config())
+        if policy.get("mode") == "docker":
+            return run_sandboxed(
+                f"python -c {shlex.quote(code)}",
+                str(Tools.workspace),
+                policy,
+                timeout=60,
+                cancel_token=Tools.cancel_token,
+            )
         try:
             import pandas as pd
             import numpy as np

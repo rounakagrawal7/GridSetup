@@ -2353,6 +2353,13 @@ class GridAPIServer:
                 pass
         return 200, {"ok": True, "model": model, "backend": getattr(backend, "type", "")}
 
+    def _security_info(self) -> Dict[str, Any]:
+        from grid_core.security import security_status
+
+        loader = getattr(self.runtime, "load_config", None)
+        cfg = loader() if callable(loader) else {}
+        return {"ok": True, **security_status(cfg)}
+
     def _tools_info(self) -> Dict[str, Any]:
         from grid_subcommands import subcommands_for
 
@@ -3416,6 +3423,8 @@ class GridAPIServer:
                     )
                 elif path == "/api/v1/tools":
                     server._json(self, 200, server._tools_info())
+                elif path == "/api/v1/security":
+                    server._json(self, 200, server._security_info())
                 elif path == "/api/v1/threads":
                     server._json(self, 200, {"ok": True, "threads": server.threads.summaries()})
                 elif path.startswith("/api/v1/threads/"):

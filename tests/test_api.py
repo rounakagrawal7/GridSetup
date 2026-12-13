@@ -919,6 +919,16 @@ class APITestCase(unittest.TestCase):
         self.assertEqual(self.orch.backend.model, "other-model")
         save.assert_called_once_with({"model": "other-model"})
 
+    def test_security_status_is_exposed(self):
+        response = requests.get(
+            f"{self.base}/security", headers=self.headers, timeout=5
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["network"]["mode"], "open")
+        self.assertEqual(payload["sandbox"]["mode"], "host")
+
     def test_tools_info_includes_input_description(self):
         saved = Tools.registry.get("api_echo")
         Tools.registry["api_echo"] = {

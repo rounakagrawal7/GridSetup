@@ -79,7 +79,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **392 tests**. Shared Kotlin tests, desktop compile, Android unit tests and the debug APK build run in CI alongside the Python suite.
+- Python suite: **408 tests**. Shared Kotlin tests, desktop compile, Android unit tests and the debug APK build run in CI alongside the Python suite.
 - The default checkout exposes **86 tools**: 83 built-in tools plus 3 bundled GRID-native skills. `ref_search` searches the local refs index; the live count in the status bar grows when you adopt more skills.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
@@ -89,7 +89,28 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 - `run/api_token` is the full host token; `run/dna_token` is scoped to `/api/v1/dna/*` and is what `dna_cli.py` and OpenCode use by default.
 - `python tools/check_secrets.py` scans every tracked file for credential-shaped values and runs in CI on each push.
 - Tool calls are appended locally to `logs/audit.jsonl` with truncated, redacted input/output previews. Set `GRID_AUDIT=off` to disable it or `GRID_AUDIT_LOG` to choose another path.
+- **Network egress policy**: `security.network` supports `open`, `allowlist` and `deny` modes with exact host, suffix (`*.example.com`), CIDR and deny overrides. `web_fetch`, `web_search`, `http_request` and URL-backed data analysis enforce it.
+- **Shell sandbox**: `security.sandbox.mode: "docker"` runs `run_command`/`run_code` in a disposable container with a workspace mount, resource limits and `--network none` by default. If Docker is unavailable, the tool fails closed instead of running on the host.
 - If a real key was ever pasted into a tracked file, rotate it first. Removing it from the current tree is not enough because it remains in git history.
+
+```json
+"security": {
+  "network": {
+    "mode": "allowlist",
+    "allow": ["localhost", "127.0.0.1", "duckduckgo.com", "*.wikipedia.org"],
+    "deny": [],
+    "allow_loopback": true,
+    "allow_private": true
+  },
+  "sandbox": {
+    "mode": "docker",
+    "image": "python:3.12-slim",
+    "network": "none",
+    "memory": "512m",
+    "cpus": "1"
+  }
+}
+```
 
 ---
 
@@ -185,7 +206,7 @@ Last checked: **December 2026**. Hermes Agent is at [v0.23.6](https://github.com
 | **Persistent autonomy** | **GRID Life**: identity, goals, commitments, heartbeat, iLog, diary and waiting messages; Start/Pause/Resume/Stop from desktop or Android | Cron, gateway, subagents and background runs; personality via SOUL.md/Bot Mode, but no dedicated life simulation/diary layer | Heartbeat, cron and proactive sessions; soul/personality files, but no dedicated life simulation/diary layer |
 | **Memory** | Profile + DuckDB atoms/scenarios/refs + transcript + **Life diary/iLog** | Agent-curated memory, FTS5 session search, Honcho user modeling, SQLite | Knowledge memory plugin + session/Gateway memory + compaction |
 | **Skill evolution** | **DNA Level 2**: staged, tested, diffed, Request changes, human Approve/Reject, generation audit | **Strongest built-in learning loop** — auto-created and self-improving skills, bundled + optional | Skills, plugins and ClawHub; no equivalent staged proposal/approval loop documented |
-| **Approval / security** | Normal life tools run without prompts; deletion, disk/format and shutdown ask; DNA adoption needs a human; scoped `dna_token` | Command approval, authorization and container isolation; OS is the security boundary | Policy-as-code, sender pairing and roles; sandboxing is off by default |
+| **Approval / security** | Normal life tools run without prompts; deletion, disk/format and shutdown ask; DNA adoption needs a human; scoped `dna_token`; optional Docker sandbox + egress allowlist | Command approval, authorization and container isolation; OS is the security boundary | Policy-as-code, sender pairing and roles; sandboxing is off by default |
 | **OSINT** | Built-in domain/IP/email/phone/username, dorking, webcam/CCTV | Browser, web search, MCP/plugins; no dedicated recon suite | Deep Research with cited sources + browser; no dedicated recon suite |
 | **Network recon** | Built-in Nmap, DNS, netstat, TCP/UDP netcat suite | Generic shell/MCP + local/Docker/SSH/cloud terminal backends | Generic tools; no built-in recon suite |
 | **SDR / HAM radio** | Built-in Radio-Browser, KiwiSDR, RTL-SDR | Plugin/terminal only | Plugin/node only |
@@ -1120,6 +1141,9 @@ The `email` section must already have working SMTP settings. With `mode: "auto"`
 | `grid_core/text.py` | Markdown stripping and token estimation shared by CLI, orchestrator and tools |
 | `grid_core/deps.py` | Runtime optional-dependency installer used by both CLI and tools |
 | `grid_core/input.py` | Standalone prompt helper for tools that run outside the CLI session |
+| `grid_core/security.py` | Network egress policy and security status |
+| `grid_core/sandbox.py` | Docker-backed shell execution with resource limits |
+| `grid_telegram.py` | Telegram Bot API client with allowlisting, send and long polling |
 | `grid_skill_portability.py` | Agent Skills import/export and external-root validation |
 | `skill_cli.py` | CLI for listing, validating, importing and exporting Agent Skills |
 | `skill_library/` | Built-in SKILL.md procedures (MIT) |
@@ -1220,7 +1244,7 @@ A single cycle runs all phases: reply to new comments on **your own posts**, upv
 - **Data & Code** — CSV/JSON analysis via pandas, arbitrary Python execution
 - **Database** — DuckDB SQL queries, PocketBase sync
 - **Memory** — user profile, facts, scenarios, offloaded refs, relevance ranking, keyword recall
-- **Communication** — Telegram, email
+- **Communication** — Telegram Bot API (send + long polling), email
 - **System** — hardware info, process management, weather
 - **Flight / Satellite / Radio / IoT** — live flight tracking, satellite passes, SDR, microcontrollers
 - **CTF Sandbox** — offline local capture-the-flag practice: `/ctf` spawns isolated challenges (SQL injection, Python env-var jail, base64 forensics, ROT13, port-banner grab) for GRID to solve with its own tools
@@ -1323,7 +1347,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **392 tests**, **14 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **408 tests**, **14 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

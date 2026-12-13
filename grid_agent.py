@@ -46,6 +46,7 @@ from grid_core.text import (
     strip_markdown,
     strip_markdown_compact as _strip_markdown,
 )
+from grid_telegram import TelegramBot, TelegramError
 from grid_tools import Tools, bind_runtime as _bind_tools_runtime
 from grid_orchestrator import (
     GridOrchestrator,
@@ -1747,6 +1748,7 @@ class GRID_telegram_bot:
         self.config_token = ""
         self.allowed_chat_id = os.environ.get("TELEGRAM_CHAT_ID") or ""
         self._running = False
+        self._bot = None
         self._load_config()
 
     def _load_config(self):
@@ -1762,39 +1764,60 @@ class GRID_telegram_bot:
     def ready(self) -> bool:
         return bool(self.token) and bool(self.allowed_chat_id)
 
-    def start(self):
+    def _make_bot(self):
         if not self.ready:
+            return None
+        if self._bot is None:
+            self._bot = TelegramBot(
+                self.token,
+                [self.allowed_chat_id],
+            )
+        return self._bot
+
+    def _handle(self, text: str) -> str:
+        if text.strip() == "/status":
+            model = getattr(self.backend, "model", "")
+            return f"GRID is online. Model: {model or '(unknown)'}."
+        response = self.orchestrator.process(text, stream=False)
+        return _strip_markdown(response)
+
+    def start(self):
+        bot = self._make_bot()
+        if bot is None:
             return "Telegram bot not configured. Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID."
-        # TODO: Uncomment and implement with python-telegram-bot:
-        # from telegram.ext import Application, CommandHandler, MessageHandler, filters
-        # ...
-        # self._running = True
-        return f"Telegram bot placeholder ready (token={self.token[:8]}...)"
+        try:
+            bot.start(self._handle)
+        except TelegramError as exc:
+            return f"Telegram error: {exc}"
+        self._running = True
+        return f"Telegram bot started (chat {self.allowed_chat_id})."
 
     def stop(self):
+        if self._bot is not None:
+            self._bot.stop()
         self._running = False
 
+    @property
+    def running(self) -> bool:
+        return bool(self._bot and self._bot.running)
+
     def send(self, chat_id: str, text: str) -> str:
-        if not self.ready:
+        bot = self._make_bot()
+        if bot is None:
             return "Telegram not configured."
-        # TODO: implement actual send via telegram API
-        return f"[placeholder] Would send to {chat_id}: {text[:50]}"
+        try:
+            return bot.send(chat_id, text)
+        except TelegramError as exc:
+            return f"Telegram error: {exc}"
 
     def poll(self):
-        """Placeholder for the polling loop. Call from a thread."""
-        # TODO: implement polling loop:
-        # while self._running:
-        #     try:
-        #         for update in self.app.get_updates():
-        #             msg = update.message.text
-        #             user = update.message.chat_id
-        #             if str(user) != self.allowed_chat_id:
-        #                 continue
-        #             response = self.orchestrator.process(msg, stream=False)
-        #             self.send(str(user), _strip_markdown(response))
-        #     except Exception as e:
-        #         time.sleep(5)
-        pass
+        """Run the polling loop until stop() is called."""
+        bot = self._make_bot()
+        if bot is None:
+            return
+        self._running = True
+        bot.run(self._handle)
+        self._running = False
 
 
 # ═══════════════════════════════════════════════════════════════

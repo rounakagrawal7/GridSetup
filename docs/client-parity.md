@@ -35,7 +35,7 @@ GRID has three clients. They should not all become the same app.
 | Themes | Yes | Yes | Follow system |
 | Host start/stop | Yes | Yes | Out of scope |
 | Pairing | Yes | Yes | Yes |
-| Security / channel settings | Planned | Planned | Planned |
+| Security / channel settings | API + policy | Tools status | Host status |
 | Attachments | Partial | Yes | Yes |
 | Notifications | No | Native OS | WorkManager + foreground |
 
@@ -85,8 +85,8 @@ Android explicitly does **not** get:
 4. ✅ Shared conversation reducer extraction
 5. ✅ Desktop theme, attachments and DNA mention routing
 6. ✅ Android attachments, resume refresh and notification retry
-7. Next: sandbox and egress policy UI
-8. Next: Telegram and Discord channel settings
+7. ✅ Sandbox and egress policy
+8. ✅ Telegram Bot API; Discord next
 9. Next: standalone installer and auto-update
 10. Next: skill/plugin ecosystem and subagents
 
