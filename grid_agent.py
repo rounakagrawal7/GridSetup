@@ -1117,7 +1117,6 @@ def emit_event(event: Dict[str, Any]) -> None:
 
 
 _bind_tools_runtime(globals())
-Tools.register_tools()
 
 
 # ═══════════════════════════════════════════════════════════════

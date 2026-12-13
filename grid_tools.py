@@ -3842,3 +3842,4 @@ def register_tools() -> None:
 
 
 Tools.register_tools = staticmethod(register_tools)
+Tools.register_tools()
