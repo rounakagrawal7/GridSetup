@@ -1967,8 +1967,14 @@ class GridTuiApp(App):
 
             cfg = load_config()
             self.agent_module = grid_agent
-            grid_agent.PRESERVE_PIPE_TABLES = True
+            grid_agent.set_preserve_pipe_tables(True)
             grid_agent.console = self.tool_console
+            try:
+                import grid_tools
+
+                grid_tools.console = self.tool_console
+            except Exception:
+                pass
             self.backend = choose_backend(non_interactive=True)
             self.memory = Memory(MEMORY_FILE)
             self.orchestrator = GridOrchestrator(self.backend, self.memory)

@@ -501,7 +501,13 @@ class GridAPIServer:
         self.config = config or {}
         self.runtime = _runtime()
         try:
-            self.runtime.PRESERVE_PIPE_TABLES = True
+            setter = getattr(
+                self.runtime, "set_preserve_pipe_tables", None
+            )
+            if callable(setter):
+                setter(True)
+            else:
+                self.runtime.PRESERVE_PIPE_TABLES = True
         except Exception:
             pass
         self.token = token or ensure_token()

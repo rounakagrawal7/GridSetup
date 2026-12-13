@@ -282,12 +282,12 @@ class AutoDetectTests(unittest.TestCase):
         import os
         import tempfile
 
-        import grid_agent
+        import grid_tools
 
         with tempfile.TemporaryDirectory() as tmp:
-            old_dir = grid_agent.LIFE_NOTES_DIR
+            old_dir = grid_tools.LIFE_NOTES_DIR
             old_policy = Tools.policy
-            grid_agent.LIFE_NOTES_DIR = tmp
+            grid_tools.LIFE_NOTES_DIR = tmp
             Tools.policy = type("Policy", (), {"mode": "life"})()
             try:
                 result = Tools._write_file(
@@ -298,7 +298,7 @@ class AutoDetectTests(unittest.TestCase):
                 self.assertIn(target, result)
             finally:
                 Tools.policy = old_policy
-                grid_agent.LIFE_NOTES_DIR = old_dir
+                grid_tools.LIFE_NOTES_DIR = old_dir
 
     def test_workspace_resolves_relative_file_operations(self):
         old_workspace = Tools.workspace
@@ -345,13 +345,13 @@ class AutoDetectTests(unittest.TestCase):
         import grid_agent
 
         old = grid_agent.PRESERVE_PIPE_TABLES
-        grid_agent.PRESERVE_PIPE_TABLES = True
+        grid_agent.set_preserve_pipe_tables(True)
         try:
             rendered = GridOrchestrator._render_pipe_table(
                 "Before\n| A | B |\n| --- | --- |\n| 1 | 2 |\nAfter"
             )
         finally:
-            grid_agent.PRESERVE_PIPE_TABLES = old
+            grid_agent.set_preserve_pipe_tables(old)
         self.assertIn("| A | B |", rendered)
         self.assertIn("| 1 | 2 |", rendered)
         self.assertIn("Before", rendered)

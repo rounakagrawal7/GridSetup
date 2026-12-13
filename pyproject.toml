@@ -59,6 +59,8 @@ py-modules = [
     "grid_skills",
     "grid_subcommands",
     "grid_tray",
+    "grid_tools",
+    "grid_orchestrator",
     "grid_tui",
     "grid_tui_host",
     "grid_ui",
