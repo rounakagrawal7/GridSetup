@@ -34,6 +34,22 @@ class RuntimeHomeTests(unittest.TestCase):
                 (home / "config.json").read_text(encoding="utf-8"),
             )
 
+    def test_wheel_data_skills_are_copied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            app = base / "app"
+            app.mkdir()
+            data = base / "data"
+            skills = data / "share" / "grid" / "skills"
+            skills.mkdir(parents=True)
+            (skills / "slugify.py").write_text("# skill", encoding="utf-8")
+            home = base / "home"
+            with mock.patch.object(paths, "APP_ROOT", app), mock.patch.object(
+                paths.sysconfig, "get_path", return_value=str(data)
+            ), mock.patch.dict(os.environ, {"GRID_HOME": str(home)}):
+                paths.prepare_runtime_home()
+            self.assertTrue((home / "skills" / "slugify.py").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

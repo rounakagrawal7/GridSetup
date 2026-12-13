@@ -58,7 +58,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 - **Security audit**: every tool call is appended to `logs/audit.jsonl` with redacted, truncated input/output previews; `GRID_AUDIT=off` disables it.
 - **Structured tool contracts**: tool results now emit a `grid.tool` event with typed sources, artifact paths, error state and character counts; the TUI adds source domains and artifacts to its cards instead of re-parsing text.
 - **One-command setup**: `install_grid.ps1` / `install_grid.sh` create the venv, install dependencies, create config and install launchers in one step.
-- **Package boundary and runtime home**: planner/refs/audit/tool-result modules now live under `grid_core/`; `grid_core/paths.py` bootstraps a config/data home for wheel runs, and CI builds a wheel on every push.
+- **Package boundary and runtime home**: planner/refs/audit/tool-result modules now live under `grid_core/`; `grid_core/paths.py` bootstraps a config/data home for wheel runs, and CI builds a wheel with `share/grid` skills and config data.
 - **Portable bundle**: `tools/build_bundle.py` produces `dist/GRID-<version>.zip` from tracked files only, excluding config, refs, run data, logs, caches and untracked personal skills.
 - **Thread-safe DuckDB access**: `GridDB` now hands each worker/UI thread its own DuckDB cursor connection. GRID Life reads from the TUI timer no longer collide with the Life heartbeat, fixing `ResourceInUseException` during long runs.
 - **Golden investigation tests**: offline Raxaul scenarios assert the right tool choice, date/source citations, and the “no confirmed construction start date” caveat.
@@ -77,7 +77,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **383 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
+- Python suite: **384 tests**. Android unit tests and the debug APK build run in CI alongside the Python suite.
 - The default checkout exposes **86 tools**: 83 built-in tools plus 3 bundled GRID-native skills. `ref_search` searches the local refs index; the live count in the status bar grows when you adopt more skills.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
@@ -540,7 +540,7 @@ For a Python environment, GRID also supports an editable pip install from the cl
 .\.venv\Scripts\grid.exe
 ```
 
-This installs the `grid`, `grid-tui` and `grid-agent` commands into that environment. It is an editable install so GRID keeps using the clone's `config.json`, `refs/` and `run/` data. `pip wheel . --no-deps` also builds a wheel; when installed outside a clone, the first run creates a user runtime home at `%LOCALAPPDATA%\GRID` (or `~/.local/share/grid`) and bootstraps `config.json`. Bundled skills are copied only from a clone/portable installer, not yet from the wheel itself.
+This installs the `grid`, `grid-tui` and `grid-agent` commands into that environment. It is an editable install so GRID keeps using the clone's `config.json`, `refs/` and `run/` data. `pip wheel . --no-deps` also builds a wheel; when installed outside a clone, the first run creates a user runtime home at `%LOCALAPPDATA%\GRID` (or `~/.local/share/grid`), bootstraps `config.json` and copies the bundled skills from the wheel's `share/grid` data files.
 
 ### Desktop quick tour
 
@@ -1089,6 +1089,7 @@ The `email` section must already have working SMTP settings. With `mode: "auto"`
 | `install_grid.ps1` / `install_grid.sh` | One-command venv + dependencies + config + launcher setup |
 | `tools/build_bundle.py` | Clean portable source bundle (tracked files only, no local state) |
 | `pyproject.toml` | Editable install exposing `grid`, `grid-tui` and `grid-agent` |
+| `setup.py` | Wheel data-file hook for bundled skills and `config.example.json` under `share/grid` |
 | `grid_vision.py` | Computer vision — OCR, face detection, camera validation, video forensics |
 | `grid_osint.py` | OSINT engine — domain/IP/email/phone/username intel, camera search, dorking |
 | `grid_db.py` | DuckDB layer - tool logging, caching, analytics, **memory tables** |
@@ -1308,7 +1309,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **383 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **384 tests**, **14 Android tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

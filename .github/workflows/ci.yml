@@ -66,7 +66,9 @@ jobs:
         run: python evals/run_evals.py
 
       - name: Build wheel
-        run: python -m pip wheel . --no-deps -w dist
+        run: |
+          python -m pip wheel . --no-deps -w dist
+          python -c "import zipfile,glob; w=glob.glob('dist/*.whl')[0]; n=zipfile.ZipFile(w).namelist(); assert any(x.endswith('share/grid/skills/slugify.py') for x in n); assert not any('goal-acceptance-check' in x for x in n); print('wheel data OK')"
 
       - name: Build portable bundle
         run: python tools/build_bundle.py --no-zip

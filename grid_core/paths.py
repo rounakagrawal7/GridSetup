@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sys
+import sysconfig
 from pathlib import Path
 
 
@@ -20,6 +21,21 @@ _DEFAULT_CONFIG = {
 
 def _looks_like_clone(path: Path) -> bool:
     return (path / "grid_agent.py").exists()
+
+
+def _bundled_source() -> Path:
+    """Locate skills/config shipped in a clone or installed data files."""
+    candidates = [
+        APP_ROOT,
+        Path(sysconfig.get_path("data")) / "share" / "grid",
+        Path(sys.prefix) / "share" / "grid",
+    ]
+    for candidate in candidates:
+        if (candidate / "skills").is_dir() or (
+            candidate / "config.example.json"
+        ).is_file():
+            return candidate
+    return APP_ROOT
 
 
 def runtime_home() -> Path:
@@ -65,7 +81,8 @@ def prepare_runtime_home() -> Path:
         return home
 
     config = home / "config.json"
-    example = APP_ROOT / "config.example.json"
+    source_root = _bundled_source()
+    example = source_root / "config.example.json"
     if not config.exists():
         if example.exists():
             try:
@@ -76,7 +93,7 @@ def prepare_runtime_home() -> Path:
             _write_default_config(config)
 
     for name in ("skills", "skill_library"):
-        source = APP_ROOT / name
+        source = source_root / name
         destination = home / name
         if source.exists() and not destination.exists():
             try:
