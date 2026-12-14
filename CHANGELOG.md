@@ -3,7 +3,10 @@
 ## v3.2 - authorized reverse-engineering (in progress)
 
 - Web Command Deck: added `web/` (React + TypeScript + Vite) with a custom
-  Command Deck design system, Three.js/R3F orb, Motion transitions, bundled
+  cinematic Command Deck design system: animated particle/constellation
+  backdrop, aurora blooms, perspective horizon grid, HUD-panel glass, hero
+  Three.js/R3F plasma reactor orb with orbit rings and state palettes, and a
+  split-screen orbital login experience. Includes Motion transitions, bundled
   local fonts, streaming chat, threads, approval cards, tool cards/artifacts,
   tool dock + quick runner, model switching, slash palette, browser TTS and
   host voice settings. `grid_api.py` now serves `web/dist` same-origin; pairing

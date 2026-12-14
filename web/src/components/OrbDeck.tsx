@@ -1,6 +1,8 @@
+import { motion } from "motion/react";
 import {
   AudioLines,
   BrainCircuit,
+  Cpu,
   Radio,
   Settings2,
   Square,
@@ -51,6 +53,7 @@ export function OrbDeck({
   speech,
   onOpenVoice,
   reducedMotion,
+  toolCount,
 }: {
   orbState: OrbState;
   status: string;
@@ -59,6 +62,7 @@ export function OrbDeck({
   speech: SpeechController;
   onOpenVoice: () => void;
   reducedMotion: boolean;
+  toolCount?: number;
 }) {
   const copy = STATE_COPY[orbState];
   const backend = modelInfo?.backend || health?.backend || "";
@@ -67,14 +71,26 @@ export function OrbDeck({
 
   return (
     <section className={`orb-deck state-${orbState}`}>
+      <div className="orb-deck-scan" />
       <div className="orb-wrap">
         <OrbCore state={orbState} reducedMotion={reducedMotion} />
+        <span className="orb-hud-tag tag-a">
+          <Cpu size={10} /> {isLocal ? "LOCAL CORE" : "CLOUD CORE"}
+        </span>
+        <span className="orb-hud-tag tag-b">{toolCount ?? 0} TOOLS</span>
+        <span className="orb-hud-tag tag-c">{health?.threads ?? 0} THREADS</span>
         <div className="orb-readout">
           <span className="orb-readout-dot" />
           CORE {orbState.toUpperCase()}
         </div>
       </div>
-      <div className="orb-copy">
+      <motion.div
+        className="orb-copy"
+        key={orbState}
+        initial={{ opacity: 0, y: 10, filter: "blur(6px)" }}
+        animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+        transition={{ duration: 0.38, ease: "easeOut" }}
+      >
         <div className="eyebrow">{copy.eyebrow}</div>
         <h1>{copy.title}</h1>
         <p>{copy.sub}</p>
@@ -83,14 +99,14 @@ export function OrbDeck({
           <span>{status}</span>
         </div>
         <div className={`wave-bars ${orbState}`} aria-hidden="true">
-          {Array.from({ length: 32 }).map((_, index) => (
-            <i key={index} style={{ animationDelay: `${(index % 11) * -0.08}s` }} />
+          {Array.from({ length: 40 }).map((_, index) => (
+            <i key={index} style={{ animationDelay: `${(index % 13) * -0.07}s` }} />
           ))}
         </div>
-      </div>
+      </motion.div>
       <div className="orb-side">
         <div className={`brain-chip ${isLocal ? "local" : "cloud"}`}>
-          <BrainCircuit size={14} />
+          <BrainCircuit size={15} />
           <div>
             <span>{isLocal ? "LOCAL BRAIN" : "CLOUD BRAIN"}</span>
             <strong>{model}</strong>
@@ -130,14 +146,14 @@ export function OrbDeck({
           ) : null}
         </div>
         <div className="orb-voice-line">
-          <Volume2 size={13} />
+          <Volume2 size={14} />
           <span>{speech.effectiveLabel}</span>
         </div>
         <div className="orb-side-stats">
           <span>
             <AudioLines size={12} /> {speech.settings.mode.toUpperCase()}
           </span>
-          <span>{health?.threads ?? 0} threads</span>
+          <span>{health?.protocol ? `PROTOCOL ${health.protocol}` : "PROTOCOL 1.0"}</span>
         </div>
       </div>
     </section>

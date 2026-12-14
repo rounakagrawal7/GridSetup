@@ -13,8 +13,10 @@ import {
   FileText,
   Globe,
   LoaderCircle,
+  Monitor,
   PencilLine,
   Play,
+  Search,
   ShieldAlert,
   Sparkles,
   Square,
@@ -396,6 +398,7 @@ export function ChatStream({
   onStopSpeaking,
   speaking,
   speakingId,
+  onPrompt,
 }: {
   items: ChatItem[];
   onApprove: (id: string) => Promise<void>;
@@ -405,6 +408,7 @@ export function ChatStream({
   onStopSpeaking: () => void;
   speaking: boolean;
   speakingId: string | null;
+  onPrompt?: (text: string) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
@@ -418,29 +422,65 @@ export function ChatStream({
   }, [items]);
 
   if (!items.length) {
+    const missions = [
+      {
+        icon: <Monitor size={18} />,
+        tag: "SYSTEM",
+        title: "Run a machine briefing",
+        prompt: "Give me a status briefing on this machine",
+        tone: "green",
+      },
+      {
+        icon: <Globe size={18} />,
+        tag: "BROWSER",
+        title: "Open and inspect a page",
+        prompt: "Use the browser to open a local page",
+        tone: "cyan",
+      },
+      {
+        icon: <Search size={18} />,
+        tag: "RESEARCH",
+        title: "Search and cite sources",
+        prompt: "Search the web and summarize the sources",
+        tone: "violet",
+      },
+      {
+        icon: <Volume2 size={18} />,
+        tag: "VOICE",
+        title: "Speak a short audio test",
+        prompt: "Speak a short audio test",
+        tone: "amber",
+      },
+    ];
     return (
       <div className="chat-stream empty" ref={scrollRef}>
         <div className="empty-briefing">
-          <div className="empty-target">
-            <span />
-            <span />
-            <span />
-            <i />
+          <div className="empty-eyebrow">
+            <span className="empty-line" />
+            <span>CHANNEL OPEN // AWAITING DIRECTIVE</span>
+            <span className="empty-line" />
           </div>
-          <span className="eyebrow">CHANNEL OPEN // AWAITING DIRECTIVE</span>
           <h3>What should GRID work on?</h3>
           <p>
-            Ask a question, inspect your machine, open a browser task, speak
-            through voice controls, or type <code>/</code> for the command matrix.
+            Direct the agent in plain language, or type <code>/</code> to open
+            the command matrix.
           </p>
-          <div className="empty-prompts">
-            {[
-              "Give me a status briefing on this machine",
-              "Use the browser to open a local page",
-              "Search the web and summarize the sources",
-              "Speak a short audio test",
-            ].map((prompt) => (
-              <span key={prompt}>{prompt}</span>
+          <div className="mission-grid">
+            {missions.map((mission) => (
+              <button
+                type="button"
+                key={mission.tag}
+                className={`mission-card tone-${mission.tone}`}
+                onClick={() => onPrompt?.(mission.prompt)}
+              >
+                <span className="mission-icon">{mission.icon}</span>
+                <span className="mission-copy">
+                  <span className="mission-tag">{mission.tag}</span>
+                  <strong>{mission.title}</strong>
+                  <small>{mission.prompt}</small>
+                </span>
+                <ChevronRight size={15} className="mission-arrow" />
+              </button>
             ))}
           </div>
         </div>

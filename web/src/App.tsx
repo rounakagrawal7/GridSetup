@@ -46,6 +46,7 @@ import type {
   ToolInfo,
 } from "./types";
 import { ChatStream } from "./components/ChatStream";
+import { AmbientBackground } from "./components/AmbientBackground";
 import { LoginScreen } from "./components/LoginScreen";
 import { OrbDeck } from "./components/OrbDeck";
 import { RightRail } from "./components/RightRail";
@@ -469,7 +470,9 @@ export default function App() {
   if (phase === "loading") {
     return (
       <div className="boot-screen">
+        <AmbientBackground reducedMotion={reducedMotion} />
         <div className="login-grid" />
+        <div className="login-nebula nebula-one" />
         <div className="boot-core">
           <div className="boot-ring" />
           <img src="/grid-mark.svg" alt="" />
@@ -489,15 +492,19 @@ export default function App() {
         busy={loginBusy}
         hostOffline={phase === "offline"}
         onRetryHealth={() => void bootstrap()}
+        reducedMotion={reducedMotion}
       />
     );
   }
 
   return (
     <div className="app-backdrop">
+      <AmbientBackground reducedMotion={reducedMotion} />
+      <div className="bg-aurora aurora-a" />
+      <div className="bg-aurora aurora-b" />
+      <div className="bg-aurora aurora-c" />
       <div className="bg-grid" />
-      <div className="bg-glow glow-a" />
-      <div className="bg-glow glow-b" />
+      <div className="bg-horizon" />
       <div className="app-shell">
         {sidebarOpen ? (
           <button
@@ -562,6 +569,7 @@ export default function App() {
             speech={speech}
             onOpenVoice={() => setVoiceOpen(true)}
             reducedMotion={reducedMotion}
+            toolCount={tools.length}
           />
 
           <ChatStream
@@ -573,6 +581,7 @@ export default function App() {
             onApprove={(id) => handleApproval(id, "approve")}
             onDeny={(id) => handleApproval(id, "deny")}
             onAlways={(id) => handleApproval(id, "always")}
+            onPrompt={(text) => void submitRaw(text)}
           />
 
           <div className="composer-area">
