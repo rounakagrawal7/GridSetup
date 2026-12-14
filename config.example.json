@@ -204,5 +204,9 @@
     "timeout_seconds": 60,
     "output_dir": "refs/voice",
     "auto_speak": false
+  },
+  "web": {
+    "session_ttl_seconds": 43200,
+    "cookie_secure": false
   }
 }

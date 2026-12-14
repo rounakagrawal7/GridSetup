@@ -52,6 +52,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 - **One tab-aware composer**: Chat, Life, DNA and Tools share a single input. On DNA, plain text posts to the room, `@grid` asks GRID to reply and `@opencode` wakes OpenCode; typing on another tab can no longer leak into Chat.
 - **Full local command parity**: classic slash commands, `/apikey`, provider/model switching, memory, skills and DNA forms all work without `--api`. `/host start` serves desktop/Android from inside the TUI, with a shared run lock.
 - **Investigation follow-ups**: “search again” and “this topic” resolve against recent conversation instead of being searched literally; recent results are cached, and “what have you searched?” lists the session's queries. News questions use `web_search`; OSINT is reserved for concrete domains, IPs, emails, phones and usernames.
+- **Web Command Deck**: a new browser UI served same-origin by `grid_api.py` at `http://127.0.0.1:8771/` with pairing-code login and an HttpOnly `SameSite=Strict` session cookie (the host token never enters browser storage). It ships a live Three.js/R3F GRID core orb, streaming chat, threads, approval cards, artifacts, a real tool dock + quick runner, model switching, slash command palette, browser TTS with voice/gender controls and optional host `/voice` playback. Built with React + TypeScript + Vite; static bundle lives in `web/dist`.
 - **Local voice/TTS**: the `voice` tool speaks replies on the host with built-in OS speech engines (Windows SAPI, macOS `say`, Linux `espeak-ng`), lists voices, saves WAV/AIFF artifacts, stops playback and supports `voice.auto_speak` for automatic reply readout across the TUI, classic CLI and API host. `/voice status|voices|speak|save|stop|auto` works everywhere; no microphone capture/STT is enabled.
 - **Browser automation**: optional Playwright-backed `browser` tool uses system Chrome/Edge when present, keeps a persistent session in a dedicated worker thread and exposes `open`, `text`, `html`, `links`, `click`, `fill`, `select`, `press`, `wait`, tabs, `screenshot` and `pdf`. Every top-level and subresource request follows `security.network`; blocked requests abort and are reported. `screenshot`/`pdf` emit artifacts for desktop/Android cards. `/browser ...` works across the TUI, desktop and Android.
 - **Subagents**: the `subagent` tool spawns bounded isolated workers (`researcher`, `coder`, `reviewer`, `planner`, `general`) with fresh context, role-scoped tools, depth/turn/time/concurrency limits and DuckDB run history. `/subagents status|roles|history|run <role> | <task>` works across the TUI, desktop and Android.
@@ -82,7 +83,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **480 tests**. Shared Kotlin tests, desktop compile, Android unit tests and the debug APK build run in CI alongside the Python suite.
+- Python suite: **485 tests**. Shared Kotlin tests, desktop compile, Android unit tests and the debug APK build run in CI alongside the Python suite.
 - The default checkout exposes **89 tools**: 86 built-in tools plus 3 bundled GRID-native skills. `ref_search` searches the local refs index; the live count in the status bar grows when you adopt more skills.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
@@ -986,6 +987,9 @@ Endpoints:
 | `GET` | `/api/v1/subagents` | subagent policy, roles, run counts and recent history |
 | `GET` | `/api/v1/browser` | browser policy, Playwright/system-browser availability and session state |
 | `GET` | `/api/v1/voice` | TTS engine, configured voice, installed voices, playback and auto-speak state |
+| `POST` | `/api/v1/web/session` | exchange a pairing code for an HttpOnly browser session cookie |
+| `POST` | `/api/v1/web/logout` | clear/revoke the browser session cookie |
+| `GET` | `/` and `/assets/*` | built Command Deck web client (static bundle) |
 | `GET` | `/api/v1/ui/catalog` | locked server-driven UI component catalog |
 | `POST` | `/api/v1/ui/action` | submit a rendered form/button action |
 | `POST` | `/api/v1/command` | run a terminal-style local command (`/memory`, `/subagents`, `/browser`, `/voice`, `/life`, `/plan`, `/jobs`, ...) |
@@ -1016,6 +1020,37 @@ Config:
   "threads_file": "run/api_threads.json"
 }
 ```
+
+### Web Command Deck
+
+While the host runs (`python grid_agent.py --api --no-input`), open:
+
+```text
+http://127.0.0.1:8771/
+```
+
+Enter the 6-digit pairing code shown by `/pair` on the host or **Pair phone** in the desktop app; the web client exchanges it for an HttpOnly, SameSite=Strict session cookie. The long-lived host token never goes into browser storage.
+
+First-slice features:
+- **Command Deck shell** with a live Three.js/R3F GRID orb (idle / thinking / tool / approval / speaking / error states), waveform and HUD.
+- **Streaming chat** with GRID briefings, markdown rendering, token/latency chips and copy/speak controls.
+- **Threads / replay**, approval cards, tool cards, `grid.ui` cards and artifact cards.
+- **Tool dock + quick runner** with all tools grouped (Files, Research, Voice, Memory, System, Skills, Auto, Comms) and approve-on-demand for protected tools.
+- **Brain card** showing local vs cloud provider and switching models.
+- **Slash command palette** with subcommands and host commands (`/memory`, `/security`, `/browser`, `/voice`, `/life`, `/subagents`, etc.).
+- **Voice controls**: device browser speech synthesis by default with voice/gender/rate/auto-speak settings; optional host `/voice` mode.
+- **Responsive layout**: full command deck on desktop, compact orb + chat + scrollable tool dock on phone/tablet.
+
+Development and packaging:
+- Sources live in `web/` (React + TypeScript + Vite).
+- The built static bundle in `web/dist/` is tracked so GRID serves the web client without Node installed.
+- Rebuild after frontend changes: `cd web && npm ci && npm run build`.
+- Dev server: `cd web && npm run dev` (Vite proxies `/api` to `127.0.0.1:8771`).
+- Config: `web.session_ttl_seconds` (default 12h), `web.cookie_secure` (set true behind HTTPS), optional `web.dist_dir` or `GRID_WEB_DIST`.
+
+The API exposes its existing `/api/v1/*` endpoints with either Bearer auth or the web session cookie; state-changing cookie requests check the `Origin` header and reject cross-origin calls.
+
+Next web slices: Life, DNA, settings, memory browser and the full spatial Workspace Canvas.
 
 ### Kotlin clients (desktop + Android)
 
@@ -1313,10 +1348,11 @@ The `email` section must already have working SMTP settings. With `mode: "auto"`
 | `grid_life.py` | Persistent identity, goals, commitments, heartbeat and iLog |
 | `grid_awake.py` | Autopilot, step display and double-Esc cancel |
 | `grid_resident.py` | Always-on resident, loopback control surface and app handoff |
-| `grid_api.py` | Local AG-UI HTTP/SSE API for desktop and Android clients |
+| `grid_api.py` | Local AG-UI HTTP/SSE API + web client static server and cookie sessions |
 | `grid_ui.py` | Locked server-driven UI catalog, macros and native Compose surfaces |
 | `grid_subcommands.py` | Subcommand metadata for slash autocomplete |
 | `clients/` | KMP shared client + Compose Desktop + Android companion |
+| `web/` | React + TypeScript + Vite Command Deck web client; built bundle in `web/dist/` |
 | `tests/` | Python API, REA, consistency and docs tests |
 | `samples/rea-demo/` | Repeatable local REA fixture |
 | `tools/` | Optional profile backfill, pilot harness and boot-window logger |
@@ -1514,7 +1550,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **480 tests**, **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **485 tests**, **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

@@ -26,6 +26,19 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build web client
+        run: |
+          cd web
+          npm ci
+          npm run build
+
       - name: Syntax check
         run: python -m compileall -q .
 
@@ -68,7 +81,7 @@ jobs:
       - name: Build wheel
         run: |
           python -m pip wheel . --no-deps -w dist
-          python -c "import zipfile,glob; w=glob.glob('dist/*.whl')[0]; n=zipfile.ZipFile(w).namelist(); assert any(x.endswith('share/grid/skills/slugify.py') for x in n); assert not any('goal-acceptance-check' in x for x in n); print('wheel data OK')"
+          python -c "import zipfile,glob; w=glob.glob('dist/*.whl')[0]; n=zipfile.ZipFile(w).namelist(); assert any(x.endswith('share/grid/skills/slugify.py') for x in n); assert any(x.endswith('share/grid/web/dist/index.html') for x in n); assert not any('goal-acceptance-check' in x for x in n); print('wheel data OK')"
 
       - name: Build portable bundle
         run: python tools/build_bundle.py --no-zip

@@ -1,0 +1,645 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
+import {
+  BrainCircuit,
+  Menu,
+  Send,
+  Square,
+  Volume2,
+} from "lucide-react";
+import {
+  ApiError,
+  getHealth,
+  getModel,
+  getThread,
+  getThreads,
+  getTools,
+  newRunId,
+  newThreadId,
+  resolveApproval,
+  runCommand,
+  setModel,
+  streamAgent,
+  webLogin,
+  webLogout,
+} from "./api";
+import { helpText, buildSlashPalette } from "./commands";
+import {
+  deriveOrbState,
+  emptySession,
+  pendingApprovals,
+  sessionReducer,
+  threadToItems,
+} from "./events";
+import { useSpeech } from "./speech";
+import type {
+  GridEvent,
+  HealthInfo,
+  ModelInfo,
+  ThreadSummary,
+  ToolInfo,
+} from "./types";
+import { ChatStream } from "./components/ChatStream";
+import { LoginScreen } from "./components/LoginScreen";
+import { OrbDeck } from "./components/OrbDeck";
+import { RightRail } from "./components/RightRail";
+import { Sidebar } from "./components/Sidebar";
+import { SlashPalette } from "./components/SlashPalette";
+import { ToolDock } from "./components/ToolDock";
+import { VoiceModal } from "./components/VoiceModal";
+
+type Phase = "loading" | "login" | "ready" | "offline";
+
+const THREAD_STORAGE_KEY = "grid.web.activeThread";
+
+function readStoredThread(): string {
+  try {
+    return localStorage.getItem(THREAD_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function storeActiveThread(id: string): void {
+  try {
+    localStorage.setItem(THREAD_STORAGE_KEY, id);
+  } catch {
+    // ignore storage failures
+  }
+}
+
+export default function App() {
+  const [phase, setPhase] = useState<Phase>("loading");
+  const [health, setHealth] = useState<HealthInfo | null>(null);
+  const [modelInfo, setModelInfo] = useState<ModelInfo | null>(null);
+  const [tools, setTools] = useState<ToolInfo[]>([]);
+  const [threads, setThreads] = useState<ThreadSummary[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string>("");
+  const [session, dispatch] = useReducer(sessionReducer, undefined, emptySession);
+  const [input, setInput] = useState("");
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [slashSelected, setSlashSelected] = useState(0);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [loginError, setLoginError] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const speech = useSpeech();
+
+  useEffect(() => {
+    const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (!media) return;
+    setReducedMotion(media.matches);
+    const handler = (event: MediaQueryListEvent) => setReducedMotion(event.matches);
+    media.addEventListener?.("change", handler);
+    return () => media.removeEventListener?.("change", handler);
+  }, []);
+
+  const refreshThreads = useCallback(async () => {
+    try {
+      const response = await getThreads();
+      setThreads(response.threads || []);
+    } catch (exc) {
+      if (exc instanceof ApiError && exc.status === 401) {
+        setPhase("login");
+      }
+    }
+  }, []);
+
+  const refreshTools = useCallback(async () => {
+    try {
+      const response = await getTools();
+      setTools(response.tools || []);
+    } catch {
+      // tool dock degrades to empty until host returns
+    }
+  }, []);
+
+  const bootstrap = useCallback(async () => {
+    setPhase("loading");
+    setLoginError("");
+    try {
+      const healthInfo = await getHealth();
+      setHealth(healthInfo);
+      const [modelRes, toolsRes, threadsRes] = await Promise.all([
+        getModel().catch(() => null),
+        getTools().catch(() => null),
+        getThreads().catch(() => null),
+      ]);
+      if (modelRes) setModelInfo(modelRes);
+      if (toolsRes) setTools(toolsRes.tools || []);
+      const threadList = threadsRes?.threads || [];
+      setThreads(threadList);
+      let nextId = readStoredThread() || newThreadId();
+      let loaded = false;
+      if (nextId && threadList.some((thread) => thread.id === nextId)) {
+        try {
+          const detail = await getThread(nextId);
+          dispatch({ type: "load", items: threadToItems(detail.thread) });
+          loaded = true;
+        } catch {
+          loaded = false;
+        }
+      }
+      if (!loaded) {
+        dispatch({ type: "reset" });
+        nextId = nextId || newThreadId();
+      }
+      setActiveThreadId(nextId);
+      storeActiveThread(nextId);
+      await speech.refreshHostVoice();
+      setPhase("ready");
+    } catch (exc) {
+      if (exc instanceof ApiError && exc.status === 401) {
+        setPhase("login");
+      } else {
+        setPhase("offline");
+      }
+    }
+  }, [speech]);
+
+  useEffect(() => {
+    void bootstrap();
+    // Run once on load; bootstrap intentionally captures initial callbacks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        if (phase !== "ready") return;
+        event.preventDefault();
+        abortRef.current?.abort();
+        dispatch({ type: "reset" });
+        const id = newThreadId();
+        setActiveThreadId(id);
+        storeActiveThread(id);
+        setInput("");
+        setSidebarOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [phase]);
+
+  async function handleLogin(code: string) {
+    setLoginBusy(true);
+    setLoginError("");
+    try {
+      await webLogin(code);
+      await bootstrap();
+    } catch (exc) {
+      setLoginError(exc instanceof Error ? exc.message : "Pairing failed.");
+    } finally {
+      setLoginBusy(false);
+    }
+  }
+
+  async function handleLogout() {
+    abortRef.current?.abort();
+    try {
+      await webLogout();
+    } catch {
+      // Clearing local state is still safe if the session already expired.
+    }
+    speech.stop();
+    dispatch({ type: "reset" });
+    setHealth(null);
+    setModelInfo(null);
+    setTools([]);
+    setThreads([]);
+    setVoiceOpen(false);
+    setPhase("login");
+  }
+
+  function newThread() {
+    abortRef.current?.abort();
+    dispatch({ type: "reset" });
+    const id = newThreadId();
+    setActiveThreadId(id);
+    storeActiveThread(id);
+    setInput("");
+    setSidebarOpen(false);
+  }
+
+  async function openThread(id: string) {
+    if (id === activeThreadId) {
+      setSidebarOpen(false);
+      return;
+    }
+    abortRef.current?.abort();
+    try {
+      const detail = await getThread(id);
+      dispatch({ type: "load", items: threadToItems(detail.thread) });
+      setActiveThreadId(id);
+      storeActiveThread(id);
+      setSidebarOpen(false);
+    } catch (exc) {
+      if (exc instanceof ApiError && exc.status === 401) {
+        setPhase("login");
+        return;
+      }
+      dispatch({
+        type: "note",
+        text: exc instanceof Error ? exc.message : "Could not open thread.",
+        tone: "error",
+      });
+    }
+  }
+
+  async function handleModelChange(model: string) {
+    try {
+      await setModel(model);
+      const info = await getModel();
+      setModelInfo(info);
+      setHealth((previous) =>
+        previous ? { ...previous, model: info.model, backend: info.backend } : previous,
+      );
+      dispatch({ type: "note", text: `Brain switched to ${info.model}.`, tone: "success" });
+    } catch (exc) {
+      if (exc instanceof ApiError && exc.status === 401) {
+        setPhase("login");
+        return;
+      }
+      dispatch({
+        type: "note",
+        text: exc instanceof Error ? exc.message : "Could not switch model.",
+        tone: "error",
+      });
+    }
+  }
+
+  async function handleApproval(
+    approvalId: string,
+    decision: "approve" | "deny" | "always",
+  ) {
+    try {
+      await resolveApproval(approvalId, decision);
+      dispatch({ type: "approval_resolved", approvalId, decision });
+    } catch (exc) {
+      if (exc instanceof ApiError && exc.status === 401) {
+        setPhase("login");
+        return;
+      }
+      dispatch({
+        type: "note",
+        text: exc instanceof Error ? exc.message : "Approval failed.",
+        tone: "error",
+      });
+    }
+  }
+
+  function handleToolResult(name: string, toolInput: string, result: string) {
+    dispatch({ type: "tool_result", name, input: toolInput, result });
+  }
+
+  async function submitRaw(raw: string) {
+    const text = raw.trim();
+    if (!text || session.running) return;
+    setInput("");
+    setSlashDismissed(false);
+    setSlashSelected(0);
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+    }
+    if (text.startsWith("/")) {
+      const name = text.split(/\s+/, 1)[0].toLowerCase();
+      if (name === "/new") {
+        newThread();
+        return;
+      }
+      if (name === "/clear") {
+        dispatch({ type: "reset" });
+        return;
+      }
+      if (name === "/help") {
+        dispatch({ type: "note", text: helpText(), tone: "system" });
+        return;
+      }
+      try {
+        const response = await runCommand(text);
+        dispatch({
+          type: "command",
+          text,
+          output: response.output || "(no output)",
+        });
+        if (name === "/voice") await speech.refreshHostVoice();
+        if (name === "/tools") await refreshTools();
+        await refreshThreads();
+      } catch (exc) {
+        if (exc instanceof ApiError && exc.status === 401) {
+          setPhase("login");
+          return;
+        }
+        dispatch({
+          type: "note",
+          text: exc instanceof Error ? exc.message : "Command failed.",
+          tone: "error",
+        });
+      }
+      return;
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    dispatch({ type: "start_run", text });
+    let finalText = "";
+    let completed = false;
+    const onEvent = (event: GridEvent) => {
+      dispatch({ type: "event", event });
+      if (event.type === "TEXT_MESSAGE_CONTENT") {
+        finalText += String(event.delta || "");
+      }
+      if (event.type === "RUN_FINISHED") completed = true;
+    };
+    try {
+      await streamAgent(
+        text,
+        activeThreadId,
+        newRunId(),
+        onEvent,
+        controller.signal,
+      );
+      if (!completed) {
+        dispatch({
+          type: "stop",
+          reason: "Connection closed before the run finished.",
+        });
+      }
+    } catch (exc) {
+      if (exc instanceof DOMException && exc.name === "AbortError") {
+        dispatch({ type: "stop", reason: "Run stopped." });
+      } else if (exc instanceof ApiError && exc.status === 401) {
+        dispatch({ type: "stop" });
+        setPhase("login");
+      } else {
+        dispatch({
+          type: "stop",
+          reason: exc instanceof Error ? exc.message : "Run failed.",
+        });
+      }
+    } finally {
+      abortRef.current = null;
+      if (completed && finalText && speech.settings.autoSpeak) {
+        void speech.speak(finalText);
+      }
+      await refreshThreads();
+    }
+  }
+
+  function stopRun() {
+    if (abortRef.current) {
+      abortRef.current.abort();
+    } else {
+      dispatch({ type: "stop", reason: "Run stopped." });
+    }
+  }
+
+  const palette = useMemo(
+    () => (slashDismissed ? null : buildSlashPalette(input)),
+    [input, slashDismissed],
+  );
+  const orbState = deriveOrbState(session, speech.speaking);
+  const approvals = pendingApprovals(session.items);
+  const activeThreadTitle =
+    threads.find((thread) => thread.id === activeThreadId)?.title || "New briefing";
+
+  function applySuggestion(index: number) {
+    if (!palette || !palette.entries[index]) return;
+    const entry = palette.entries[index];
+    setInput(entry.insertText);
+    setSlashSelected(0);
+    textareaRef.current?.focus();
+  }
+
+  function handleComposerKeyDown(
+    event: React.KeyboardEvent<HTMLTextAreaElement>,
+  ) {
+    if (palette && palette.entries.length) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setSlashSelected((value) => (value + 1) % palette.entries.length);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setSlashSelected((value) =>
+          (value - 1 + palette.entries.length) % palette.entries.length,
+        );
+        return;
+      }
+      if (event.key === "Tab") {
+        event.preventDefault();
+        applySuggestion(slashSelected);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSlashDismissed(true);
+        return;
+      }
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        const entry = palette.entries[Math.min(slashSelected, palette.entries.length - 1)];
+        const exact =
+          entry.executeText &&
+          input.trim().toLowerCase() === entry.executeText.toLowerCase();
+        if (exact && entry.executeText) {
+          void submitRaw(entry.executeText);
+        } else {
+          applySuggestion(slashSelected);
+        }
+        return;
+      }
+    }
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void submitRaw(input);
+    }
+  }
+
+  if (phase === "loading") {
+    return (
+      <div className="boot-screen">
+        <div className="login-grid" />
+        <div className="boot-core">
+          <div className="boot-ring" />
+          <img src="/grid-mark.svg" alt="" />
+        </div>
+        <span className="eyebrow">GRID // COMMAND DECK</span>
+        <h1>Establishing local link…</h1>
+        <p>Checking host health, memory and tool array.</p>
+      </div>
+    );
+  }
+
+  if (phase === "login" || phase === "offline") {
+    return (
+      <LoginScreen
+        onLogin={handleLogin}
+        error={phase === "offline" ? "" : loginError}
+        busy={loginBusy}
+        hostOffline={phase === "offline"}
+        onRetryHealth={() => void bootstrap()}
+      />
+    );
+  }
+
+  return (
+    <div className="app-backdrop">
+      <div className="bg-grid" />
+      <div className="bg-glow glow-a" />
+      <div className="bg-glow glow-b" />
+      <div className="app-shell">
+        {sidebarOpen ? (
+          <button
+            type="button"
+            className="mobile-backdrop"
+            onClick={() => setSidebarOpen(false)}
+            aria-label="Close menu"
+          />
+        ) : null}
+        <Sidebar
+          health={health}
+          modelInfo={modelInfo}
+          threads={threads}
+          activeThreadId={activeThreadId}
+          onNewThread={newThread}
+          onOpenThread={(id) => void openThread(id)}
+          onRefreshThreads={() => void refreshThreads()}
+          onModelChange={(model) => void handleModelChange(model)}
+          onLogout={() => void handleLogout()}
+          speech={speech}
+          onOpenVoice={() => setVoiceOpen(true)}
+          open={sidebarOpen}
+          onClose={() => setSidebarOpen(false)}
+        />
+
+        <main className="main-panel panel">
+          <header className="topbar">
+            <button
+              type="button"
+              className="icon-btn mobile-only"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open menu"
+            >
+              <Menu size={18} />
+            </button>
+            <div className="topbar-title">
+              <span className="eyebrow">THREAD // ACTIVE</span>
+              <strong>{activeThreadTitle}</strong>
+            </div>
+            <div className="topbar-right">
+              <span
+                className={`status-pill ${
+                  session.running ? "running" : session.errorFlag ? "error" : "ready"
+                }`}
+              >
+                <i />
+                {session.status}
+              </span>
+              {session.running ? (
+                <button type="button" className="ghost-btn stop-run" onClick={stopRun}>
+                  <Square size={12} /> Stop run
+                </button>
+              ) : null}
+            </div>
+          </header>
+
+          <OrbDeck
+            orbState={orbState}
+            status={session.status}
+            health={health}
+            modelInfo={modelInfo}
+            speech={speech}
+            onOpenVoice={() => setVoiceOpen(true)}
+            reducedMotion={reducedMotion}
+          />
+
+          <ChatStream
+            items={session.items}
+            speaking={speech.speaking}
+            speakingId={speech.speakingId}
+            onSpeak={(text, id) => void speech.speak(text, id)}
+            onStopSpeaking={speech.stop}
+            onApprove={(id) => handleApproval(id, "approve")}
+            onDeny={(id) => handleApproval(id, "deny")}
+            onAlways={(id) => handleApproval(id, "always")}
+          />
+
+          <div className="composer-area">
+            {palette ? (
+              <SlashPalette
+                palette={palette}
+                selected={Math.min(slashSelected, Math.max(0, palette.entries.length - 1))}
+                onSelect={setSlashSelected}
+                onApply={applySuggestion}
+              />
+            ) : null}
+            <div className="composer-shell">
+              <div className="composer-prompt-glyph">▸</div>
+              <textarea
+                ref={textareaRef}
+                className="composer-input"
+                rows={2}
+                placeholder={
+                  session.running
+                    ? "GRID is working…"
+                    : "Directive for GRID… type / for commands"
+                }
+                value={input}
+                onChange={(event) => {
+                  setInput(event.target.value);
+                  setSlashSelected(0);
+                  setSlashDismissed(false);
+                  const target = event.currentTarget;
+                  target.style.height = "auto";
+                  target.style.height = `${Math.min(180, target.scrollHeight)}px`;
+                }}
+                onKeyDown={handleComposerKeyDown}
+              />
+              <button
+                type="button"
+                className={`send-btn ${session.running ? "stop" : ""}`}
+                onClick={() => (session.running ? stopRun() : void submitRaw(input))}
+                aria-label={session.running ? "Stop run" : "Send directive"}
+                title={session.running ? "Stop run" : "Send directive"}
+              >
+                {session.running ? <Square size={16} /> : <Send size={17} />}
+              </button>
+            </div>
+            <div className="composer-meta">
+              <span>
+                <kbd>/</kbd> commands · <kbd>Shift</kbd>+<kbd>Enter</kbd> newline ·{" "}
+                <kbd>⌘K</kbd> new thread
+              </span>
+              <span className="composer-voice-hint">
+                <Volume2 size={12} /> {speech.effectiveLabel}
+              </span>
+            </div>
+            <ToolDock tools={tools} onResult={handleToolResult} />
+          </div>
+        </main>
+
+        <RightRail
+          state={session}
+          orbState={orbState}
+          approvals={approvals}
+          onApprove={(id) => handleApproval(id, "approve")}
+          onDeny={(id) => handleApproval(id, "deny")}
+          onAlways={(id) => handleApproval(id, "always")}
+        />
+
+        <VoiceModal open={voiceOpen} onClose={() => setVoiceOpen(false)} speech={speech} />
+      </div>
+    </div>
+  );
+}

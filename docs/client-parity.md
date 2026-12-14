@@ -1,12 +1,13 @@
 # Client parity contract
 
-GRID has three clients. They should not all become the same app.
+GRID has four clients. They should not all become the same app.
 
 | Client | Role | Target |
 |---|---|---|
 | Compose Desktop | Canonical desktop client | Full feature parity with the TUI |
 | Android | LAN companion | Chat, Life, DNA, approvals and notifications |
 | TUI | Reference implementation and fast testbed | Feature-complete terminal client |
+| Web Command Deck | Local browser client served by `grid_api.py` | Command Deck chat, tools, approvals and voice first; Life/DNA/workspace canvas next |
 
 ## Rules
 
@@ -82,6 +83,14 @@ Android explicitly does **not** get:
 - Theme editor
 - Shell/terminal controls
 
+### Web Command Deck
+
+- React + TypeScript + Vite; static bundle served same-origin by `grid_api.py`
+- Pairing-code login exchanged for an HttpOnly SameSite=Strict session cookie
+- Streaming chat, threads/replay, approvals, tool cards, artifacts, tool dock + quick runner, brain/model card, slash command palette
+- Browser speech synthesis default + host `/voice` mode + gender/voice/rate settings
+- Deliberate first-slice scope: Life, DNA, settings, memory browser and full spatial Workspace Canvas are next; microphone/STT is not included yet
+
 ## Delivery order
 
 1. ✅ Shared `GridUi` parser and tests
@@ -95,9 +104,10 @@ Android explicitly does **not** get:
 9. ✅ Subagents
 10. ✅ Browser automation
 11. ✅ Voice/TTS (local speech output; STT out of scope)
-12. Next: web client, media, iOS, cloud backends
-13. Last: standalone installer and auto-update
-14. Next: skill/plugin ecosystem and Discord
+12. ✅ Web Command Deck first slice (chat, tools, approvals, voice)
+13. Next: web Life/DNA/settings/Workspace Canvas + media, iOS, cloud backends
+14. Last: standalone installer and auto-update
+15. Next: skill/plugin ecosystem and Discord
 
 ## Definition of done
 

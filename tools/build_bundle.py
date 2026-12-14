@@ -43,6 +43,7 @@ DIRECTORIES = [
     "skill_library",
     "docs",
     "samples",
+    "web",
 ]
 
 

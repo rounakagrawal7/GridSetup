@@ -58,6 +58,14 @@ def _data_files():
 
     for entry in _tracked("config.example.json"):
         add(entry, "share/grid")
+    for entry in _tracked("web/dist"):
+        path = Path(entry)
+        destination = "share/grid"
+        if path.parent != Path("."):
+            destination = str(
+                Path("share/grid") / path.parent
+            ).replace("\\", "/")
+        add(entry, destination)
     return sorted(groups.items())
 
 

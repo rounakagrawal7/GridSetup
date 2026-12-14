@@ -2,6 +2,18 @@
 
 ## v3.2 - authorized reverse-engineering (in progress)
 
+- Web Command Deck: added `web/` (React + TypeScript + Vite) with a custom
+  Command Deck design system, Three.js/R3F orb, Motion transitions, bundled
+  local fonts, streaming chat, threads, approval cards, tool cards/artifacts,
+  tool dock + quick runner, model switching, slash palette, browser TTS and
+  host voice settings. `grid_api.py` now serves `web/dist` same-origin; pairing
+  codes exchange for HttpOnly SameSite=Strict session cookies (Bearer tokens
+  remain for native/API clients; cookie POSTs check Origin). Added
+  `POST /api/v1/web/session` and `/api/v1/web/logout`, skipped host auto-speak
+  for web runs to avoid double playback, and added CI Node 22 web build +
+  wheel/bundle packaging for the static bundle. Later slices: Life, DNA,
+  settings, memory and spatial Workspace Canvas.
+
 - Voice/TTS: added optional local speech output through built-in OS engines
   (Windows SAPI via PowerShell, macOS `say`, Linux `espeak-ng`/`espeak`) in
   `grid_core/voice.py`. Added `voice` tool and `/voice

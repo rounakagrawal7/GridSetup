@@ -49,7 +49,12 @@ chk.txt
 ctf_range/
 
 # Local APK builds for device testing
-dist/
+/dist/
+
+# Web client dev dependencies/build caches (web/dist ships as static assets)
+web/node_modules/
+web/.vite/
+node_modules/
 
 # Game world state
 game_state/

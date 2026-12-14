@@ -17,6 +17,7 @@ import difflib
 import hmac
 import hashlib
 import json
+import mimetypes
 import os
 import queue
 import re
@@ -66,6 +67,24 @@ PAIR_MAX_ATTEMPTS = 5
 DEFAULT_TOKEN_FILE = RUN_DIR / "api_token"
 DEFAULT_DNA_TOKEN_FILE = RUN_DIR / "dna_token"
 DEFAULT_THREAD_FILE = RUN_DIR / "api_threads.json"
+WEB_SESSION_COOKIE = "grid_web_session"
+DEFAULT_WEB_SESSION_TTL = 12 * 3600
+DEFAULT_WEB_DIST = HERE / "web" / "dist"
+
+
+def default_web_dist() -> Path:
+    candidates = [
+        DEFAULT_WEB_DIST,
+        Path(sys.prefix) / "share" / "grid" / "web" / "dist",
+        HERE / "share" / "grid" / "web" / "dist",
+    ]
+    for candidate in candidates:
+        try:
+            if candidate.is_dir():
+                return candidate
+        except OSError:
+            continue
+    return DEFAULT_WEB_DIST
 PROTOCOL_VERSION = "1.0"
 MAX_BODY_BYTES = 2_000_000
 MAX_REPORT_BYTES = 2_000_000
@@ -564,6 +583,31 @@ class GridAPIServer:
         self._thread = None
         self._approvals_lock = threading.Lock()
         self._approvals: Dict[str, Dict[str, Any]] = {}
+        web_cfg = (
+            (self.config.get("web") or {})
+            if isinstance(self.config, dict)
+            else {}
+        )
+        web_cfg = web_cfg if isinstance(web_cfg, dict) else {}
+        web_dist = (
+            os.environ.get("GRID_WEB_DIST")
+            or web_cfg.get("dist_dir")
+            or default_web_dist()
+        )
+        candidate_web = Path(os.path.expanduser(str(web_dist)))
+        if not candidate_web.is_absolute():
+            candidate_web = HERE / candidate_web
+        self.web_dist = candidate_web.resolve()
+        try:
+            ttl = int(
+                web_cfg.get("session_ttl_seconds", DEFAULT_WEB_SESSION_TTL)
+            )
+        except (TypeError, ValueError):
+            ttl = DEFAULT_WEB_SESSION_TTL
+        self.web_session_ttl = max(300, min(7 * 86400, ttl))
+        self.web_cookie_secure = bool(web_cfg.get("cookie_secure", False))
+        self._web_sessions: Dict[str, Dict[str, Any]] = {}
+        self._web_sessions_lock = threading.Lock()
         self._tool_always: set[str] = set()
         self._dna_asks: set = set()
         self._dna_ask_lock = threading.Lock()
@@ -622,6 +666,173 @@ class GridAPIServer:
             "protocol": PROTOCOL_VERSION,
             "message": "Paired with GRID",
         }
+
+    # -- web client session cookies -------------------------------------
+
+    def _cleanup_web_sessions_locked(self) -> None:
+        now = time.time()
+        for token, record in list(self._web_sessions.items()):
+            if float(record.get("expires_at") or 0) <= now:
+                self._web_sessions.pop(token, None)
+
+    def _create_web_session(self, client_ip: str = "") -> Tuple[str, int]:
+        token = secrets.token_urlsafe(32)
+        expires_in = int(self.web_session_ttl)
+        now = time.time()
+        with self._web_sessions_lock:
+            self._cleanup_web_sessions_locked()
+            self._web_sessions[token] = {
+                "created_at": now,
+                "expires_at": now + expires_in,
+                "client": client_ip,
+            }
+        return token, expires_in
+
+    def _web_session_remaining(self, token: str) -> int:
+        token = str(token or "").strip()
+        if not token:
+            return 0
+        with self._web_sessions_lock:
+            self._cleanup_web_sessions_locked()
+            record = self._web_sessions.get(token)
+            if not record:
+                return 0
+            return max(0, int(float(record["expires_at"]) - time.time()))
+
+    def _web_session_valid(self, token: str) -> bool:
+        return self._web_session_remaining(token) > 0
+
+    def _revoke_web_session(self, token: str) -> None:
+        token = str(token or "").strip()
+        if not token:
+            return
+        with self._web_sessions_lock:
+            self._web_sessions.pop(token, None)
+
+    def _web_login(
+        self, body: Dict[str, Any], client_ip: str
+    ) -> Tuple[int, Dict[str, Any], str, int]:
+        ok, error, status = self.pairing.validate(
+            str(body.get("code") or ""),
+            client_ip,
+        )
+        if not ok:
+            return status, {"ok": False, "error": error}, "", 0
+        token, expires_in = self._create_web_session(client_ip)
+        return (
+            200,
+            {
+                "ok": True,
+                "protocol": PROTOCOL_VERSION,
+                "expires_in": expires_in,
+                "message": "Signed in to GRID web",
+            },
+            token,
+            expires_in,
+        )
+
+    def _web_cookie(
+        self, token: str, max_age: int, secure: bool = False
+    ) -> str:
+        parts = [
+            f"{WEB_SESSION_COOKIE}={token}",
+            "Path=/",
+            "HttpOnly",
+            "SameSite=Strict",
+            f"Max-Age={max(0, int(max_age))}",
+        ]
+        if secure or self.web_cookie_secure:
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def _serve_web(self, handler: "BaseHTTPRequestHandler", raw_path: str) -> None:
+        if not self.web_dist.is_dir():
+            body = (
+                "<!doctype html><html><head><title>GRID web</title></head>"
+                "<body style='background:#050807;color:#d7ffe8;font-family:sans-serif;"
+                "padding:40px'><h1>GRID web client is not built</h1>"
+                "<p>Run <code>cd web &amp;&amp; npm install &amp;&amp; npm run build</code> "
+                "and reload this page.</p></body></html>"
+            ).encode("utf-8")
+            handler.send_response(503)
+            handler.send_header("Content-Type", "text/html; charset=utf-8")
+            handler.send_header("Content-Length", str(len(body)))
+            handler.send_header("Cache-Control", "no-store")
+            handler.end_headers()
+            try:
+                handler.wfile.write(body)
+            except OSError:
+                pass
+            return
+        parsed = urlparse(raw_path)
+        url_path = parsed.path or "/"
+        if url_path == "/app":
+            url_path = "/"
+        elif url_path.startswith("/app/"):
+            url_path = url_path[len("/app"):]
+        rel = unquote(url_path).lstrip("/")
+        base = self.web_dist.resolve()
+        target = (base / rel).resolve()
+        try:
+            target.relative_to(base)
+        except ValueError:
+            target = base / "index.html"
+        if not target.is_file():
+            if "." not in Path(rel).name:
+                target = base / "index.html"
+            else:
+                target = None
+        if target is None or not target.is_file():
+            handler.send_response(404)
+            handler.send_header("Content-Type", "text/plain; charset=utf-8")
+            handler.send_header("Content-Length", "9")
+            handler.end_headers()
+            try:
+                handler.wfile.write(b"not found")
+            except OSError:
+                pass
+            return
+        try:
+            data = target.read_bytes()
+        except OSError:
+            handler.send_response(404)
+            handler.end_headers()
+            return
+        rel_posix = target.relative_to(base).as_posix()
+        content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        if target.suffix == ".js":
+            content_type = "text/javascript; charset=utf-8"
+        elif target.suffix == ".css":
+            content_type = "text/css; charset=utf-8"
+        elif target.suffix == ".html":
+            content_type = "text/html; charset=utf-8"
+        elif target.suffix == ".svg":
+            content_type = "image/svg+xml"
+        elif target.suffix == ".woff2":
+            content_type = "font/woff2"
+        elif target.suffix == ".json":
+            content_type = "application/json; charset=utf-8"
+        handler.send_response(200)
+        handler.send_header("Content-Type", content_type)
+        handler.send_header("Content-Length", str(len(data)))
+        if rel_posix.startswith("assets/"):
+            handler.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        else:
+            handler.send_header("Cache-Control", "no-cache")
+        handler.send_header("X-Content-Type-Options", "nosniff")
+        handler.send_header("Referrer-Policy", "no-referrer")
+        if target.suffix == ".html":
+            handler.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
+                "media-src 'self' blob:; worker-src 'self' blob:",
+            )
+        handler.end_headers()
+        try:
+            handler.wfile.write(data)
+        except OSError:
+            pass
 
     def _dna_create(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
         try:
@@ -3535,7 +3746,14 @@ class GridAPIServer:
 
                 loader = getattr(self.runtime, "load_config", None)
                 voice_cfg = loader() if callable(loader) else {}
-                if voice_cfg:
+                client_header = ""
+                try:
+                    client_header = str(
+                        handler.headers.get("X-Grid-Client", "") or ""
+                    ).lower()
+                except Exception:
+                    client_header = ""
+                if voice_cfg and client_header != "web":
                     voice_auto_speak(display_text, voice_cfg)
             except Exception:
                 pass
@@ -3621,6 +3839,26 @@ class GridAPIServer:
         except OSError:
             pass
 
+    @staticmethod
+    def _json_with_cookie(
+        handler: "BaseHTTPRequestHandler",
+        code: int,
+        payload: Dict[str, Any],
+        set_cookie: str,
+    ) -> None:
+        raw = json.dumps(payload).encode("utf-8")
+        handler.send_response(code)
+        handler.send_header("Content-Type", "application/json; charset=utf-8")
+        handler.send_header("Content-Length", str(len(raw)))
+        handler.send_header("Cache-Control", "no-store")
+        if set_cookie:
+            handler.send_header("Set-Cookie", set_cookie)
+        handler.end_headers()
+        try:
+            handler.wfile.write(raw)
+        except OSError:
+            pass
+
     def _handler(self):
         server = self
 
@@ -3631,7 +3869,18 @@ class GridAPIServer:
             def log_message(self, *_args):
                 return
 
-            def _authorized(self, allow_dna: bool = False) -> bool:
+            def _cookie_value(self, name: str) -> str:
+                header = self.headers.get("Cookie", "") or ""
+                for part in header.split(";"):
+                    key, sep, value = part.strip().partition("=")
+                    if sep and key.strip() == name:
+                        return value.strip()
+                return ""
+
+            def _web_session_token(self) -> str:
+                return self._cookie_value(WEB_SESSION_COOKIE)
+
+            def _bearer_valid(self, allow_dna: bool = False) -> bool:
                 header = self.headers.get("Authorization", "")
                 if not header.startswith("Bearer "):
                     return False
@@ -3643,6 +3892,29 @@ class GridAPIServer:
                     and server.dna_token
                     and hmac.compare_digest(token, server.dna_token)
                 )
+
+            def _authorized(self, allow_dna: bool = False) -> bool:
+                if self._bearer_valid(allow_dna=allow_dna):
+                    return True
+                return server._web_session_valid(self._web_session_token())
+
+            def _origin_ok(self) -> bool:
+                origin = self.headers.get("Origin", "") or ""
+                if not origin:
+                    return True
+                try:
+                    parsed = urlparse(origin)
+                except Exception:
+                    return False
+                if parsed.scheme not in ("http", "https"):
+                    return False
+                host = (self.headers.get("Host", "") or "").strip().lower()
+                if parsed.netloc.lower() == host:
+                    return True
+                loopback = {"localhost", "127.0.0.1", "::1", "[::1]"}
+                origin_host = (parsed.hostname or "").lower()
+                host_name = host.split(":", 1)[0]
+                return origin_host in loopback and host_name in loopback
 
             def _read_json(self) -> Dict[str, Any]:
                 try:
@@ -3658,7 +3930,11 @@ class GridAPIServer:
                 return payload if isinstance(payload, dict) else {}
 
             def do_GET(self):
-                path = urlparse(self.path).path.rstrip("/")
+                raw_path = urlparse(self.path).path
+                if not raw_path.startswith("/api/"):
+                    server._serve_web(self, raw_path)
+                    return
+                path = raw_path.rstrip("/")
                 allow_dna = path == "/api/v1/dna" or path.startswith("/api/v1/dna/")
                 if not self._authorized(allow_dna=allow_dna):
                     server._json(self, 401, {"ok": False, "error": "unauthorized"})
@@ -3823,8 +4099,36 @@ class GridAPIServer:
                     code, payload = server._pair_device(body, self.client_address[0])
                     server._json(self, code, payload)
                     return
+                if path == "/api/v1/web/session":
+                    body = self._read_json()
+                    code, payload, token, expires_in = server._web_login(
+                        body, self.client_address[0]
+                    )
+                    cookie = (
+                        server._web_cookie(token, expires_in)
+                        if token
+                        else ""
+                    )
+                    server._json_with_cookie(self, code, payload, cookie)
+                    return
+                if path == "/api/v1/web/logout":
+                    token = self._web_session_token()
+                    if token:
+                        server._revoke_web_session(token)
+                    server._json_with_cookie(
+                        self,
+                        200,
+                        {"ok": True, "message": "Signed out of GRID web"},
+                        server._web_cookie("", 0),
+                    )
+                    return
                 if not self._authorized(allow_dna=path.startswith("/api/v1/dna/")):
+                    self._read_json()
                     server._json(self, 401, {"ok": False, "error": "unauthorized"})
+                    return
+                if not self._bearer_valid() and not self._origin_ok():
+                    self._read_json()
+                    server._json(self, 403, {"ok": False, "error": "origin not allowed"})
                     return
                 if path == "/api/v1/dna/rooms":
                     code, payload = server._dna_create(self._read_json())

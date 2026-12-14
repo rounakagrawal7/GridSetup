@@ -20,6 +20,7 @@ class BundleTests(unittest.TestCase):
                 (stage / "skills" / "slugify.py").is_file()
             )
             self.assertTrue((stage / "START_HERE.txt").is_file())
+            self.assertTrue((stage / "web" / "dist" / "index.html").is_file())
             self.assertFalse((stage / "config.json").exists())
             self.assertFalse((stage / "refs").exists())
             self.assertFalse((stage / "run").exists())
