@@ -8,7 +8,10 @@ import {
 } from "react";
 import {
   BrainCircuit,
+  Maximize2,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Send,
   Square,
   Volume2,
@@ -47,6 +50,7 @@ import type {
 } from "./types";
 import { ChatStream } from "./components/ChatStream";
 import { AmbientBackground } from "./components/AmbientBackground";
+import { CoreFocus } from "./components/CoreFocus";
 import { LoginScreen } from "./components/LoginScreen";
 import { OrbDeck } from "./components/OrbDeck";
 import { RightRail } from "./components/RightRail";
@@ -58,6 +62,7 @@ import { VoiceModal } from "./components/VoiceModal";
 type Phase = "loading" | "login" | "ready" | "offline";
 
 const THREAD_STORAGE_KEY = "grid.web.activeThread";
+const CHROME_STORAGE_KEY = "grid.web.chromeHidden";
 
 function readStoredThread(): string {
   try {
@@ -70,6 +75,22 @@ function readStoredThread(): string {
 function storeActiveThread(id: string): void {
   try {
     localStorage.setItem(THREAD_STORAGE_KEY, id);
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function readChromeHidden(): boolean {
+  try {
+    return localStorage.getItem(CHROME_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function storeChromeHidden(hidden: boolean): void {
+  try {
+    localStorage.setItem(CHROME_STORAGE_KEY, hidden ? "1" : "0");
   } catch {
     // ignore storage failures
   }
@@ -88,6 +109,8 @@ export default function App() {
   const [slashSelected, setSlashSelected] = useState(0);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [coreFocus, setCoreFocus] = useState(false);
+  const [chromeHidden, setChromeHidden] = useState(readChromeHidden);
   const [loginError, setLoginError] = useState("");
   const [loginBusy, setLoginBusy] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -175,8 +198,13 @@ export default function App() {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
+      if (phase !== "ready") return;
+      if (event.key === "Escape" && coreFocus && !voiceOpen) {
+        event.preventDefault();
+        setCoreFocus(false);
+        return;
+      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        if (phase !== "ready") return;
         event.preventDefault();
         abortRef.current?.abort();
         dispatch({ type: "reset" });
@@ -185,11 +213,31 @@ export default function App() {
         storeActiveThread(id);
         setInput("");
         setSidebarOpen(false);
+        setCoreFocus(false);
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const typing =
+        target !== null &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (
+        !typing &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "f"
+      ) {
+        event.preventDefault();
+        setSidebarOpen(false);
+        setCoreFocus((value) => !value);
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [phase]);
+  }, [phase, coreFocus, voiceOpen]);
 
   async function handleLogin(code: string) {
     setLoginBusy(true);
@@ -218,7 +266,23 @@ export default function App() {
     setTools([]);
     setThreads([]);
     setVoiceOpen(false);
+    setCoreFocus(false);
+    setSidebarOpen(false);
     setPhase("login");
+  }
+
+  function toggleChromeHidden() {
+    setSidebarOpen(false);
+    setChromeHidden((value) => {
+      const next = !value;
+      storeChromeHidden(next);
+      return next;
+    });
+  }
+
+  function openCoreFocus() {
+    setSidebarOpen(false);
+    setCoreFocus(true);
   }
 
   function newThread() {
@@ -505,7 +569,7 @@ export default function App() {
       <div className="bg-aurora aurora-c" />
       <div className="bg-grid" />
       <div className="bg-horizon" />
-      <div className="app-shell">
+      <div className={`app-shell ${chromeHidden ? "chrome-hidden" : ""}`}>
         {sidebarOpen ? (
           <button
             type="button"
@@ -534,7 +598,7 @@ export default function App() {
           <header className="topbar">
             <button
               type="button"
-              className="icon-btn mobile-only"
+              className="icon-btn mobile-only menu-trigger"
               onClick={() => setSidebarOpen(true)}
               aria-label="Open menu"
             >
@@ -558,6 +622,25 @@ export default function App() {
                   <Square size={12} /> Stop run
                 </button>
               ) : null}
+              <button
+                type="button"
+                className={`icon-btn topbar-toggle ${chromeHidden ? "active" : ""}`}
+                onClick={toggleChromeHidden}
+                title={chromeHidden ? "Show sidebars" : "Hide sidebars"}
+                aria-label={chromeHidden ? "Show sidebars" : "Hide sidebars"}
+                aria-pressed={chromeHidden}
+              >
+                {chromeHidden ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+              </button>
+              <button
+                type="button"
+                className="ghost-btn core-launch-btn"
+                onClick={openCoreFocus}
+                title="Fullscreen core (F)"
+              >
+                <Maximize2 size={13} />
+                <span>Core</span>
+              </button>
             </div>
           </header>
 
@@ -568,6 +651,7 @@ export default function App() {
             modelInfo={modelInfo}
             speech={speech}
             onOpenVoice={() => setVoiceOpen(true)}
+            onExpand={openCoreFocus}
             reducedMotion={reducedMotion}
             toolCount={tools.length}
           />
@@ -628,7 +712,7 @@ export default function App() {
             <div className="composer-meta">
               <span>
                 <kbd>/</kbd> commands · <kbd>Shift</kbd>+<kbd>Enter</kbd> newline ·{" "}
-                <kbd>⌘K</kbd> new thread
+                <kbd>⌘K</kbd> new thread · <kbd>F</kbd> core
               </span>
               <span className="composer-voice-hint">
                 <Volume2 size={12} /> {speech.effectiveLabel}
@@ -647,8 +731,21 @@ export default function App() {
           onAlways={(id) => handleApproval(id, "always")}
         />
 
-        <VoiceModal open={voiceOpen} onClose={() => setVoiceOpen(false)} speech={speech} />
       </div>
+
+      <CoreFocus
+        open={coreFocus}
+        orbState={orbState}
+        status={session.status}
+        health={health}
+        modelInfo={modelInfo}
+        speech={speech}
+        onOpenVoice={() => setVoiceOpen(true)}
+        onExit={() => setCoreFocus(false)}
+        reducedMotion={reducedMotion}
+        toolCount={tools.length}
+      />
+      <VoiceModal open={voiceOpen} onClose={() => setVoiceOpen(false)} speech={speech} />
     </div>
   );
 }

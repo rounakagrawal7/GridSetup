@@ -9,6 +9,7 @@ import "@fontsource/jetbrains-mono/latin-500.css";
 import App from "./App";
 import "./styles.css";
 import "./deck.css";
+import "./focus.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

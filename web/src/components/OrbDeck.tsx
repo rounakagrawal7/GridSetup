@@ -3,6 +3,7 @@ import {
   AudioLines,
   BrainCircuit,
   Cpu,
+  Maximize2,
   Radio,
   Settings2,
   Square,
@@ -10,40 +11,8 @@ import {
 } from "lucide-react";
 import type { HealthInfo, ModelInfo, OrbState } from "../types";
 import type { SpeechController } from "../speech";
+import { STATE_COPY } from "../orbCopy";
 import { OrbCore } from "./OrbCore";
-
-const STATE_COPY: Record<OrbState, { eyebrow: string; title: string; sub: string }> = {
-  idle: {
-    eyebrow: "STANDBY // CHANNEL OPEN",
-    title: "Command deck online.",
-    sub: "Local-first agent core ready. Awaiting your next directive.",
-  },
-  thinking: {
-    eyebrow: "COGNITION // ACTIVE",
-    title: "Reasoning through the request.",
-    sub: "Routing context, tools and memory into a response.",
-  },
-  tool: {
-    eyebrow: "TOOL ARRAY // EXECUTING",
-    title: "Running the tool chain.",
-    sub: "Live telemetry is streaming into the mission feed.",
-  },
-  approval: {
-    eyebrow: "SECURITY GATE // HOLD",
-    title: "Approval requested.",
-    sub: "A sensitive action is waiting for your decision.",
-  },
-  speaking: {
-    eyebrow: "VOICE HALO // OUTPUT",
-    title: "Reading the briefing aloud.",
-    sub: "Audio is playing on the selected voice channel.",
-  },
-  error: {
-    eyebrow: "FAULT // LINK DEGRADED",
-    title: "Something interrupted the run.",
-    sub: "Check the log below and retry when ready.",
-  },
-};
 
 export function OrbDeck({
   orbState,
@@ -52,6 +21,7 @@ export function OrbDeck({
   modelInfo,
   speech,
   onOpenVoice,
+  onExpand,
   reducedMotion,
   toolCount,
 }: {
@@ -61,6 +31,7 @@ export function OrbDeck({
   modelInfo: ModelInfo | null;
   speech: SpeechController;
   onOpenVoice: () => void;
+  onExpand: () => void;
   reducedMotion: boolean;
   toolCount?: number;
 }) {
@@ -72,18 +43,27 @@ export function OrbDeck({
   return (
     <section className={`orb-deck state-${orbState}`}>
       <div className="orb-deck-scan" />
-      <div className="orb-wrap">
+      <button
+        type="button"
+        className="orb-wrap"
+        onClick={onExpand}
+        title="Open fullscreen core (F)"
+        aria-label="Open fullscreen GRID core"
+      >
         <OrbCore state={orbState} reducedMotion={reducedMotion} />
         <span className="orb-hud-tag tag-a">
           <Cpu size={10} /> {isLocal ? "LOCAL CORE" : "CLOUD CORE"}
         </span>
         <span className="orb-hud-tag tag-b">{toolCount ?? 0} TOOLS</span>
         <span className="orb-hud-tag tag-c">{health?.threads ?? 0} THREADS</span>
+        <span className="orb-expand-chip" aria-hidden="true">
+          <Maximize2 size={10} /> FULL
+        </span>
         <div className="orb-readout">
           <span className="orb-readout-dot" />
           CORE {orbState.toUpperCase()}
         </div>
-      </div>
+      </button>
       <motion.div
         className="orb-copy"
         key={orbState}

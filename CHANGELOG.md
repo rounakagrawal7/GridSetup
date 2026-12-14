@@ -6,8 +6,13 @@
   cinematic Command Deck design system: animated particle/constellation
   backdrop, aurora blooms, perspective horizon grid, HUD-panel glass, hero
   Three.js/R3F plasma reactor orb with orbit rings and state palettes, and a
-  split-screen orbital login experience. Includes Motion transitions, bundled
-  local fonts, streaming chat, threads, approval cards, tool cards/artifacts,
+  split-screen orbital login experience. Fullscreen **Core** mode (`F`, topbar
+  Core button, or clicking the orb) hides all panels and scales the reactor to
+  the viewport with pointer-steered parallax, animated orbit rings, moons, dust
+  particles, fan rays, HUD telemetry and voice controls (`Esc` exits); the
+  topbar sidebar toggle hides/restores both side panels and persists locally.
+  Includes Motion transitions, bundled local fonts, streaming chat, threads,
+  approval cards, tool cards/artifacts,
   tool dock + quick runner, model switching, slash palette, browser TTS and
   host voice settings. `grid_api.py` now serves `web/dist` same-origin; pairing
   codes exchange for HttpOnly SameSite=Strict session cookies (Bearer tokens
