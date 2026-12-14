@@ -39,6 +39,7 @@ GRID has three clients. They should not all become the same app.
 | Memory provenance / tombstones | Yes (API/TUI) | Planned | Planned |
 | Semantic memory recall | Yes (hybrid) | Planned | Planned |
 | Subagents | Tool + `/subagents` | Tool card + `/subagents` | Tool card + `/subagents` (no dedicated panel) |
+| Browser automation | Tool + `/browser` | Tool/artifact cards + `/browser` | Tool/artifact cards + `/browser` |
 | Attachments | Partial | Yes | Yes |
 | Notifications | No | Native OS | WorkManager + foreground |
 
@@ -91,9 +92,10 @@ Android explicitly does **not** get:
 7. ✅ Safe-by-default security, egress for OSINT/REA, policy panels
 8. ✅ Memory provenance, tombstones and hybrid semantic recall
 9. ✅ Subagents
-10. Next: browser automation, voice/TTS, web client, media, iOS, cloud backends
-11. Last: standalone installer and auto-update
-12. Next: skill/plugin ecosystem and Discord
+10. ✅ Browser automation
+11. Next: voice/TTS, web client, media, iOS, cloud backends
+12. Last: standalone installer and auto-update
+13. Next: skill/plugin ecosystem and Discord
 
 ## Definition of done
 

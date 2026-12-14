@@ -2,6 +2,15 @@
 
 ## v3.2 - authorized reverse-engineering (in progress)
 
+- Browser automation: added the optional Playwright-backed `browser` tool
+  (`grid_core/browser.py`) with a persistent worker-thread session, system
+  Chrome/Edge auto-detection, egress enforcement for navigations and every
+  HTTP(S) subresource, role/scoped read/write permission handling, tab
+  management, text/html/links extraction, click/fill/select/press/wait,
+  screenshot/PDF artifacts and `GET /api/v1/browser`. Added `/browser ...`
+  with full subcommand autocomplete on the CLI, TUI, desktop and Android.
+  Covered by offline unit tests plus a live Playwright + Chrome smoke test.
+
 - Subagents: added the `subagent` tool with bounded isolated workers
   (`researcher`, `coder`, `reviewer`, `planner`, `general`), role-scoped tool
   allowlists, depth/turn/time/concurrency limits, DuckDB `subagent_runs`

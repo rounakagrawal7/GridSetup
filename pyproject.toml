@@ -19,6 +19,9 @@ dependencies = [
     "ollama>=0.4",
 ]
 
+[project.optional-dependencies]
+browser = ["playwright>=1.40"]
+
 [project.scripts]
 grid = "grid_tui:main"
 grid-tui = "grid_tui:main"

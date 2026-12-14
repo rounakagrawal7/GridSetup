@@ -32,7 +32,7 @@ LOCAL_WRITE: Set[str] = {
 }
 
 EXTERNAL: Set[str] = {
-    "email_send", "gcal", "ghostcam", "gsheet", "http_request", "mcp_call",
+    "browser", "email_send", "gcal", "ghostcam", "gsheet", "http_request", "mcp_call",
     "sherlock_scan",
     "nc_banner_grab", "nc_connect", "nc_scan", "nc_transfer", "nmap_scan",
     "pb_sync", "pb_upload", "social", "telegram_send",
@@ -113,6 +113,22 @@ SOCIAL_READ_COMMANDS = {
     "search", "profile", "submolts", "agents", "persona", "status",
 }
 
+BROWSER_READ_COMMANDS = {
+    "help", "status", "install", "tabs", "info", "title", "url", "text",
+    "html", "links", "screenshot", "pdf", "close",
+}
+
+
+def browser_is_read_only(tool_input: str) -> bool:
+    """Page inspection and local artifact capture do not send new data."""
+    text = str(tool_input or "").strip()
+    if not text:
+        return True
+    action = text.split(maxsplit=1)[0].lower()
+    if action in ("goto", "navigate"):
+        return False
+    return action in BROWSER_READ_COMMANDS
+
 
 def social_is_read_only(tool_input: str) -> bool:
     """Social reads (history/feed/search/post lookup) should not need approval."""
@@ -177,6 +193,8 @@ class PermissionPolicy:
 
         risk = classify_tool(name)
         if name == "social" and social_is_read_only(tool_input):
+            risk = "read"
+        if name == "browser" and browser_is_read_only(tool_input):
             risk = "read"
         if risk == "read":
             return True, "read-only"

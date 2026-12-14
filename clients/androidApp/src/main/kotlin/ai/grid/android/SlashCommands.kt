@@ -30,7 +30,7 @@ internal data class SlashPalette(
 
 /** Commands handled by POST /api/v1/command on the host. */
 internal val SERVER_COMMANDS = setOf(
-    "/memory", "/security", "/subagents", "/life", "/rea", "/plan", "/ref", "/jobs", "/persona", "/social",
+    "/memory", "/security", "/subagents", "/browser", "/life", "/rea", "/plan", "/ref", "/jobs", "/persona", "/social",
     "/pb", "/export", "/save", "/comms", "/ctf", "/game", "/gcal", "/gsheet",
     "/model", "/tools", "/pair",
 )
@@ -92,6 +92,34 @@ internal val APP_COMMANDS = listOf(
             SlashSubcommand("roles", "List subagent roles and tools"),
             SlashSubcommand("history", "Recent subagent runs"),
             SlashSubcommand("run", "Run a subagent: <role> | <task>", "run "),
+        ),
+    ),
+    SlashCommand(
+        "/browser",
+        "Headless browser: open, text, click, fill, screenshot",
+        subcommands = listOf(
+            SlashSubcommand("status", "Check Playwright, browser and session state"),
+            SlashSubcommand("install", "Show install instructions"),
+            SlashSubcommand("open", "Open a URL: <url>", "open "),
+            SlashSubcommand("newtab", "Open a new tab: [url]", "newtab "),
+            SlashSubcommand("tabs", "List open tabs"),
+            SlashSubcommand("tab", "Switch to tab number: <n>", "tab "),
+            SlashSubcommand("closetab", "Close a tab: [n]", "closetab "),
+            SlashSubcommand("close", "Close the browser session"),
+            SlashSubcommand("back", "Go back in history"),
+            SlashSubcommand("forward", "Go forward in history"),
+            SlashSubcommand("reload", "Reload the current page"),
+            SlashSubcommand("info", "Show URL, title and tab count"),
+            SlashSubcommand("text", "Extract visible text: [selector]", "text "),
+            SlashSubcommand("html", "Extract HTML: [selector]", "html "),
+            SlashSubcommand("links", "List links: [selector]", "links "),
+            SlashSubcommand("click", "Click an element: <selector>", "click "),
+            SlashSubcommand("fill", "Fill an input: <selector> | <value>", "fill "),
+            SlashSubcommand("select", "Select an option: <selector> | <value>", "select "),
+            SlashSubcommand("press", "Press a key: <key>", "press "),
+            SlashSubcommand("wait", "Wait ms or visible selector: <ms|selector>", "wait "),
+            SlashSubcommand("screenshot", "Capture a screenshot: [path]", "screenshot "),
+            SlashSubcommand("pdf", "Save the page as PDF: [path]", "pdf "),
         ),
     ),
     SlashCommand(

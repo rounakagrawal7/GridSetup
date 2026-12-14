@@ -1074,6 +1074,60 @@ class APITestCase(unittest.TestCase):
         finally:
             db.close()
 
+    def test_browser_endpoint_and_command(self):
+        config = {
+            "browser": {"timeout_seconds": 12},
+            "security": {
+                "network": {
+                    "mode": "allowlist",
+                    "allow": ["localhost"],
+                    "deny": [],
+                    "allow_loopback": True,
+                    "allow_private": True,
+                }
+            },
+        }
+        with mock.patch.object(grid_agent, "load_config", return_value=config):
+            info = requests.get(
+                f"{self.base}/browser", headers=self.headers, timeout=5
+            ).json()
+            self.assertTrue(info["ok"])
+            self.assertTrue(info["enabled"])
+            self.assertEqual(info["policy"]["timeout_seconds"], 12)
+            self.assertIn("playwright_installed", info)
+            self.assertIn("system_browser", info)
+            self.assertFalse(info["session_active"])
+
+            install = requests.post(
+                f"{self.base}/command",
+                json={"command": "/browser install"},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(install.status_code, 200)
+            self.assertIn("pip install playwright", install.json()["output"])
+
+            blocked = requests.post(
+                f"{self.base}/command",
+                json={"command": "/browser open https://example.com"},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(blocked.status_code, 200)
+            self.assertIn(
+                "Blocked by security.network",
+                blocked.json()["output"],
+            )
+
+            approval = requests.post(
+                f"{self.base}/tools/run",
+                json={"name": "browser", "input": "open https://example.com"},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(approval.status_code, 409)
+            self.assertTrue(approval.json()["approval_required"])
+
     def test_tools_info_includes_input_description(self):
         saved = Tools.registry.get("api_echo")
         Tools.registry["api_echo"] = {

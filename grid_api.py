@@ -2399,6 +2399,16 @@ class GridAPIServer:
             "counts": counts,
         }
 
+    def _browser_info(self) -> Dict[str, Any]:
+        from grid_core.browser import browser_status_dict, get_browser_manager
+
+        loader = getattr(self.runtime, "load_config", None)
+        cfg = loader() if callable(loader) else {}
+        return {
+            "ok": True,
+            **browser_status_dict(cfg, get_browser_manager()),
+        }
+
     def _memory_info(self) -> Dict[str, Any]:
         tools = getattr(self.runtime, "Tools", None)
         recaller = getattr(tools, "recaller", None) if tools is not None else None
@@ -2560,6 +2570,11 @@ class GridAPIServer:
             from grid_core.subagents import subagent_input_risk
 
             risk = subagent_input_risk(tool_input)
+        if name == "browser":
+            from grid_permissions import browser_is_read_only
+
+            if browser_is_read_only(tool_input):
+                risk = "read"
         if risk != "read" and not bool(body.get("approve")):
             return 409, {
                 "ok": False,
@@ -2820,6 +2835,21 @@ class GridAPIServer:
             args, tools=tools, config=cfg, backend=backend
         )
 
+    def _cmd_browser(self, args: str) -> str:
+        from grid_core.browser import browser_command
+
+        loader = getattr(self.runtime, "load_config", None)
+        cfg = loader() if callable(loader) else {}
+        tools = getattr(self.runtime, "Tools", None)
+        workspace = str(
+            getattr(tools, "workspace", "") if tools is not None else ""
+        )
+        return browser_command(
+            args or "status",
+            config=cfg,
+            workspace=workspace,
+        )
+
     def _cmd_rea(self, args: str) -> str:
         from grid_rea import authorize_host, list_allowlist, revoke_host
 
@@ -3072,6 +3102,7 @@ class GridAPIServer:
             "  /rea authorized <url> = authorized passive teardown\n"
             "  /memory ...        = recall, add, profile, backfill\n"
             "  /subagents ...     = status, roles, history, run\n"
+            "  /browser ...       = status, open, text, click, fill, screenshot\n"
             "  /life ...          = status, goals, commitments, tick\n"
             "  /plan              = toggle planner mode\n"
             "  /ref <id>          = read an offloaded tool output\n"
@@ -3100,6 +3131,7 @@ class GridAPIServer:
             "/memory": self._cmd_memory,
             "/security": self._cmd_security,
             "/subagents": self._cmd_subagents,
+            "/browser": self._cmd_browser,
             "/life": self._cmd_life,
             "/rea": self._cmd_rea,
             "/plan": self._cmd_plan,
@@ -3684,6 +3716,8 @@ class GridAPIServer:
                     server._json(self, 200, server._security_info())
                 elif path == "/api/v1/subagents":
                     server._json(self, 200, server._subagents_info())
+                elif path == "/api/v1/browser":
+                    server._json(self, 200, server._browser_info())
                 elif path == "/api/v1/memory":
                     server._json(self, 200, server._memory_info())
                 elif path == "/api/v1/memory/search":

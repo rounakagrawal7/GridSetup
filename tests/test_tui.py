@@ -910,6 +910,18 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
         await self.pilot.pause()
         completion = static_text(self.app.query_one("#completion"))
         self.assertIn("/subagents roles", completion)
+        from grid_core.browser import BROWSER_COMMANDS
+
+        composer.value = "/browser "
+        await self.pilot.pause()
+        completion = static_text(self.app.query_one("#completion"))
+        for expected in BROWSER_COMMANDS:
+            self.assertIn(f"/browser {expected}", completion)
+        composer.value = "/browser scre"
+        await self.pilot.pause()
+        completion = static_text(self.app.query_one("#completion"))
+        self.assertIn("/browser screenshot", completion)
+        self.assertNotIn("/browser fill", completion)
 
     async def test_turn_is_persisted(self):
         class FakeMemory:

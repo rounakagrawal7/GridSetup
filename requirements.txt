@@ -49,3 +49,8 @@ openpyxl>=3.1
 opencv-contrib-python>=5.0
 pillow>=10.0
 pytesseract>=0.3
+
+# Browser automation (optional)
+# Install: pip install playwright && python -m playwright install chromium
+# (System Chrome/Edge can be used instead of downloading Chromium.)
+# playwright>=1.40

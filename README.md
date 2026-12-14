@@ -4,9 +4,9 @@
 
 ### General Reconnaissance & Intelligence Dashboard
 
-*Local-first AI agent with **GRID Life** — a persistent agent with goals, a diary and a heartbeat — plus human-approved DNA skill evolution, an 87-tool reconnaissance stack, a four-tab terminal workspace, and Compose Desktop/Android clients.*
+*Local-first AI agent with **GRID Life** — a persistent agent with goals, a diary and a heartbeat — plus human-approved DNA skill evolution, an 88-tool reconnaissance stack, a four-tab terminal workspace, and Compose Desktop/Android clients.*
 
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/) [![Tools](https://img.shields.io/badge/87%20Tools-Recon%2FRadio%2FSAT%2FIoT-orange.svg)](README.md) [![TUI](https://img.shields.io/badge/TUI-Terminal%20Workspace-4B8BBE.svg)](#install-and-run-the-tui) [![Desktop + Android](https://img.shields.io/badge/Desktop%20%2B%20Android-Compose%20Multiplatform-7F52FF.svg)](clients/) [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00FF88.svg)](docs/ADR-0002-kmp-agent-ui.md) [![Local-First](https://img.shields.io/badge/Local--First-Optional%20Sync-green.svg)](README.md) [![User Manual](https://img.shields.io/badge/User%20Manual-GRID_Tools_Test_Guide-blueviolet.svg)](GRID_Tools_Test_Guide.docx)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/) [![Tools](https://img.shields.io/badge/88%20Tools-Recon%2FRadio%2FSAT%2FIoT-orange.svg)](README.md) [![TUI](https://img.shields.io/badge/TUI-Terminal%20Workspace-4B8BBE.svg)](#install-and-run-the-tui) [![Desktop + Android](https://img.shields.io/badge/Desktop%20%2B%20Android-Compose%20Multiplatform-7F52FF.svg)](clients/) [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00FF88.svg)](docs/ADR-0002-kmp-agent-ui.md) [![Local-First](https://img.shields.io/badge/Local--First-Optional%20Sync-green.svg)](README.md) [![User Manual](https://img.shields.io/badge/User%20Manual-GRID_Tools_Test_Guide-blueviolet.svg)](GRID_Tools_Test_Guide.docx)
 
 </div>
 
@@ -52,6 +52,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 - **One tab-aware composer**: Chat, Life, DNA and Tools share a single input. On DNA, plain text posts to the room, `@grid` asks GRID to reply and `@opencode` wakes OpenCode; typing on another tab can no longer leak into Chat.
 - **Full local command parity**: classic slash commands, `/apikey`, provider/model switching, memory, skills and DNA forms all work without `--api`. `/host start` serves desktop/Android from inside the TUI, with a shared run lock.
 - **Investigation follow-ups**: “search again” and “this topic” resolve against recent conversation instead of being searched literally; recent results are cached, and “what have you searched?” lists the session's queries. News questions use `web_search`; OSINT is reserved for concrete domains, IPs, emails, phones and usernames.
+- **Browser automation**: optional Playwright-backed `browser` tool uses system Chrome/Edge when present, keeps a persistent session in a dedicated worker thread and exposes `open`, `text`, `html`, `links`, `click`, `fill`, `select`, `press`, `wait`, tabs, `screenshot` and `pdf`. Every top-level and subresource request follows `security.network`; blocked requests abort and are reported. `screenshot`/`pdf` emit artifacts for desktop/Android cards. `/browser ...` works across the TUI, desktop and Android.
 - **Subagents**: the `subagent` tool spawns bounded isolated workers (`researcher`, `coder`, `reviewer`, `planner`, `general`) with fresh context, role-scoped tools, depth/turn/time/concurrency limits and DuckDB run history. `/subagents status|roles|history|run <role> | <task>` works across the TUI, desktop and Android.
 - **Tool results in chat**: if the final answer omits a substantial OSINT/search/document result, the TUI adds a compact preview in chat and points to the activity rail for the full output.
 - **Searchable refs**: large tool outputs are indexed locally with SQLite FTS5. `ref_search`/`/ref search` returns matching ref IDs and snippets, and `ref_read` pulls the full result back without loading everything into the conversation.
@@ -74,14 +75,14 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 - **Provider switching** in the sidebar: Ollama, LM Studio, OpenRouter, OpenAI.
 - **Thread history and replay**, including persisted tool cards; click a thread while a run is streaming to stop and reload it.
 - **Server-driven UI** (`grid_ui.py`): tool results and REA findings render as native cards, tables, key/value grids, charts and artifacts with a plain-text fallback.
-- **Slash subcommands** for `/social`, `/ctf`, `/rea`, `/satellite`, `/radio`, `/micro`, `/osint`, `/gcal`, `/gsheet`, `/jobs`, `/life`, `/dna`, `/memory`, `/security`, `/subagents`, `/persona` and `/pb`.
+- **Slash subcommands** for `/social`, `/ctf`, `/rea`, `/satellite`, `/radio`, `/micro`, `/osint`, `/gcal`, `/gsheet`, `/jobs`, `/life`, `/dna`, `/memory`, `/security`, `/subagents`, `/browser`, `/persona` and `/pb`.
 - **PocketBase** is now available from `--api` mode as an optional mirror; **DuckDB** remains the primary memory/analytics store.
 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **437 tests**. Shared Kotlin tests, desktop compile, Android unit tests and the debug APK build run in CI alongside the Python suite.
-- The default checkout exposes **87 tools**: 84 built-in tools plus 3 bundled GRID-native skills. `ref_search` searches the local refs index; the live count in the status bar grows when you adopt more skills.
+- Python suite: **456 tests**. Shared Kotlin tests, desktop compile, Android unit tests and the debug APK build run in CI alongside the Python suite.
+- The default checkout exposes **88 tools**: 85 built-in tools plus 3 bundled GRID-native skills. `ref_search` searches the local refs index; the live count in the status bar grows when you adopt more skills.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
 ### Security and local data
@@ -229,6 +230,55 @@ Subagents are bounded local workers delegated by the main agent through the `sub
   "max_concurrent": 2
 }
 ```
+
+### Browser automation
+
+The `browser` tool drives a persistent headless browser session through optional Playwright. GRID prefers an installed system Chrome/Edge when available (`engine: "auto"`), so downloading Chromium is optional.
+
+```powershell
+# optional Python package (system Chrome/Edge is then enough)
+.\.venv\Scripts\python.exe -m pip install playwright
+# only needed when no system Chrome/Edge is installed
+.\.venv\Scripts\python.exe -m playwright install chromium
+```
+
+`/browser status` checks the package, detected browser, policy and active session. Browser commands:
+
+| Command | Purpose |
+|---|---|
+| `open <url>` / `newtab [url]` | Navigate the current tab or open another tab |
+| `tabs`, `tab <n>`, `closetab [n]`, `close` | Manage tabs and close the browser |
+| `back`, `forward`, `reload`, `info` | History and current URL/title/tabs |
+| `text [selector]`, `html [selector]`, `links [selector]` | Read page content (bounded and truncated) |
+| `click <selector>` | Click an element with automatic waiting |
+| `fill <selector> \| <value>`, `select <selector> \| <value>`, `press <key>` | Forms and keyboard input |
+| `wait <ms\|selector>` | Wait for a timeout or a visible element |
+| `screenshot [path]`, `pdf [path]` | Save under `refs/browser/` by default; emits `grid.artifact` events |
+
+Safety and lifecycle:
+- **Egress enforced twice**: navigation is rejected before launch if the URL is not allowed, and every browser HTTP(S) request (including subresources and redirects) is intercepted and aborted when blocked by `security.network`. Reports note how many requests were blocked.
+- **Permissions**: `browser` is classified external. Read-only inspection commands (`status`, `text`, `html`, `links`, `tabs`, `info`, `screenshot`, `pdf`, `close`) are allowed by read-only policy; navigation, clicking and form entry ask for approval in ask mode.
+- **Persistent worker**: the Playwright session runs on one dedicated thread and is shared by the TUI, API host and tool workers. `close` releases the browser; `browser.enabled` can disable the feature.
+
+```json
+"browser": {
+  "enabled": true,
+  "headless": true,
+  "engine": "auto",
+  "executable_path": "",
+  "timeout_seconds": 30,
+  "viewport_width": 1280,
+  "viewport_height": 800,
+  "user_agent": "",
+  "ignore_https_errors": false,
+  "screenshot_dir": "refs/browser",
+  "full_page_screenshots": false,
+  "max_text_chars": 12000,
+  "max_links": 100
+}
+```
+
+The API exposes `GET /api/v1/browser` for status and `POST /api/v1/command` for `/browser ...`.
 
 ### DuckDB vs PocketBase
 
@@ -473,7 +523,7 @@ Useful flags:
 
 If `--check` fails, fix the FAIL lines it prints. Do not launch until all required checks pass.
 
-If the model says it has no tools, make sure Ollama is running and the model supports at least a 16k context. GRID sets `num_ctx=16384`; a smaller context truncates the 87-tool schema.
+If the model says it has no tools, make sure Ollama is running and the model supports at least a 16k context. GRID sets `num_ctx=16384`; a smaller context truncates the 88-tool schema.
 
 To switch models in the terminal, use `/model` for the picker or `/model <name>` to switch directly. A unique substring works too: `/model 12b` resolves to `gemma4:12b-it-qat` if that is the only match. Local thinking is off by default for predictable tool calls; set `"think": true` in `config.json` to enable it. The default stream timeout is 900 seconds; raise `"stream_timeout_seconds"` further only if a large CPU model still needs more time.
 
@@ -665,7 +715,7 @@ An explicit `/life pause` still wins. Advanced subcommands (`status`, `log`, `go
 
 GRID Life uses the same identity as `/persona`. If you set `/persona set TinaGrid`, then:
 - `/life` starts as TinaGrid and knows `Moltbook as TinaGrid`;
-- its prompt includes the persona, the persistent Moltbook history, and the full 87-tool registry;
+- its prompt includes the persona, the persistent Moltbook history, and the full 88-tool registry;
 - `/persona clear` resets the life identity to `GRID` and asks again on the next `/life`.
 
 Public social writes are autonomous in life mode, but every post, reply and profile update is checked first. The operator's name, location, timezone, hostname, local IP, file paths, email/phone, passwords, tokens and API keys are blocked before anything is sent.
@@ -836,6 +886,7 @@ and add `"cwd": "C:\\repos\\Grid_Agent\\GridSetup"` to that server in `~/.config
 | `sherlock_scan` | `pip install sherlock-project` | Username search across public sites |
 | `nuclei_scan` | Nuclei binary on PATH | Requires input prefixed with `authorized`; dangerous, always asks |
 | `rea` | Optional: Node 22.23.4+ and a Chrome-family browser (uses `rea-agents`) | Authorized passive site teardown; native fallback without Node |
+| `browser` | Optional: `pip install playwright` (system Chrome/Edge auto-detected) | Headless browser automation; egress allowlist applies to every request |
 | `pio_build` | `pip install platformio` | ESP32/Arduino build; build scripts are code, so it asks |
 | `pystray` | `pip install pystray` | System tray host |
 
@@ -885,9 +936,10 @@ Endpoints:
 | `POST` | `/api/v1/provider/models` | list models for a provider without switching |
 | `GET` | `/api/v1/tools` | tool registry + subcommand metadata |
 | `GET` | `/api/v1/subagents` | subagent policy, roles, run counts and recent history |
+| `GET` | `/api/v1/browser` | browser policy, Playwright/system-browser availability and session state |
 | `GET` | `/api/v1/ui/catalog` | locked server-driven UI component catalog |
 | `POST` | `/api/v1/ui/action` | submit a rendered form/button action |
-| `POST` | `/api/v1/command` | run a terminal-style local command (`/memory`, `/subagents`, `/life`, `/plan`, `/jobs`, ...) |
+| `POST` | `/api/v1/command` | run a terminal-style local command (`/memory`, `/subagents`, `/browser`, `/life`, `/plan`, `/jobs`, ...) |
 | `POST` | `/api/v1/pair` | redeem a 6-digit pairing code for the host token (no bearer; rate-limited) |
 | `GET` | `/api/v1/pair/code` | current pairing code + LAN URL (auth required) |
 | `POST` | `/api/v1/pair/rotate` | issue a fresh pairing code (auth required) |
@@ -983,7 +1035,7 @@ Type `/` in the composer for the command palette. Examples:
 /ctf               then space → start, status, hint, submit, score, reset, list
 /rea               then space → authorized, authorize, revoke, list, status
 /satellite         then space → iss, position, passes, tle, search, list, analyze
-/radio /micro /osint /gcal /gsheet /jobs /life /memory /security /subagents /persona /pb
+/radio /micro /osint /gcal /gsheet /jobs /life /memory /security /subagents /browser /persona /pb
 ```
 
 - **↑/↓** selects, **Tab** completes, **Esc** closes.
@@ -1197,6 +1249,7 @@ The `email` section must already have working SMTP settings. With `mode: "auto"`
 | `grid_core/memory.py` | Conversation transcript load/save and recent-turn access |
 | `grid_core/memory_search.py` | Hybrid keyword + semantic memory recall and embedding providers |
 | `grid_core/subagents.py` | Bounded local subagents: roles, isolated context, scoped tools and run history |
+| `grid_core/browser.py` | Playwright-backed browser session, worker queue, egress-routed requests and artifacts |
 | `grid_core/config.py` | Config file path and JSON loading shared by the CLI and tools |
 | `grid_core/text.py` | Markdown stripping and token estimation shared by CLI, orchestrator and tools |
 | `grid_core/deps.py` | Runtime optional-dependency installer used by both CLI and tools |
@@ -1369,6 +1422,7 @@ These commands work in the classic terminal and in the TUI. Commands the TUI doe
 | `/memory [query\|clear]` | View / recall / clear layered memory |
 | `/security [status\|safe\|trusted_local\|allow\|deny\|remove]` | Inspect or change network and sandbox policy |
 | `/subagents [status\|roles\|history\|run <role> \| <task>]` | Manage and inspect isolated subagents |
+| `/browser [status\|install\|open\|newtab\|tabs\|tab\|closetab\|close\|back\|forward\|reload\|info\|text\|html\|links\|click\|fill\|select\|press\|wait\|screenshot\|pdf]` | Control the local headless browser |
 | `/ref <id>` | Read an offloaded tool output |
 | `/ref search <query>` | Search offloaded tool outputs |
 | `/apikey` | Configure API keys (YouTube, Shodan, VirusTotal, etc.) |
@@ -1394,7 +1448,7 @@ These commands work in the classic terminal and in the TUI. Commands the TUI doe
 | `/tokens` | Session token/time stats |
 | `/rea` | Authorized teardown or allowlist commands |
 | `/tools`, `/tool` | List tools / run a tool |
-| `/memory`, `/security`, `/subagents`, `/life`, `/jobs`, `/persona`, `/social`, `/pb`, `/ctf`, `/game`, `/gcal`, `/gsheet`, `/comms`, `/export`, `/save` | Host commands |
+| `/memory`, `/security`, `/subagents`, `/browser`, `/life`, `/jobs`, `/persona`, `/social`, `/pb`, `/ctf`, `/game`, `/gcal`, `/gsheet`, `/comms`, `/export`, `/save` | Host commands |
 | `/social `, `/ctf `, `/rea `, … | Second-level subcommand palette |
 
 ## Validation
@@ -1409,7 +1463,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **437 tests**, **17 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **456 tests**, **18 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

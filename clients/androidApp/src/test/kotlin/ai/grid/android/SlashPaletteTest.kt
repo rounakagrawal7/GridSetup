@@ -118,6 +118,18 @@ class SlashPaletteTest {
     }
 
     @Test
+    fun browserCommandAndSubcommandsAreAvailable() {
+        val command = assertNotNull(palette("/brow"))
+        assertTrue(command.suggestions.any { it.label == "/browser" })
+        val result = assertNotNull(palette("/browser "))
+        assertEquals("SUBCOMMANDS · /browser · 22", result.header)
+        val fill = result.suggestions.first { it.label == "fill" }
+        assertEquals("/browser fill ", fill.applyText)
+        val filtered = assertNotNull(palette("/browser scre"))
+        assertEquals(listOf("screenshot"), filtered.suggestions.map { it.label })
+    }
+
+    @Test
     fun serverSubcommandsFillAppCommandsWithoutTheirs() {
         val result = assertNotNull(palette("/rea "))
         assertTrue(result.suggestions.any { it.label == "authorized" })

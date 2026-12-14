@@ -120,6 +120,20 @@ class SlashCompletionTests(unittest.TestCase):
         self.assertEqual(self.pairs("/subagents ro"), [("roles", "/subagents")])
         self.assertEqual(self.pairs("/subagents hi"), [("history", "/subagents")])
 
+    def test_browser_command_and_subcommands_complete(self):
+        from grid_core.browser import BROWSER_COMMANDS
+
+        self.assertIn(
+            "/browser", [value for value, _meta in self.pairs("/brow")]
+        )
+        values = [value for value, _meta in self.pairs("/browser ")]
+        for expected in BROWSER_COMMANDS:
+            self.assertIn(expected, values)
+        self.assertEqual(
+            self.pairs("/browser scre"), [("screenshot", "/browser")]
+        )
+        self.assertEqual(self.pairs("/browser fi"), [("fill", "/browser")])
+
     def test_non_slash_text_has_no_completions(self):
         self.assertEqual(self.pairs("hello"), [])
 

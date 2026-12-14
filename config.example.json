@@ -177,5 +177,20 @@
     "max_input_chars": 6000,
     "max_output_chars": 12000,
     "max_concurrent": 2
+  },
+  "browser": {
+    "enabled": true,
+    "headless": true,
+    "engine": "auto",
+    "executable_path": "",
+    "timeout_seconds": 30,
+    "viewport_width": 1280,
+    "viewport_height": 800,
+    "user_agent": "",
+    "ignore_https_errors": false,
+    "screenshot_dir": "refs/browser",
+    "full_page_screenshots": false,
+    "max_text_chars": 12000,
+    "max_links": 100
   }
 }

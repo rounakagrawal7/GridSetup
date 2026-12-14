@@ -1655,6 +1655,7 @@ SLASH_COMMANDS = {
     "/life": "Start autopilot (Esc twice returns to manual)",
     "/security": "Security preset and network rules",
     "/subagents": "Isolated subagents: status, roles, history, run",
+    "/browser": "Browser automation: open, text, click, fill, screenshot",
     "/memory": "View, recall or clear layered memory",
     "/menu": "Return to main menu",
     "/model": "Switch LLM model (`/model <name>` or picker)",
@@ -1687,6 +1688,12 @@ SLASH_SUBCOMMANDS = {
     ],
     "/security": ["status", "safe", "trusted_local", "allow", "deny", "remove"],
     "/subagents": ["status", "roles", "history", "run"],
+    "/browser": [
+        "status", "install", "open", "newtab", "tabs", "tab", "closetab",
+        "close", "back", "forward", "reload", "info", "text", "html",
+        "links", "click", "fill", "select", "press", "wait", "screenshot",
+        "pdf",
+    ],
     "/rea": ["status", "list", "authorize", "revoke", "help"],
     "/pb": ["start", "stop", "install", "sync"],
     "/persona": ["set", "clear"],
@@ -3205,6 +3212,28 @@ def main(argv=None):
                         console.print(Panel(
                             output_text,
                             title=f"[bold {M}]GRID Subagents[/]",
+                            border_style=M,
+                            padding=(0, 1),
+                        ))
+                        console.print()
+                        _persist_slash_output(raw_input, output_text)
+                        continue
+
+                    if cmd in ("/browser", "/browser show") or cmd.startswith("/browser "):
+                        from grid_core.browser import browser_command
+
+                        raw_browser = raw_input[len("/browser"):].strip()
+                        try:
+                            output_text = browser_command(
+                                raw_browser,
+                                config=load_config(),
+                                workspace=str(Tools.workspace),
+                            )
+                        except Exception as exc:
+                            output_text = f"Browser failed: {exc}"
+                        console.print(Panel(
+                            output_text,
+                            title=f"[bold {M}]GRID Browser[/]",
                             border_style=M,
                             padding=(0, 1),
                         ))

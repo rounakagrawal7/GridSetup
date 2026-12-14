@@ -143,6 +143,7 @@ HOST_ONLY_COMMANDS = {
     "/memory": "Layered memory",
     "/security": "Security preset and network rules",
     "/subagents": "Isolated subagents: status, roles, history, run",
+    "/browser": "Browser automation: open, text, click, fill, screenshot",
     "/persona": "GRID identity",
     "/jobs": "Dynamic skills",
     "/social": "Moltbook social",
@@ -208,6 +209,30 @@ STATIC_SUBCOMMANDS = {
         ("roles", "List subagent roles and tools"),
         ("history", "Recent subagent runs"),
         ("run", "Run a subagent: <role> | <task>"),
+    ],
+    "/browser": [
+        ("status", "Check Playwright, browser and session state"),
+        ("install", "Show browser automation install instructions"),
+        ("open", "Open a URL"),
+        ("newtab", "Open a new tab"),
+        ("tabs", "List open tabs"),
+        ("tab", "Switch to a tab number"),
+        ("closetab", "Close a tab"),
+        ("close", "Close the browser session"),
+        ("back", "Go back in history"),
+        ("forward", "Go forward in history"),
+        ("reload", "Reload the current page"),
+        ("info", "Show URL, title and tab count"),
+        ("text", "Extract visible text"),
+        ("html", "Extract HTML"),
+        ("links", "List links"),
+        ("click", "Click an element"),
+        ("fill", "Fill an input: <selector> | <value>"),
+        ("select", "Select an option: <selector> | <value>"),
+        ("press", "Press a key"),
+        ("wait", "Wait milliseconds or visible selector"),
+        ("screenshot", "Capture a screenshot"),
+        ("pdf", "Save the page as PDF"),
     ],
     "/persona": [("set", "Set identity"), ("clear", "Clear identity")],
     "/export": [("json", "Export JSON"), ("txt", "Export text"), ("html", "Export HTML")],
@@ -1439,7 +1464,7 @@ class GridTuiApp(App):
     #completion {{
         display: none;
         height: auto;
-        max-height: 12;
+        max-height: 22;
         background: {M_PANEL};
         color: {M_MUTED};
         padding: 0 1;
@@ -3344,7 +3369,7 @@ class GridTuiApp(App):
             widget.styles.display = "none"
             return
         lines = []
-        for full, description in options[:12]:
+        for full, description in options[:22]:
             lines.append(f"  {full}   {description[:58]}")
         widget.update("\n".join(lines))
         widget.styles.display = "block"
