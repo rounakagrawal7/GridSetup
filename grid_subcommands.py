@@ -182,6 +182,14 @@ SUBCOMMANDS: Dict[str, List[Dict[str, Any]]] = {
         _cmd("clear", "Clear layered memory (profile untouched)"),
         _cmd("help", "Show the memory reference"),
     ],
+    "subagent": [
+        _cmd("researcher", "Research subagent: <task>", "researcher | "),
+        _cmd("coder", "Coding subagent: <task>", "coder | "),
+        _cmd("reviewer", "Read-only review subagent: <task>", "reviewer | "),
+        _cmd("planner", "Planning subagent without tools: <task>", "planner | "),
+        _cmd("general", "General worker subagent: <task>", "general | "),
+        _cmd("list", "List subagent roles and limits"),
+    ],
     "security": [
         _cmd("status", "Show network and sandbox policy"),
         _cmd("safe", "Allowlist network + Docker shell when available"),

@@ -306,6 +306,16 @@ private val SLASH_COMMANDS = listOf(
         ),
     ),
     SlashCommand(
+        "/subagents",
+        "Isolated subagents: status, roles, history, run",
+        subcommands = listOf(
+            SlashSubcommand("status", "Show limits and run counts"),
+            SlashSubcommand("roles", "List subagent roles and tools"),
+            SlashSubcommand("history", "Recent subagent runs"),
+            SlashSubcommand("run", "Run a subagent: <role> | <task>", "run "),
+        ),
+    ),
+    SlashCommand(
         "/life",
         "Status, goals, commitments, tick",
         subcommands = listOf(
@@ -366,7 +376,7 @@ private val SLASH_COMMANDS = listOf(
 )
 
 private val SERVER_COMMANDS = setOf(
-    "/memory", "/security", "/life", "/plan", "/ref", "/jobs", "/persona", "/social",
+    "/memory", "/security", "/subagents", "/life", "/plan", "/ref", "/jobs", "/persona", "/social",
     "/pb", "/export", "/save", "/comms", "/ctf", "/game", "/gcal", "/gsheet",
     "/pair",
 )

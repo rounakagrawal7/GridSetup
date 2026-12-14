@@ -169,6 +169,20 @@ class GridDB:
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS subagent_runs (
+                id VARCHAR PRIMARY KEY,
+                session_id VARCHAR,
+                role VARCHAR,
+                task VARCHAR,
+                status VARCHAR,
+                tool_calls JSON,
+                result VARCHAR,
+                duration_ms INTEGER,
+                depth INTEGER DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
 
     def _init_session(self):
         self.conn.execute(
@@ -689,6 +703,88 @@ class GridDB:
         self.set_memory_provenance("atom", str(atom_id), text=fact, source_kind="edited", session_id=session_id or self.session_id, turn_start=turn, turn_end=turn)
         self.delete_memory_embedding("atom", str(atom_id))
         return True
+
+    def log_subagent_run(
+        self,
+        run_id: str,
+        role: str,
+        task: str,
+        status: str,
+        tool_calls: list,
+        result: str,
+        duration_ms: int,
+        depth: int = 0,
+    ):
+        self.conn.execute(
+            """
+            INSERT OR REPLACE INTO subagent_runs
+            (id, session_id, role, task, status, tool_calls, result, duration_ms, depth)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                str(run_id),
+                self.session_id,
+                str(role or "")[:80],
+                str(task or "")[:4000],
+                str(status or "")[:40],
+                json.dumps(tool_calls or [], ensure_ascii=False),
+                str(result or "")[:6000],
+                int(duration_ms or 0),
+                int(depth or 0),
+            ],
+        )
+
+    def list_subagent_runs(self, limit: int = 20):
+        try:
+            rows = self.conn.execute(
+                """
+                SELECT id, role, task, status, tool_calls, result,
+                       duration_ms, depth, created_at
+                FROM subagent_runs
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                [int(limit)],
+            ).fetchall()
+        except Exception:
+            return []
+        output = []
+        for row in rows:
+            try:
+                calls = json.loads(row[4] or "[]")
+            except Exception:
+                calls = []
+            output.append(
+                {
+                    "id": str(row[0] or ""),
+                    "role": str(row[1] or ""),
+                    "task": str(row[2] or ""),
+                    "status": str(row[3] or ""),
+                    "tool_calls": calls if isinstance(calls, list) else [],
+                    "result": str(row[5] or ""),
+                    "duration_ms": int(row[6] or 0),
+                    "depth": int(row[7] or 0),
+                    "created_at": str(row[8] or ""),
+                }
+            )
+        return output
+
+    def subagent_counts(self):
+        counts = {"total": 0, "completed": 0, "failed": 0}
+        try:
+            rows = self.conn.execute(
+                "SELECT status, COUNT(*) FROM subagent_runs GROUP BY status"
+            ).fetchall()
+        except Exception:
+            return counts
+        for status, count in rows:
+            number = int(count or 0)
+            counts["total"] += number
+            if str(status) == "completed":
+                counts["completed"] += number
+            else:
+                counts["failed"] += number
+        return counts
 
     def clear_memory(self):
         for tbl in ("memory_atoms", "memory_scenarios", "memory_refs", "memory_provenance", "memory_embeddings"):

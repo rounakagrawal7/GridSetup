@@ -246,6 +246,7 @@ class Tools:
     enabled: set = set()
     db = None
     pb = None
+    backend = None
     memory_ref = None
     recaller = None
     skills = None
@@ -3717,6 +3718,12 @@ Comment Data:
         return ctx
 
     @staticmethod
+    def _subagent(spec: str = "") -> str:
+        from grid_core.subagents import subagent_tool
+
+        return subagent_tool(spec)
+
+    @staticmethod
     def _memory_add(fact: str = "") -> str:
         if Tools.recaller is None:
             return "Memory layer not active (run with duckdb installed)."
@@ -3887,6 +3894,7 @@ def register_tools() -> None:
     Tools._reg("pb_sync",           Tools._pb_sync,        "Sync conversation history to PocketBase.", "(ignored)")
     Tools._reg("pb_upload",         Tools._pb_upload,      "Upload a file to PocketBase as an artifact.", "path to file")
     Tools._reg("memory_add",        Tools._memory_add,     "Persist a durable fact or preference the user explicitly asks you to remember. Input is the fact only; never claim to remember something without calling this.", "fact text")
+    Tools._reg("subagent",          Tools._subagent,       "Delegate a bounded task to an isolated local subagent with a fresh context and scoped tools. Roles: researcher (web research), coder (workspace read/write/run), reviewer (read-only review), planner (planning without tools), general (research + read + coding). Returns only the subagent's final summary. Use 'list' to show roles and limits.", "<role> | <task> (e.g. 'researcher | compare three sources on X' or 'reviewer | audit grid_core/security.py')")
     Tools._reg("memory_recall",     Tools._memory_recall,  "Search GRID's layered memory (persona, facts, scenarios) for context relevant to a query. Use when the user references earlier work or asks 'do you remember'.", "query text")
     Tools._reg("memory_status",     Tools._memory_status,  "Show GRID's memory layer status: count of atoms, scenarios, offloaded refs, persona size.", "(ignored)")
     Tools._reg("ref_read",          Tools._ref_read,       "Read the full offloaded output for a saved tool reference id. Use to recover verbose tool output that was saved to disk.", "ref_id")

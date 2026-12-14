@@ -18,7 +18,7 @@ READ_ONLY: Set[str] = {
     "memory_add",
     "mcp_servers", "mcp_tools", "memory_status", "netstat", "osint",
     "pb_status", "ping", "ref_read", "satellite", "screen_res",
-    "system_info", "table", "telegram_status",
+    "subagent", "system_info", "table", "telegram_status",
     "weather", "web_fetch", "web_search", "youtube_transcript",
 }
 

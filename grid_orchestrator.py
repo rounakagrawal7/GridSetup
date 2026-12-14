@@ -46,6 +46,10 @@ class GridOrchestrator:
         self.memory = memory
         self.recaller = recaller
         self.plan_mode = False
+        try:
+            Tools.backend = backend
+        except Exception:
+            pass
 
     def _build_messages(self, user_input: str) -> List[Dict]:
         identity_name = 'GRID'
@@ -169,6 +173,12 @@ class GridOrchestrator:
             "SEARCH: Use web_search for general topics/news. Use file_search only for local file lookups.\n\n"
             "MEMORY: When the user asks you to remember a durable fact, call memory_add with the fact. "
             "Never claim you saved something without calling it.\n\n"
+            "SUBAGENTS: Use subagent <role> | <task> to delegate focused isolated work. "
+            "Roles: researcher, coder, reviewer, planner, general. Each subagent starts with "
+            "a fresh context and only its role's tools, then returns its final summary. "
+            "Give it a self-contained task with concrete constraints and sources. Use subagent "
+            "for multi-step research, independent review or parallelizable work; do not use it "
+            "for trivial single-step lookups. Subagents cannot call subagent.\n\n"
             "SOCIAL: Use the social tool with input 'history' for Moltbook activity. "
             "Do not use web_search for social history, and do not claim you cannot post on Moltbook — "
             "the social tool handles posting and logging.\n\n"
@@ -269,8 +279,9 @@ class GridOrchestrator:
     NO_SYNTHESIS = frozenset({
         "data_analyze", "system_info", "weather", "satellite", "radio",
         "micro", "memory_recall", "db_query", "db_analytics", "table",
+        "subagent",
     })
-    NO_OFFLOAD = frozenset({"memory_recall", "memory_status"})
+    NO_OFFLOAD = frozenset({"memory_recall", "memory_status", "subagent"})
 
     @classmethod
     def _wants_synthesis(cls, user_input: str) -> bool:
@@ -793,6 +804,10 @@ class GridOrchestrator:
 
     def process(self, user_input: str, stream: bool = True, step_logs: list = None,
                 auto_detect: bool = True, stream_cb: Optional[Callable[[str], None]] = None) -> str:
+        try:
+            Tools.backend = self.backend
+        except Exception:
+            pass
         if auto_detect and re.search(
             r"\b(?:what|which|where)\b[^\n?]*\b(?:searched|searches?|"
             r"search history|looked up)\b",

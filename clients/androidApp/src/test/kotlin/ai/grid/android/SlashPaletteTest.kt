@@ -106,6 +106,18 @@ class SlashPaletteTest {
     }
 
     @Test
+    fun subagentsCommandAndSubcommandsAreAvailable() {
+        val command = assertNotNull(palette("/sub"))
+        assertTrue(command.suggestions.any { it.label == "/subagents" })
+        val result = assertNotNull(palette("/subagents "))
+        assertEquals("SUBCOMMANDS · /subagents · 4", result.header)
+        val run = result.suggestions.first { it.label == "run" }
+        assertEquals("/subagents run ", run.applyText)
+        val filtered = assertNotNull(palette("/subagents ro"))
+        assertEquals(listOf("roles"), filtered.suggestions.map { it.label })
+    }
+
+    @Test
     fun serverSubcommandsFillAppCommandsWithoutTheirs() {
         val result = assertNotNull(palette("/rea "))
         assertTrue(result.suggestions.any { it.label == "authorized" })

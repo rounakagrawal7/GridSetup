@@ -168,5 +168,14 @@
       "semantic_weight": 0.55,
       "top_k": 5
     }
+  },
+  "subagents": {
+    "enabled": true,
+    "max_depth": 1,
+    "max_turns": 8,
+    "timeout_seconds": 180,
+    "max_input_chars": 6000,
+    "max_output_chars": 12000,
+    "max_concurrent": 2
   }
 }

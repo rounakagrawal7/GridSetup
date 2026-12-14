@@ -2309,6 +2309,12 @@ class GridAPIServer:
         except Exception as exc:
             return 500, {"ok": False, "error": f"could not initialize provider: {exc}"}
         self.orchestrator.backend = backend
+        runtime_tools = getattr(self.runtime, "Tools", None)
+        if runtime_tools is not None:
+            try:
+                runtime_tools.backend = backend
+            except Exception:
+                pass
         recaller = getattr(self.orchestrator, "recaller", None)
         if recaller is not None:
             try:
@@ -2359,6 +2365,39 @@ class GridAPIServer:
         loader = getattr(self.runtime, "load_config", None)
         cfg = loader() if callable(loader) else {}
         return {"ok": True, **security_status(cfg)}
+
+    def _subagents_info(self) -> Dict[str, Any]:
+        from grid_core.subagents import ROLES, subagent_policy
+
+        loader = getattr(self.runtime, "load_config", None)
+        cfg = loader() if callable(loader) else {}
+        policy = subagent_policy(cfg)
+        tools = getattr(self.runtime, "Tools", None)
+        db = getattr(tools, "db", None) if tools is not None else None
+        runs = []
+        counts = {"total": 0, "completed": 0, "failed": 0}
+        if db is not None:
+            try:
+                runs = db.list_subagent_runs(20)
+                counts = db.subagent_counts()
+            except Exception:
+                pass
+        return {
+            "ok": True,
+            "enabled": policy["enabled"],
+            "policy": policy,
+            "roles": [
+                {
+                    "name": role.name,
+                    "description": role.description,
+                    "tools": list(role.tools),
+                    "tool_count": len(role.tools),
+                }
+                for role in ROLES.values()
+            ],
+            "runs": runs,
+            "counts": counts,
+        }
 
     def _memory_info(self) -> Dict[str, Any]:
         tools = getattr(self.runtime, "Tools", None)
@@ -2517,6 +2556,10 @@ class GridAPIServer:
         if name not in enabled:
             return 400, {"ok": False, "error": f"tool is disabled: {name}"}
         risk = classify_tool(name)
+        if name == "subagent":
+            from grid_core.subagents import subagent_input_risk
+
+            risk = subagent_input_risk(tool_input)
         if risk != "read" and not bool(body.get("approve")):
             return 409, {
                 "ok": False,
@@ -2765,6 +2808,17 @@ class GridAPIServer:
             "Usage: /security [status|safe|trusted_local|allow <host>|deny <host>|remove <host>]",
         ]
         return "\n".join(lines)
+
+    def _cmd_subagents(self, args: str) -> str:
+        from grid_core.subagents import subagents_command
+
+        loader = getattr(self.runtime, "load_config", None)
+        cfg = loader() if callable(loader) else {}
+        tools = getattr(self.runtime, "Tools", None)
+        backend = getattr(self.orchestrator, "backend", None)
+        return subagents_command(
+            args, tools=tools, config=cfg, backend=backend
+        )
 
     def _cmd_rea(self, args: str) -> str:
         from grid_rea import authorize_host, list_allowlist, revoke_host
@@ -3017,6 +3071,7 @@ class GridAPIServer:
             "  /tool <name> <in>  = run a tool through the agent\n"
             "  /rea authorized <url> = authorized passive teardown\n"
             "  /memory ...        = recall, add, profile, backfill\n"
+            "  /subagents ...     = status, roles, history, run\n"
             "  /life ...          = status, goals, commitments, tick\n"
             "  /plan              = toggle planner mode\n"
             "  /ref <id>          = read an offloaded tool output\n"
@@ -3044,6 +3099,7 @@ class GridAPIServer:
             "/help": self._cmd_help,
             "/memory": self._cmd_memory,
             "/security": self._cmd_security,
+            "/subagents": self._cmd_subagents,
             "/life": self._cmd_life,
             "/rea": self._cmd_rea,
             "/plan": self._cmd_plan,
@@ -3626,6 +3682,8 @@ class GridAPIServer:
                     server._json(self, 200, server._tools_info())
                 elif path == "/api/v1/security":
                     server._json(self, 200, server._security_info())
+                elif path == "/api/v1/subagents":
+                    server._json(self, 200, server._subagents_info())
                 elif path == "/api/v1/memory":
                     server._json(self, 200, server._memory_info())
                 elif path == "/api/v1/memory/search":

@@ -30,7 +30,7 @@ internal data class SlashPalette(
 
 /** Commands handled by POST /api/v1/command on the host. */
 internal val SERVER_COMMANDS = setOf(
-    "/memory", "/security", "/life", "/rea", "/plan", "/ref", "/jobs", "/persona", "/social",
+    "/memory", "/security", "/subagents", "/life", "/rea", "/plan", "/ref", "/jobs", "/persona", "/social",
     "/pb", "/export", "/save", "/comms", "/ctf", "/game", "/gcal", "/gsheet",
     "/model", "/tools", "/pair",
 )
@@ -82,6 +82,16 @@ internal val APP_COMMANDS = listOf(
             SlashSubcommand("allow", "Allow a host pattern: <host>", "allow "),
             SlashSubcommand("deny", "Deny a host pattern: <host>", "deny "),
             SlashSubcommand("remove", "Remove a host rule: <host>", "remove "),
+        ),
+    ),
+    SlashCommand(
+        "/subagents",
+        "Isolated subagents: status, roles, history, run",
+        subcommands = listOf(
+            SlashSubcommand("status", "Show limits and run counts"),
+            SlashSubcommand("roles", "List subagent roles and tools"),
+            SlashSubcommand("history", "Recent subagent runs"),
+            SlashSubcommand("run", "Run a subagent: <role> | <task>", "run "),
         ),
     ),
     SlashCommand(

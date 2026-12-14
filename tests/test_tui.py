@@ -901,6 +901,15 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
         completion = static_text(self.app.query_one("#completion"))
         self.assertIn("/security trusted_local", completion)
         self.assertNotIn("/security allow", completion)
+        composer.value = "/subagents "
+        await self.pilot.pause()
+        completion = static_text(self.app.query_one("#completion"))
+        for expected in ("status", "roles", "history", "run"):
+            self.assertIn(f"/subagents {expected}", completion)
+        composer.value = "/subagents ro"
+        await self.pilot.pause()
+        completion = static_text(self.app.query_one("#completion"))
+        self.assertIn("/subagents roles", completion)
 
     async def test_turn_is_persisted(self):
         class FakeMemory:

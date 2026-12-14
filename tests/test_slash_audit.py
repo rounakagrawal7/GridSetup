@@ -110,6 +110,16 @@ class SlashCompletionTests(unittest.TestCase):
         )
         self.assertEqual(self.pairs("/security rem"), [("remove", "/security")])
 
+    def test_subagents_command_and_subcommands_complete(self):
+        self.assertIn(
+            "/subagents", [value for value, _meta in self.pairs("/sub")]
+        )
+        values = [value for value, _meta in self.pairs("/subagents ")]
+        for expected in ("status", "roles", "history", "run"):
+            self.assertIn(expected, values)
+        self.assertEqual(self.pairs("/subagents ro"), [("roles", "/subagents")])
+        self.assertEqual(self.pairs("/subagents hi"), [("history", "/subagents")])
+
     def test_non_slash_text_has_no_completions(self):
         self.assertEqual(self.pairs("hello"), [])
 

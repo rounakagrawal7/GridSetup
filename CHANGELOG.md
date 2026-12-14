@@ -2,6 +2,13 @@
 
 ## v3.2 - authorized reverse-engineering (in progress)
 
+- Subagents: added the `subagent` tool with bounded isolated workers
+  (`researcher`, `coder`, `reviewer`, `planner`, `general`), role-scoped tool
+  allowlists, depth/turn/time/concurrency limits, DuckDB `subagent_runs`
+  history and cancellation. Added `/subagents status|roles|history|run` across
+  the CLI, TUI, API, desktop and Android, plus `GET /api/v1/subagents`.
+  Mutating roles require approval on explicit `/api/v1/tools/run` calls.
+
 - Agent Skills portability: `skill_cli.py` imports validated `SKILL.md`
   packages into the gitignored `skill_library/external/` root, validates all
   discovered skills, and exports procedures without GRID's `manifest.json`.

@@ -142,6 +142,7 @@ TUI_COMMANDS = {
 HOST_ONLY_COMMANDS = {
     "/memory": "Layered memory",
     "/security": "Security preset and network rules",
+    "/subagents": "Isolated subagents: status, roles, history, run",
     "/persona": "GRID identity",
     "/jobs": "Dynamic skills",
     "/social": "Moltbook social",
@@ -201,6 +202,12 @@ STATIC_SUBCOMMANDS = {
         ("allow", "Allow a host pattern"),
         ("deny", "Deny a host pattern"),
         ("remove", "Remove a host rule"),
+    ],
+    "/subagents": [
+        ("status", "Show limits and run counts"),
+        ("roles", "List subagent roles and tools"),
+        ("history", "Recent subagent runs"),
+        ("run", "Run a subagent: <role> | <task>"),
     ],
     "/persona": [("set", "Set identity"), ("clear", "Clear identity")],
     "/export": [("json", "Export JSON"), ("txt", "Export text"), ("html", "Export HTML")],
@@ -5452,6 +5459,11 @@ class GridTuiApp(App):
     ) -> None:
         if self.host is None and self.orchestrator is not None:
             self.backend = self.orchestrator.backend
+            try:
+                if self.tools is not None:
+                    self.tools.backend = self.backend
+            except Exception:
+                pass
         else:
             self.backend.type = provider_id
             self.backend.model = model

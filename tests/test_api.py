@@ -1014,6 +1014,66 @@ class APITestCase(unittest.TestCase):
         self.assertIn("Trusted local: ON", output)
         save.assert_called_once()
 
+    def test_subagents_endpoint_and_command(self):
+        db = GridDB(str(self.root / "subagents_api.duckdb"))
+        db.log_subagent_run(
+            "sub_apicase",
+            "researcher",
+            "find two sources",
+            "completed",
+            [{"tool": "web_search", "ok": True}],
+            "Found two sources",
+            150,
+            0,
+        )
+        config = {"subagents": {"max_turns": 3}}
+        try:
+            with mock.patch.object(Tools, "db", db), \
+                    mock.patch.object(grid_agent, "load_config", return_value=config):
+                info = requests.get(
+                    f"{self.base}/subagents", headers=self.headers, timeout=5
+                ).json()
+                self.assertTrue(info["ok"])
+                self.assertTrue(info["enabled"])
+                self.assertEqual(info["policy"]["max_turns"], 3)
+                self.assertIn(
+                    "researcher", [row["name"] for row in info["roles"]]
+                )
+                self.assertEqual(info["counts"]["total"], 1)
+                self.assertEqual(info["runs"][0]["id"], "sub_apicase")
+
+                roles_response = requests.post(
+                    f"{self.base}/command",
+                    json={"command": "/subagents roles"},
+                    headers=self.headers,
+                    timeout=5,
+                )
+                self.assertEqual(roles_response.status_code, 200)
+                self.assertIn("researcher", roles_response.json()["output"])
+
+                history_response = requests.post(
+                    f"{self.base}/command",
+                    json={"command": "/subagents history"},
+                    headers=self.headers,
+                    timeout=5,
+                )
+                self.assertEqual(history_response.status_code, 200)
+                history = history_response.json()["output"]
+                self.assertIn("sub_apicase", history)
+                self.assertIn("Found two sources", history)
+
+                blocked = requests.post(
+                    f"{self.base}/tools/run",
+                    json={"name": "subagent", "input": "coder | fix the tests"},
+                    headers=self.headers,
+                    timeout=5,
+                )
+                self.assertEqual(blocked.status_code, 409)
+                self.assertTrue(blocked.json()["approval_required"])
+                self.assertEqual(blocked.json()["risk"], "dangerous")
+        finally:
+            db.close()
+
     def test_tools_info_includes_input_description(self):
         saved = Tools.registry.get("api_echo")
         Tools.registry["api_echo"] = {

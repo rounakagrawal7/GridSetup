@@ -1654,6 +1654,7 @@ SLASH_COMMANDS = {
     "/jobs": "Manage dynamic skills",
     "/life": "Start autopilot (Esc twice returns to manual)",
     "/security": "Security preset and network rules",
+    "/subagents": "Isolated subagents: status, roles, history, run",
     "/memory": "View, recall or clear layered memory",
     "/menu": "Return to main menu",
     "/model": "Switch LLM model (`/model <name>` or picker)",
@@ -1685,6 +1686,7 @@ SLASH_SUBCOMMANDS = {
         "clear-profile", "clear",
     ],
     "/security": ["status", "safe", "trusted_local", "allow", "deny", "remove"],
+    "/subagents": ["status", "roles", "history", "run"],
     "/rea": ["status", "list", "authorize", "revoke", "help"],
     "/pb": ["start", "stop", "install", "sync"],
     "/persona": ["set", "clear"],
@@ -3185,6 +3187,29 @@ def main(argv=None):
                             f"(effective {status.get('effective_sandbox')})  "
                             f"[{M}]Trusted local:[/] {'ON' if status.get('trusted_local') else 'OFF'}\n"
                         )
+                        continue
+
+                    if cmd in ("/subagents", "/subagents show") or cmd.startswith("/subagents "):
+                        from grid_core.subagents import subagents_command
+
+                        raw_sub = raw_input[len("/subagents"):].strip()
+                        try:
+                            output_text = subagents_command(
+                                raw_sub,
+                                tools=Tools,
+                                config=load_config(),
+                                backend=orchestrator.backend,
+                            )
+                        except Exception as exc:
+                            output_text = f"Subagents failed: {exc}"
+                        console.print(Panel(
+                            output_text,
+                            title=f"[bold {M}]GRID Subagents[/]",
+                            border_style=M,
+                            padding=(0, 1),
+                        ))
+                        console.print()
+                        _persist_slash_output(raw_input, output_text)
                         continue
 
                     if cmd in ("/memory", "/memory show") or cmd.startswith("/memory "):
