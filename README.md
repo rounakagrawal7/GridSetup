@@ -79,7 +79,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **420 tests**. Shared Kotlin tests, desktop compile, Android unit tests and the debug APK build run in CI alongside the Python suite.
+- Python suite: **422 tests**. Shared Kotlin tests, desktop compile, Android unit tests and the debug APK build run in CI alongside the Python suite.
 - The default checkout exposes **86 tools**: 83 built-in tools plus 3 bundled GRID-native skills. `ref_search` searches the local refs index; the live count in the status bar grows when you adopt more skills.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
@@ -1374,7 +1374,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **420 tests**, **14 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **422 tests**, **16 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

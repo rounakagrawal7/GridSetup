@@ -1679,7 +1679,11 @@ SLASH_SUBCOMMANDS = {
         "commitments", "commitment", "pause", "resume", "identity",
         "diary",
     ],
-    "/memory": ["status", "list", "search", "tombstones", "clear"],
+    "/memory": [
+        "status", "list", "search", "profile", "add", "forget",
+        "forget-item", "edit", "tombstones", "build-profile",
+        "clear-profile", "clear",
+    ],
     "/security": ["status", "safe", "trusted_local", "allow", "deny", "remove"],
     "/rea": ["status", "list", "authorize", "revoke", "help"],
     "/pb": ["start", "stop", "install", "sync"],

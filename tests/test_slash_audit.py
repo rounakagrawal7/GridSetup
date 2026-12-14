@@ -83,6 +83,33 @@ class SlashCompletionTests(unittest.TestCase):
         self.assertIn(("add", "/life commitment"), self.pairs("/life commitment a"))
         self.assertIn(("done", "/life commitment"), self.pairs("/life commitment d"))
 
+    def test_memory_command_and_subcommands_complete(self):
+        self.assertIn(("/memory", "View, recall or clear layered memory"), self.pairs("/mem"))
+        values = [value for value, _meta in self.pairs("/memory ")]
+        for expected in (
+            "status", "list", "search", "profile", "add", "forget",
+            "forget-item", "edit", "tombstones", "build-profile",
+            "clear-profile", "clear",
+        ):
+            self.assertIn(expected, values)
+        self.assertEqual(
+            self.pairs("/memory forget-i"),
+            [("forget-item", "/memory")],
+        )
+        self.assertEqual(self.pairs("/memory ed"), [("edit", "/memory")])
+        self.assertEqual(self.pairs("/memory to"), [("tombstones", "/memory")])
+
+    def test_security_command_and_subcommands_complete(self):
+        self.assertIn("/security", [value for value, _meta in self.pairs("/sec")])
+        values = [value for value, _meta in self.pairs("/security ")]
+        for expected in ("status", "safe", "trusted_local", "allow", "deny", "remove"):
+            self.assertIn(expected, values)
+        self.assertEqual(
+            self.pairs("/security tru"),
+            [("trusted_local", "/security")],
+        )
+        self.assertEqual(self.pairs("/security rem"), [("remove", "/security")])
+
     def test_non_slash_text_has_no_completions(self):
         self.assertEqual(self.pairs("hello"), [])
 

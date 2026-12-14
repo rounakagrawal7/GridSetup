@@ -277,15 +277,32 @@ private val SLASH_COMMANDS = listOf(
     SlashCommand("/tool", "Run a tool: /tool <name> <input>", template = "/tool "),
     SlashCommand(
         "/memory",
-        "Recall, add facts, show profile",
+        "Recall, edit or forget layered memory",
         subcommands = listOf(
             SlashSubcommand("status", "Show memory status"),
+            SlashSubcommand("list", "Stored memory with provenance"),
+            SlashSubcommand("search", "Hybrid keyword + semantic search: <query>", "search "),
             SlashSubcommand("profile", "Show the user profile"),
             SlashSubcommand("add", "Teach a fact: <fact>", "add "),
-            SlashSubcommand("forget", "Remove a fact: <text>", "forget "),
+            SlashSubcommand("forget", "Remove a profile fact: <text>", "forget "),
+            SlashSubcommand("forget-item", "Forget a memory item: <layer> <id>", "forget-item "),
+            SlashSubcommand("edit", "Edit an atom: <atom_id> <new text>", "edit "),
+            SlashSubcommand("tombstones", "Show recent deletion tombstones"),
             SlashSubcommand("build-profile", "Rebuild from previous chats"),
             SlashSubcommand("clear-profile", "Clear the profile"),
-            SlashSubcommand("clear", "Clear layered memory"),
+            SlashSubcommand("clear", "Clear layered technical memory"),
+        ),
+    ),
+    SlashCommand(
+        "/security",
+        "Network and sandbox policy preset",
+        subcommands = listOf(
+            SlashSubcommand("status", "Show network and sandbox policy"),
+            SlashSubcommand("safe", "Allowlist network + Docker shell when available"),
+            SlashSubcommand("trusted_local", "Open network + host shell override"),
+            SlashSubcommand("allow", "Allow a host pattern: <host>", "allow "),
+            SlashSubcommand("deny", "Deny a host pattern: <host>", "deny "),
+            SlashSubcommand("remove", "Remove a host rule: <host>", "remove "),
         ),
     ),
     SlashCommand(
@@ -349,7 +366,7 @@ private val SLASH_COMMANDS = listOf(
 )
 
 private val SERVER_COMMANDS = setOf(
-    "/memory", "/life", "/plan", "/ref", "/jobs", "/persona", "/social",
+    "/memory", "/security", "/life", "/plan", "/ref", "/jobs", "/persona", "/social",
     "/pb", "/export", "/save", "/comms", "/ctf", "/game", "/gcal", "/gsheet",
     "/pair",
 )

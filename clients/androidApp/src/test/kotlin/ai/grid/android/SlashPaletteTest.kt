@@ -72,9 +72,37 @@ class SlashPaletteTest {
     @Test
     fun appSubcommandsSurviveMerge() {
         val result = assertNotNull(palette("/memory "))
-        assertEquals("SUBCOMMANDS · /memory · 7", result.header)
+        assertEquals("SUBCOMMANDS · /memory · 12", result.header)
+        val labels = result.suggestions.map { it.label }
+        assertEquals(
+            listOf(
+                "status", "list", "search", "profile", "add", "forget",
+                "forget-item", "edit", "tombstones", "build-profile",
+                "clear-profile", "clear",
+            ),
+            labels,
+        )
         val add = result.suggestions.first { it.label == "add" }
         assertEquals("/memory add ", add.applyText)
+    }
+
+    @Test
+    fun memorySubcommandFilterNarrowsResults() {
+        val result = assertNotNull(palette("/memory forget-i"))
+        assertEquals(listOf("forget-item"), result.suggestions.map { it.label })
+        assertEquals("/memory forget-item ", result.suggestions.single().applyText)
+    }
+
+    @Test
+    fun securityCommandAndSubcommandsAreAvailable() {
+        val command = assertNotNull(palette("/sec"))
+        assertTrue(command.suggestions.any { it.label == "/security" })
+        val result = assertNotNull(palette("/security "))
+        assertEquals("SUBCOMMANDS · /security · 6", result.header)
+        val trusted = result.suggestions.first { it.label == "trusted_local" }
+        assertEquals("/security trusted_local ", trusted.applyText)
+        val filtered = assertNotNull(palette("/security rem"))
+        assertEquals(listOf("remove"), filtered.suggestions.map { it.label })
     }
 
     @Test

@@ -859,6 +859,11 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(
             "/memory", static_text(self.app.query_one("#completion"))
         )
+        composer.value = "/sec"
+        await self.pilot.pause()
+        self.assertIn(
+            "/security", static_text(self.app.query_one("#completion"))
+        )
 
     async def test_subcommand_completion(self):
         composer = self.app.query_one("#composer")
@@ -872,6 +877,30 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
         completion = static_text(self.app.query_one("#completion"))
         self.assertIn("ollama", completion)
         self.assertIn("openai", completion)
+        self.app.dna_waker = object()
+        composer.value = "/memory "
+        await self.pilot.pause()
+        completion = static_text(self.app.query_one("#completion"))
+        for expected in (
+            "status", "list", "search", "profile", "add", "forget",
+            "forget-item", "edit", "tombstones", "build-profile",
+            "clear-profile", "clear",
+        ):
+            self.assertIn(f"/memory {expected}", completion)
+        composer.value = "/memory forget-i"
+        await self.pilot.pause()
+        completion = static_text(self.app.query_one("#completion"))
+        self.assertIn("/memory forget-item", completion)
+        composer.value = "/security "
+        await self.pilot.pause()
+        completion = static_text(self.app.query_one("#completion"))
+        for expected in ("status", "safe", "trusted_local", "allow", "deny", "remove"):
+            self.assertIn(expected, completion)
+        composer.value = "/security tru"
+        await self.pilot.pause()
+        completion = static_text(self.app.query_one("#completion"))
+        self.assertIn("/security trusted_local", completion)
+        self.assertNotIn("/security allow", completion)
 
     async def test_turn_is_persisted(self):
         class FakeMemory:

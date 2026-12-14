@@ -179,13 +179,28 @@ TUI_SUBCOMMANDS = {
     "/copy": [("prompt", "Copy your last question")],
 }
 
-STATIC_SUBCOMMANDS = {    "/memory": [("status", "Memory status"), ("clear", "Clear layered memory")],
+STATIC_SUBCOMMANDS = {
+    "/memory": [
+        ("status", "Memory status"),
+        ("list", "Stored memory with provenance"),
+        ("search", "Hybrid keyword + semantic search"),
+        ("profile", "Show the user profile"),
+        ("add", "Save a durable fact to the profile"),
+        ("forget", "Forget matching profile facts"),
+        ("forget-item", "Forget a memory item with a tombstone"),
+        ("edit", "Edit an atom and mark it edited"),
+        ("tombstones", "Show recent deletion tombstones"),
+        ("build-profile", "Mine previous chats for user facts"),
+        ("clear-profile", "Clear the user profile"),
+        ("clear", "Clear layered technical memory"),
+    ],
     "/security": [
         ("status", "Show network and sandbox policy"),
         ("safe", "Allowlist network + Docker shell when available"),
         ("trusted_local", "Open network + host shell override"),
         ("allow", "Allow a host pattern"),
         ("deny", "Deny a host pattern"),
+        ("remove", "Remove a host rule"),
     ],
     "/persona": [("set", "Set identity"), ("clear", "Clear identity")],
     "/export": [("json", "Export JSON"), ("txt", "Export text"), ("html", "Export HTML")],
@@ -1417,7 +1432,7 @@ class GridTuiApp(App):
     #completion {{
         display: none;
         height: auto;
-        max-height: 6;
+        max-height: 12;
         background: {M_PANEL};
         color: {M_MUTED};
         padding: 0 1;
@@ -3322,7 +3337,7 @@ class GridTuiApp(App):
             widget.styles.display = "none"
             return
         lines = []
-        for full, description in options[:6]:
+        for full, description in options[:12]:
             lines.append(f"  {full}   {description[:58]}")
         widget.update("\n".join(lines))
         widget.styles.display = "block"
