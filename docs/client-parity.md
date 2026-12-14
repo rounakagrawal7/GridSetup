@@ -40,7 +40,7 @@ GRID has three clients. They should not all become the same app.
 | Semantic memory recall | Yes (hybrid) | Planned | Planned |
 | Subagents | Tool + `/subagents` | Tool card + `/subagents` | Tool card + `/subagents` (no dedicated panel) |
 | Browser automation | Tool + `/browser` | Tool/artifact cards + `/browser` | Tool/artifact cards + `/browser` |
-| Voice / TTS | Tool + `/voice` + auto-speak | Tool/artifact cards + `/voice` (host playback) | Tool/artifact cards + `/voice` (host playback) |
+| Voice / TTS | Tool + `/voice` + auto-speak + gender | Tool/artifact cards + `/voice` (host playback) | Tool/artifact cards + `/voice` (host playback) |
 | Attachments | Partial | Yes | Yes |
 | Notifications | No | Native OS | WorkManager + foreground |
 

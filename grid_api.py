@@ -3135,7 +3135,7 @@ class GridAPIServer:
             "  /memory ...        = recall, add, profile, backfill\n"
             "  /subagents ...     = status, roles, history, run\n"
             "  /browser ...       = status, open, text, click, fill, screenshot\n"
-            "  /voice ...         = status, voices, speak, save, stop, auto\n"
+      "  /voice ...         = status, voices, speak, save, stop, auto, gender, set\n"
             "  /life ...          = status, goals, commitments, tick\n"
             "  /plan              = toggle planner mode\n"
             "  /ref <id>          = read an offloaded tool output\n"

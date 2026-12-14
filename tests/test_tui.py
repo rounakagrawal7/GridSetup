@@ -925,7 +925,10 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
         composer.value = "/voice "
         await self.pilot.pause()
         completion = static_text(self.app.query_one("#completion"))
-        for expected in ("status", "voices", "speak", "save", "stop", "auto", "help"):
+        for expected in (
+            "status", "voices", "speak", "save", "stop", "auto",
+            "gender", "set", "help",
+        ):
             self.assertIn(f"/voice {expected}", completion)
         composer.value = "/voice spe"
         await self.pilot.pause()

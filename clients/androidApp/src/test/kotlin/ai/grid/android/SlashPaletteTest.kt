@@ -134,9 +134,11 @@ class SlashPaletteTest {
         val command = assertNotNull(palette("/voi"))
         assertTrue(command.suggestions.any { it.label == "/voice" })
         val result = assertNotNull(palette("/voice "))
-        assertEquals("SUBCOMMANDS · /voice · 7", result.header)
+        assertEquals("SUBCOMMANDS · /voice · 9", result.header)
         val auto = result.suggestions.first { it.label == "auto" }
         assertEquals("/voice auto ", auto.applyText)
+        val gender = result.suggestions.first { it.label == "gender" }
+        assertEquals("/voice gender ", gender.applyText)
         val filtered = assertNotNull(palette("/voice spe"))
         assertEquals(listOf("speak"), filtered.suggestions.map { it.label })
     }

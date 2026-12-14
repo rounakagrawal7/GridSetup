@@ -1695,7 +1695,7 @@ SLASH_SUBCOMMANDS = {
         "links", "click", "fill", "select", "press", "wait", "screenshot",
         "pdf",
     ],
-    "/voice": ["status", "voices", "speak", "save", "stop", "auto", "help"],
+    "/voice": ["status", "voices", "speak", "save", "stop", "auto", "gender", "set", "help"],
     "/rea": ["status", "list", "authorize", "revoke", "help"],
     "/pb": ["start", "stop", "install", "sync"],
     "/persona": ["set", "clear"],

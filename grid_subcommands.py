@@ -216,11 +216,13 @@ SUBCOMMANDS: Dict[str, List[Dict[str, Any]]] = {
     ],
     "voice": [
         _cmd("status", "Show TTS engine, voice, playback and auto-speak state"),
-        _cmd("voices", "List installed local voices"),
+        _cmd("voices", "List installed local voices with gender"),
         _cmd("speak", "Speak text on the host: <text>", "speak "),
         _cmd("save", "Save speech audio: [path] | <text>", "save "),
         _cmd("stop", "Stop current speech playback"),
         _cmd("auto", "Speak chat replies automatically: on|off", "auto "),
+        _cmd("gender", "Select voice gender: male|female|any", "gender "),
+        _cmd("set", "Choose a specific installed voice: <name>", "set "),
         _cmd("help", "Show voice commands"),
     ],
     "security": [

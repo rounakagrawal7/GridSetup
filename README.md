@@ -82,7 +82,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **477 tests**. Shared Kotlin tests, desktop compile, Android unit tests and the debug APK build run in CI alongside the Python suite.
+- Python suite: **480 tests**. Shared Kotlin tests, desktop compile, Android unit tests and the debug APK build run in CI alongside the Python suite.
 - The default checkout exposes **89 tools**: 86 built-in tools plus 3 bundled GRID-native skills. `ref_search` searches the local refs index; the live count in the status bar grows when you adopt more skills.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
@@ -301,9 +301,12 @@ Commands and tool input:
 | `voice save [path] \| <text>` | Save speech as WAV (AIFF on macOS); defaults to `refs/voice/`; emits `grid.artifact` |
 | `voice stop` | Stop current playback |
 | `voice auto on\|off` | Enable/disable automatic readout of chat replies |
+| `voice gender male\|female\|any` | Pick the first installed matching-gender voice (clears an explicit voice override) |
+| `voice set <voice>` | Choose a specific installed voice by name (partial name if unique) |
 | `voice help` | Usage reference |
 
 - **Auto-speak**: with `voice.auto_speak: true` (or `/voice auto on`), final replies from the TUI, classic CLI and API host are read aloud automatically. Default is **off**.
+- **Voice selection**: `voice.gender` accepts `male`, `female` or `any`. When no explicit `voice.voice` name is set, GRID selects the first installed voice matching that gender (Windows SAPI reports gender directly; espeak reports M/F; macOS common `say` voices are mapped by name). Use `/voice gender male|female|any` to switch or `/voice set <name>` for a specific voice. An explicit voice name overrides gender unless `/voice gender` clears it.
 - **Permissions**: `voice` is `local_write`; `status`, `voices`, `stop` and `help` are read-only and allowed in read-only mode. `speak`/`save` ask for approval in ask mode when invoked by the model. `/voice` slash commands are explicit user actions.
 - **Privacy**: this slice is **text-to-speech only** — there is no microphone capture or speech-to-text. Playback and voice listing stay local on the host machine; Android/desktop receive text and audio artifacts, while host playback occurs on the machine running the GRID host.
 - **Config**:
@@ -313,6 +316,7 @@ Commands and tool input:
   "enabled": true,
   "engine": "auto",
   "voice": "",
+  "gender": "any",
   "rate": 0,
   "volume": 100,
   "max_chars": 4000,
@@ -1469,7 +1473,7 @@ These commands work in the classic terminal and in the TUI. Commands the TUI doe
 | `/security [status\|safe\|trusted_local\|allow\|deny\|remove]` | Inspect or change network and sandbox policy |
 | `/subagents [status\|roles\|history\|run <role> \| <task>]` | Manage and inspect isolated subagents |
 | `/browser [status\|install\|open\|newtab\|tabs\|tab\|closetab\|close\|back\|forward\|reload\|info\|text\|html\|links\|click\|fill\|select\|press\|wait\|screenshot\|pdf]` | Control the local headless browser |
-| `/voice [status\|voices\|speak <text>\|save [path] \| <text>\|stop\|auto on\|off]` | Local voice/TTS playback, voice listing, audio artifacts and auto-speak |
+| `/voice [status\|voices\|speak <text>\|save [path] \| <text>\|stop\|auto on\|off\|gender male\|female\|any\|set <voice>]` | Local voice/TTS playback, voice/gender selection, audio artifacts and auto-speak |
 | `/ref <id>` | Read an offloaded tool output |
 | `/ref search <query>` | Search offloaded tool outputs |
 | `/apikey` | Configure API keys (YouTube, Shodan, VirusTotal, etc.) |
@@ -1510,7 +1514,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **477 tests**, **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **480 tests**, **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

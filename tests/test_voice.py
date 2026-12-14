@@ -14,9 +14,12 @@ from grid_core.voice import (
     _resolve_audio_path,
     _speech_invocation,
     detect_engine,
+    normalize_gender,
     parse_voice_command,
+    select_voice_for_gender,
     voice_auto_speak,
     voice_command,
+    voice_gender,
     voice_policy,
     voice_status_dict,
     voice_tool,
@@ -55,6 +58,17 @@ class FakeVoiceManager:
         self.calls.append(("list_voices", force))
         return list(self.voices), ""
 
+    def resolve_voice(self, config=None):
+        policy = voice_policy(config)
+        if policy["voice"] or policy["gender"] == "any":
+            return policy["voice"], policy["gender"], ""
+        match = select_voice_for_gender(self.voices, policy["gender"])
+        if match:
+            return str(match.get("name") or ""), policy["gender"], ""
+        return "", policy["gender"], (
+            f"no {policy['gender']} voice found among installed voices"
+        )
+
     def speak(self, text, config=None, workspace=""):
         self.calls.append(("speak", text, workspace))
         return self.speak_result
@@ -76,6 +90,7 @@ class VoicePolicyAndEngineTests(unittest.TestCase):
         policy = voice_policy({})
         self.assertTrue(policy["enabled"])
         self.assertEqual(policy["engine"], "auto")
+        self.assertEqual(policy["gender"], "any")
         self.assertFalse(policy["auto_speak"])
         self.assertEqual(policy["rate"], 0)
         self.assertEqual(policy["volume"], 100)
@@ -84,6 +99,7 @@ class VoicePolicyAndEngineTests(unittest.TestCase):
                 "voice": {
                     "enabled": False,
                     "engine": "nope",
+                    "gender": "F",
                     "rate": 99,
                     "volume": -5,
                     "max_chars": 1,
@@ -94,17 +110,43 @@ class VoicePolicyAndEngineTests(unittest.TestCase):
         )
         self.assertFalse(clamped["enabled"])
         self.assertEqual(clamped["engine"], "auto")
+        self.assertEqual(clamped["gender"], "female")
         self.assertEqual(clamped["rate"], 10)
         self.assertEqual(clamped["volume"], 0)
         self.assertEqual(clamped["max_chars"], 100)
         self.assertEqual(clamped["timeout_seconds"], 300)
         self.assertTrue(clamped["auto_speak"])
+        self.assertEqual(normalize_gender("M"), "male")
+        self.assertEqual(normalize_gender("Woman"), "female")
+        self.assertEqual(normalize_gender("bogus"), "any")
 
     def test_parse_aliases(self):
         self.assertEqual(parse_voice_command(""), ("status", ""))
         self.assertEqual(parse_voice_command("say hello there"), ("speak", "hello there"))
         self.assertEqual(parse_voice_command("list"), ("voices", ""))
         self.assertEqual(parse_voice_command("save out.wav | hi"), ("save", "out.wav | hi"))
+        self.assertEqual(parse_voice_command("gender female"), ("gender", "female"))
+        self.assertEqual(parse_voice_command("set Zira"), ("set", "Zira"))
+
+    def test_voice_gender_detection(self):
+        self.assertEqual(voice_gender({"name": "Microsoft David Desktop", "gender": "Male"}), "male")
+        self.assertEqual(voice_gender({"name": "Microsoft Zira Desktop", "gender": "Female"}), "female")
+        self.assertEqual(voice_gender({"name": "Samantha", "gender": ""}), "female")
+        self.assertEqual(voice_gender({"name": "Alex", "gender": ""}), "male")
+        self.assertEqual(voice_gender({"name": "Novelty", "gender": ""}), "")
+        voices = [
+            {"name": "Microsoft David Desktop", "gender": "Male"},
+            {"name": "Microsoft Zira Desktop", "gender": "Female"},
+        ]
+        self.assertEqual(
+            select_voice_for_gender(voices, "female")["name"],
+            "Microsoft Zira Desktop",
+        )
+        self.assertEqual(
+            select_voice_for_gender(voices, "male")["name"],
+            "Microsoft David Desktop",
+        )
+        self.assertIsNone(select_voice_for_gender(voices, "any"))
 
     def test_engine_detection_platforms(self):
         with mock.patch("grid_core.voice.sys.platform", "win32"), \
@@ -202,6 +244,7 @@ class VoicePolicyAndEngineTests(unittest.TestCase):
         )
         self.assertEqual(espeak[0]["name"], "english-us")
         self.assertEqual(espeak[0]["culture"], "en-us")
+        self.assertEqual(voice_gender(espeak[0]), "male")
 
     def test_prepare_text_and_paths(self):
         text, truncated = _prepare_text("  Hello\x00\n  world  ", 100)
@@ -326,6 +369,36 @@ class VoiceManagerTests(unittest.TestCase):
         ):
             self.assertIn("unavailable", manager.speak("hi", {}))
 
+    def test_gender_selects_installed_voice(self):
+        manager = VoiceManager()
+        voices = [
+            {"name": "Microsoft David Desktop", "gender": "Male",
+             "culture": "en-US", "age": "Adult"},
+            {"name": "Microsoft Zira Desktop", "gender": "Female",
+             "culture": "en-US", "age": "Adult"},
+        ]
+        proc = FakeProc()
+        with mock.patch("grid_core.voice.detect_engine", return_value=SAPI_INFO), \
+                mock.patch.object(manager, "list_voices", return_value=(voices, "")), \
+                mock.patch("grid_core.voice.subprocess.Popen", return_value=proc) as popen:
+            result = manager.speak("hello", {"voice": {"gender": "female"}})
+            self.assertIn("Microsoft Zira Desktop", result)
+            env = popen.call_args.kwargs["env"]
+            self.assertEqual(env["GRID_TTS_VOICE"], "Microsoft Zira Desktop")
+
+            result_male = manager.speak("hello", {"voice": {"gender": "male"}})
+            self.assertIn("Microsoft David Desktop", result_male)
+            env = popen.call_args.kwargs["env"]
+            self.assertEqual(env["GRID_TTS_VOICE"], "Microsoft David Desktop")
+        with mock.patch("grid_core.voice.detect_engine", return_value=SAPI_INFO), \
+                mock.patch.object(
+                    manager, "list_voices",
+                    return_value=([voices[0]], ""),
+                ):
+            failed = manager.speak("hello", {"voice": {"gender": "female"}})
+        self.assertTrue(failed.startswith("Error:"))
+        self.assertIn("no female voice found", failed)
+
     def test_save_writes_artifact(self):
         manager = VoiceManager()
         with tempfile.TemporaryDirectory() as tmp:
@@ -418,6 +491,67 @@ class VoiceCommandTests(unittest.TestCase):
             self.assertIn("Stopped", voice_command("stop", config=config, manager=manager))
             manager.stop_result = False
             self.assertIn("No active speech", voice_command("stop", config=config, manager=manager))
+
+    def test_gender_and_set_commands(self):
+        manager = FakeVoiceManager(
+            voices=[
+                {"name": "Microsoft David Desktop", "culture": "en-US",
+                 "gender": "Male", "age": "Adult"},
+                {"name": "Microsoft Zira Desktop", "culture": "en-US",
+                 "gender": "Female", "age": "Adult"},
+            ]
+        )
+        saved = []
+        with mock.patch("grid_core.voice.detect_engine", return_value=SAPI_INFO):
+            self.assertEqual(
+                voice_command("gender", config={}, manager=manager),
+                "Voice gender: any",
+            )
+            self.assertIn(
+                "Usage", voice_command("gender maybe", config={}, manager=manager)
+            )
+            self.assertIn(
+                "Error", voice_command("gender female", config={}, manager=manager)
+            )
+            msg = voice_command(
+                "gender female",
+                config={"voice": {"voice": "Microsoft David Desktop"}},
+                manager=manager,
+                save=lambda update: saved.append(update),
+            )
+            self.assertIn("Voice gender set to female", msg)
+            self.assertIn("Microsoft Zira Desktop", msg)
+            self.assertEqual(
+                saved[-1],
+                {"voice": {"voice": "", "gender": "female"}},
+            )
+            status = voice_command(
+                "gender", config={"voice": {"gender": "female"}},
+                manager=manager,
+            )
+            self.assertIn("Voice gender: female", status)
+            self.assertIn("Microsoft Zira Desktop", status)
+
+            self.assertIn(
+                "Usage", voice_command("set", config={}, manager=manager)
+            )
+            self.assertIn(
+                "Error", voice_command("set Unknown", config={}, manager=manager)
+            )
+            set_msg = voice_command(
+                "set Microsoft David Desktop",
+                config={"voice": {}},
+                manager=manager,
+                save=lambda update: saved.append(update),
+            )
+            self.assertIn("Voice set to Microsoft David Desktop", set_msg)
+            self.assertEqual(
+                saved[-1],
+                {"voice": {
+                    "voice": "Microsoft David Desktop",
+                    "gender": "male",
+                }},
+            )
 
     def test_usage_and_auto_toggle(self):
         manager = FakeVoiceManager()

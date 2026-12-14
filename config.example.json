@@ -197,6 +197,7 @@
     "enabled": true,
     "engine": "auto",
     "voice": "",
+    "gender": "any",
     "rate": 0,
     "volume": 100,
     "max_chars": 4000,

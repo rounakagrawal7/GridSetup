@@ -5,12 +5,14 @@
 - Voice/TTS: added optional local speech output through built-in OS engines
   (Windows SAPI via PowerShell, macOS `say`, Linux `espeak-ng`/`espeak`) in
   `grid_core/voice.py`. Added `voice` tool and `/voice
-  status|voices|speak|save|stop|auto|help` on the CLI, TUI, API, desktop and
-  Android with full subcommand autocomplete. `save` produces WAV/AIFF artifacts
-  and `grid.artifact` events; `voice.auto_speak` optionally reads final replies
-  in the TUI, classic CLI and API host. No microphone capture/STT. Added
-  `GET /api/v1/voice`. Covered by offline tests plus a live Windows SAPI voice
-  listing and WAV synthesis smoke test.
+  status|voices|speak|save|stop|auto|gender|set|help` on the CLI, TUI, API,
+  desktop and Android with full subcommand autocomplete. Added male/female/any
+  voice selection (`voice.gender`, `/voice gender`, `/voice set <voice>`), with
+  explicit voice names overriding the gender preference. `save` produces
+  WAV/AIFF artifacts and `grid.artifact` events; `voice.auto_speak` optionally
+  reads final replies in the TUI, classic CLI and API host. No microphone
+  capture/STT. Added `GET /api/v1/voice`. Covered by offline tests plus a live
+  Windows SAPI voice listing and WAV synthesis smoke test.
 
 - Browser automation: added the optional Playwright-backed `browser` tool
   (`grid_core/browser.py`) with a persistent worker-thread session, system

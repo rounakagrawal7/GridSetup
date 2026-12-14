@@ -28,6 +28,7 @@ DEFAULT_VOICE_POLICY: Dict[str, Any] = {
     "enabled": True,
     "engine": "auto",
     "voice": "",
+    "gender": "any",
     "rate": 0,
     "volume": 100,
     "max_chars": 4000,
@@ -43,6 +44,8 @@ VOICE_COMMANDS: Tuple[str, ...] = (
     "save",
     "stop",
     "auto",
+    "gender",
+    "set",
     "help",
 )
 
@@ -106,6 +109,7 @@ def voice_policy(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         engine = "auto"
     policy["engine"] = engine
     policy["voice"] = str(policy.get("voice") or "").strip()
+    policy["gender"] = normalize_gender(policy.get("gender", "any"))
     policy["output_dir"] = str(
         policy.get("output_dir") or "refs/voice"
     ).strip()
@@ -133,6 +137,63 @@ def parse_voice_command(spec: str) -> Tuple[str, str]:
     action = _ALIASES.get(action, action)
     arg = parts[1].strip() if len(parts) > 1 else ""
     return action, arg
+
+
+def normalize_gender(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    if text in ("", "any", "default", "all", "none"):
+        return "any"
+    if text in ("male", "m", "man", "masculine", "boy"):
+        return "male"
+    if text in ("female", "f", "woman", "feminine", "girl"):
+        return "female"
+    return "any"
+
+
+_FEMALE_VOICE_NAMES = {
+    "zira", "hazel", "susan", "samantha", "victoria", "karen", "moira",
+    "tessa", "fiona", "allison", "ava", "zoe", "serena", "kate", "joelle",
+    "noelle", "paulina", "monica", "amelie", "anna", "ellen", "ioana",
+    "laura", "lekha", "luciana", "mariska", "mei-jia", "melina", "milena",
+    "sin-ji", "ting-ting", "yuna", "zosia", "sara", "alice", "kathy",
+    "agnes", "vicki", "princess", "flo", "sandy", "shelley", "grandma",
+    "eva", "linda", "heather", "jenny", "aria", "emma", "sonia", "libby",
+}
+
+_MALE_VOICE_NAMES = {
+    "david", "mark", "george", "ryan", "guy", "alex", "daniel", "fred",
+    "tom", "aaron", "arthur", "gordon", "junior", "ralph", "albert",
+    "evan", "nathan", "thomas", "oliver", "lee", "christopher", "eric",
+    "roger", "steffan", "william", "james", "liam", "connor", "elliot",
+    "grandpa", "eddy", "rocko", "reza", "magnus", "jorge", "diego",
+}
+
+
+def voice_gender(voice: Dict[str, Any]) -> str:
+    raw_gender = normalize_gender(voice.get("gender"))
+    if raw_gender != "any":
+        return raw_gender
+    name = str(voice.get("name") or "").strip().lower()
+    if not name:
+        return ""
+    tokens = set(re.findall(r"[a-z]+", name))
+    if tokens & _FEMALE_VOICE_NAMES:
+        return "female"
+    if tokens & _MALE_VOICE_NAMES:
+        return "male"
+    return ""
+
+
+def select_voice_for_gender(
+    voices: List[Dict[str, Any]], gender: str
+) -> Optional[Dict[str, Any]]:
+    want = normalize_gender(gender)
+    if want == "any":
+        return None
+    for voice in voices or []:
+        if voice_gender(voice) == want:
+            return voice
+    return None
 
 
 def _powershell_exe() -> str:
@@ -245,6 +306,20 @@ def voice_status_dict(
         speaking = manager.is_speaking()
         if info["available"]:
             voices, voices_error = manager.list_voices(config)
+    effective_voice = policy["voice"]
+    voice_error = ""
+    if (
+        not effective_voice
+        and policy["gender"] != "any"
+        and info["available"]
+    ):
+        match = select_voice_for_gender(voices, policy["gender"])
+        if match:
+            effective_voice = str(match.get("name") or "")
+        else:
+            voice_error = (
+                f"no {policy['gender']} voice found among installed voices"
+            )
     return {
         "enabled": policy["enabled"],
         "engine": info.get("engine", ""),
@@ -255,6 +330,9 @@ def voice_status_dict(
         "speaking": speaking,
         "voices": voices,
         "voices_error": voices_error,
+        "gender": policy["gender"],
+        "effective_voice": effective_voice,
+        "voice_error": voice_error,
         "policy": policy,
     }
 
@@ -266,14 +344,17 @@ def voice_status_text(
     status = voice_status_dict(config, manager)
     policy = status["policy"]
     engine = status["engine"] or "unavailable"
+    voice_label = status.get("effective_voice") or "(system default)"
     lines = [
         f"Voice/TTS: {'enabled' if status['enabled'] else 'disabled'} | "
         f"engine={engine} | speaking={'yes' if status['speaking'] else 'no'}",
-        f"Voice: {policy['voice'] or '(system default)'} | "
+        f"Voice: {voice_label} | gender={status.get('gender', 'any')} | "
         f"rate={policy['rate']} | volume={policy['volume']}",
         f"Auto-speak: {'on' if policy['auto_speak'] else 'off'} | "
         f"output_dir={policy['output_dir']}",
     ]
+    if status.get("voice_error"):
+        lines.append(f"Voice selection: {status['voice_error']}.")
     if not status["engine_available"]:
         lines.append(
             f"Engine unavailable: {status['engine_reason'] or 'not found'}."
@@ -291,7 +372,10 @@ def voice_status_text(
         elif status["voices_error"]:
             lines.append(f"Voices: {status['voices_error']}")
         lines.append("Use /voice voices to list voice names.")
-    lines.append("Commands: /voice status|voices|speak <text>|save [path] | <text>|stop|auto on|off")
+    lines.append(
+        "Commands: /voice status|voices|speak <text>|save [path] | <text>|stop|"
+        "auto on|off|gender male|female|any|set <voice>"
+    )
     return "\n".join(lines)
 
 
@@ -543,6 +627,57 @@ class VoiceManager:
         _terminate_process(proc)
         return True
 
+    def resolve_voice(
+        self, config: Optional[Dict[str, Any]] = None
+    ) -> Tuple[str, str, str]:
+        policy = voice_policy(config)
+        gender = policy["gender"]
+        if policy["voice"] or gender == "any":
+            return policy["voice"], gender, ""
+        info = detect_engine(config)
+        if not info.get("available"):
+            return "", gender, info.get("reason") or "TTS engine unavailable"
+        voices, error = self.list_voices(config)
+        match = select_voice_for_gender(voices, gender)
+        if match:
+            return str(match.get("name") or ""), gender, ""
+        if error and not voices:
+            return "", gender, f"could not list voices: {error}"
+        names = ", ".join(
+            str(v.get("name") or "") for v in voices[:8] if v.get("name")
+        )
+        detail = names or "none"
+        return "", gender, (
+            f"no {gender} voice found among installed voices ({detail})"
+        )
+
+    def _resolve_policy_voice(
+        self,
+        config: Optional[Dict[str, Any]],
+        policy: Dict[str, Any],
+        info: Dict[str, Any],
+    ) -> Tuple[Dict[str, Any], str]:
+        resolved = dict(policy)
+        if resolved["voice"] or resolved["gender"] == "any":
+            return resolved, ""
+        if not info.get("available"):
+            return resolved, ""
+        voices, error = self.list_voices(config)
+        match = select_voice_for_gender(voices, resolved["gender"])
+        if match:
+            resolved["voice"] = str(match.get("name") or "")
+            resolved["voice_source"] = "gender"
+            return resolved, ""
+        if error and not voices:
+            return resolved, f"could not list voices: {error}"
+        names = ", ".join(
+            str(v.get("name") or "") for v in voices[:8] if v.get("name")
+        )
+        return resolved, (
+            f"no {resolved['gender']} voice found among installed voices "
+            f"({names or 'none'})"
+        )
+
     def list_voices(
         self,
         config: Optional[Dict[str, Any]] = None,
@@ -601,6 +736,11 @@ class VoiceManager:
         info = detect_engine(config)
         if not info.get("available"):
             return f"Error: TTS engine unavailable: {info.get('reason') or 'not found'}"
+        policy, selection_error = self._resolve_policy_voice(
+            config, policy, info
+        )
+        if selection_error:
+            return f"Error: {selection_error}"
         if self.is_speaking():
             self.stop()
         args, env = _speech_invocation(info, policy, prepared)
@@ -662,6 +802,11 @@ class VoiceManager:
         info = detect_engine(config)
         if not info.get("available"):
             return f"Error: TTS engine unavailable: {info.get('reason') or 'not found'}"
+        policy, selection_error = self._resolve_policy_voice(
+            config, policy, info
+        )
+        if selection_error:
+            return f"Error: {selection_error}"
         path = Path(output_path)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -773,6 +918,100 @@ def voice_command(
         if not arg.strip():
             return "Usage: /voice speak <text>"
         return mgr.speak(arg.strip(), config, workspace)
+    if action == "gender":
+        policy = voice_policy(config)
+        want_raw = arg.strip().lower()
+        if not want_raw or want_raw in ("status", "show"):
+            current = policy["gender"]
+            if current == "any":
+                return "Voice gender: any"
+            resolver = getattr(mgr, "resolve_voice", None)
+            if callable(resolver):
+                voice, _gender, error = resolver(config)
+            else:
+                voices, error = mgr.list_voices(config)
+                match = select_voice_for_gender(voices, current)
+                voice = str(match.get("name") or "") if match else ""
+            text = f"Voice gender: {current}"
+            if voice:
+                text += f" (selected voice: {voice})"
+            elif error:
+                text += f" ({error})"
+            return text
+        choices = {
+            "male": "male", "m": "male", "man": "male",
+            "female": "female", "f": "female", "woman": "female",
+            "any": "any", "default": "any", "all": "any",
+        }
+        if want_raw not in choices:
+            return "Usage: /voice gender [male|female|any]"
+        want = choices[want_raw]
+        if save is None:
+            return (
+                "Error: voice gender can only be changed with "
+                "/voice gender male|female|any (or edit config.json)."
+            )
+        existing = config.get("voice") if isinstance(config, dict) else {}
+        voice_cfg = dict(existing) if isinstance(existing, dict) else {}
+        voice_cfg["gender"] = want
+        if want in ("male", "female"):
+            voice_cfg["voice"] = ""
+        try:
+            save({"voice": voice_cfg})
+        except Exception as exc:
+            return f"Error: could not save voice config: {exc}"
+        message = f"Voice gender set to {want}."
+        if want != "any":
+            voices, error = mgr.list_voices(config)
+            match = select_voice_for_gender(voices, want)
+            if match:
+                message += f" Selected voice: {match.get('name')}."
+            elif error and not voices:
+                message += f" Could not list voices: {error}."
+            else:
+                message += (
+                    " No matching installed voice found; use /voice voices "
+                    "or /voice set <name>."
+                )
+        return message
+    if action == "set":
+        if not arg.strip():
+            return "Usage: /voice set <voice name>"
+        if save is None:
+            return (
+                "Error: voice selection can only be changed with "
+                "/voice set <voice> (or edit config.json)."
+            )
+        voices, error = mgr.list_voices(config)
+        if not voices:
+            detail = f": {error}" if error else ""
+            return f"Error: no installed voices found{detail}."
+        query = arg.strip().lower()
+        exact = [
+            row for row in voices
+            if str(row.get("name") or "").strip().lower() == query
+        ]
+        matches = exact or [
+            row for row in voices
+            if query in str(row.get("name") or "").lower()
+        ]
+        if not matches:
+            return f"Error: no installed voice matching '{arg}'. Use /voice voices."
+        if len(matches) > 1 and not exact:
+            names = ", ".join(str(row.get("name") or "") for row in matches[:6])
+            return f"Error: '{arg}' matches multiple voices: {names}."
+        picked = matches[0]
+        canonical = str(picked.get("name") or arg.strip())
+        detected = voice_gender(picked) or "any"
+        existing = config.get("voice") if isinstance(config, dict) else {}
+        voice_cfg = dict(existing) if isinstance(existing, dict) else {}
+        voice_cfg["voice"] = canonical
+        voice_cfg["gender"] = detected
+        try:
+            save({"voice": voice_cfg})
+        except Exception as exc:
+            return f"Error: could not save voice config: {exc}"
+        return f"Voice set to {canonical} (gender={detected})."
     if action == "save":
         if "|" not in arg:
             return "Usage: /voice save [path] | <text>"
@@ -812,11 +1051,13 @@ def voice_command(
         return (
             "Voice/TTS commands:\n"
             "  /voice status                 engine, voice, playback and auto-speak\n"
-            "  /voice voices                 list installed voices\n"
+            "  /voice voices                 list installed voices with gender\n"
             "  /voice speak <text>           speak text on the host speakers\n"
             "  /voice save [path] | <text>   save speech audio (artifact)\n"
             "  /voice stop                   stop current speech\n"
-            "  /voice auto on|off            speak chat replies automatically"
+            "  /voice auto on|off            speak chat replies automatically\n"
+            "  /voice gender male|female|any select voice gender preference\n"
+            "  /voice set <voice>            choose a specific installed voice\n"
         )
     return (
         f"Error: unknown voice command '{action}'. "
