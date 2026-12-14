@@ -10,6 +10,9 @@
   Core button, or clicking the orb) hides all panels and scales the reactor to
   the viewport with pointer-steered parallax, animated orbit rings, moons, dust
   particles, fan rays, HUD telemetry and voice controls (`Esc` exits); the
+  fullscreen **Directive Console** supports chatting in place with streaming
+  briefings, tool/artifact events, inline approvals, slash palette, quick
+  prompt chips, stop-run, auto-speak/voice settings and a collapse toggle. The
   topbar sidebar toggle hides/restores both side panels and persists locally.
   Includes Motion transitions, bundled local fonts, streaming chat, threads,
   approval cards, tool cards/artifacts,

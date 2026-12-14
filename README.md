@@ -1033,7 +1033,7 @@ Enter the 6-digit pairing code shown by `/pair` on the host or **Pair phone** in
 
 First-slice features:
 - **Command Deck shell** with a live Three.js/R3F GRID plasma reactor orb (idle / thinking / tool / approval / speaking / error states), animated rings, moons, dust particles, pointer parallax, waveform and HUD.
-- **Fullscreen Core mode** (`F`, the **Core** button, or click the orb): hides every panel and expands the reactor across the whole viewport with live telemetry, state copy, voice controls and pointer-steered camera; `Esc` or **Return to deck** exits. The topbar sidebar toggle collapses/restores the left and right panels (persisted locally).
+- **Fullscreen Core mode** (`F`, the **Core** button, or click the orb): hides every panel and expands the reactor across the whole viewport with live telemetry, state copy, voice controls and pointer-steered camera; `Esc` or **Return to deck** exits. Includes an integrated **Directive Console** so you can chat with GRID without leaving fullscreen: streaming replies, tool/artifact events, inline approvals, slash command palette, quick prompt chips, collapse toggle, auto-speak/voice settings and stop-run. The topbar sidebar toggle collapses/restores the left and right panels (persisted locally).
 - **Streaming chat** with GRID briefings, markdown rendering, token/latency chips and copy/speak controls.
 - **Threads / replay**, approval cards, tool cards, `grid.ui` cards and artifact cards.
 - **Tool dock + quick runner** with all tools grouped (Files, Research, Voice, Memory, System, Skills, Auto, Comms) and approve-on-demand for protected tools.

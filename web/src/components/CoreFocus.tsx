@@ -1,17 +1,11 @@
 import { motion } from "motion/react";
-import {
-  AudioLines,
-  BrainCircuit,
-  Cpu,
-  Minimize2,
-  Radio,
-  Settings2,
-  Square,
-  Volume2,
-} from "lucide-react";
-import type { HealthInfo, ModelInfo, OrbState } from "../types";
+import { Minimize2 } from "lucide-react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import type { PaletteState } from "../commands";
+import type { HealthInfo, ModelInfo, OrbState, ChatItem } from "../types";
 import type { SpeechController } from "../speech";
 import { STATE_COPY } from "../orbCopy";
+import { FocusConsole } from "./FocusConsole";
 import { OrbCore } from "./OrbCore";
 
 export function CoreFocus({
@@ -25,6 +19,20 @@ export function CoreFocus({
   onExit,
   reducedMotion,
   toolCount,
+  items,
+  running,
+  input,
+  onInputChange,
+  onSubmit,
+  onStop,
+  onComposerKeyDown,
+  palette,
+  slashSelected,
+  onSlashSelect,
+  onSlashApply,
+  onApprove,
+  onDeny,
+  onAlways,
 }: {
   open: boolean;
   orbState: OrbState;
@@ -36,6 +44,20 @@ export function CoreFocus({
   onExit: () => void;
   reducedMotion: boolean;
   toolCount?: number;
+  items: ChatItem[];
+  running: boolean;
+  input: string;
+  onInputChange: (value: string, element?: HTMLTextAreaElement) => void;
+  onSubmit: (text: string) => void;
+  onStop: () => void;
+  onComposerKeyDown: (event: ReactKeyboardEvent<HTMLTextAreaElement>) => void;
+  palette: PaletteState | null;
+  slashSelected: number;
+  onSlashSelect: (index: number) => void;
+  onSlashApply: (index: number) => void;
+  onApprove: (id: string) => Promise<void>;
+  onDeny: (id: string) => Promise<void>;
+  onAlways: (id: string) => Promise<void>;
 }) {
   if (!open) return null;
   const copy = STATE_COPY[orbState];
@@ -100,7 +122,7 @@ export function CoreFocus({
       </header>
 
       <div className="focus-hint" aria-hidden="true">
-        MOVE POINTER TO STEER CORE <b>//</b> F OR ESC TO EXIT
+        MOVE POINTER TO STEER CORE <b>//</b> CHAT BELOW <b>//</b> ESC TO EXIT
       </div>
 
       <aside className="focus-telemetry" aria-hidden="true">
@@ -148,60 +170,26 @@ export function CoreFocus({
           </div>
         </motion.div>
 
-        <div className="focus-side">
-          <div className={`brain-chip ${isLocal ? "local" : "cloud"}`}>
-            <BrainCircuit size={16} />
-            <div>
-              <span>{isLocal ? "LOCAL BRAIN" : "CLOUD BRAIN"}</span>
-              <strong>{model}</strong>
-            </div>
-          </div>
-          <div className="focus-side-row">
-            <button
-              type="button"
-              className={`voice-pill ${speech.settings.autoSpeak ? "on" : ""}`}
-              onClick={() =>
-                speech.updateSettings({ autoSpeak: !speech.settings.autoSpeak })
-              }
-              title="Toggle auto-speak for final briefings"
-            >
-              <Radio size={13} />
-              AUTO-SPEAK {speech.settings.autoSpeak ? "ON" : "OFF"}
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={onOpenVoice}
-              aria-label="Voice settings"
-              title="Voice settings"
-            >
-              <Settings2 size={16} />
-            </button>
-            {speech.speaking ? (
-              <button
-                type="button"
-                className="icon-btn danger"
-                onClick={speech.stop}
-                aria-label="Stop speaking"
-                title="Stop speaking"
-              >
-                <Square size={14} />
-              </button>
-            ) : null}
-          </div>
-          <div className="focus-voice-line">
-            <Volume2 size={14} />
-            <span>{speech.effectiveLabel}</span>
-          </div>
-          <div className="focus-side-stats">
-            <span>
-              <AudioLines size={12} /> {speech.settings.mode.toUpperCase()}
-            </span>
-            <span>
-              <Cpu size={12} /> {isLocal ? "ON-DEVICE" : "REMOTE"}
-            </span>
-          </div>
-        </div>
+        <FocusConsole
+          items={items}
+          running={running}
+          input={input}
+          onInputChange={onInputChange}
+          onSubmit={onSubmit}
+          onStop={onStop}
+          onComposerKeyDown={onComposerKeyDown}
+          palette={palette}
+          slashSelected={slashSelected}
+          onSlashSelect={onSlashSelect}
+          onSlashApply={onSlashApply}
+          onApprove={onApprove}
+          onDeny={onDeny}
+          onAlways={onAlways}
+          speech={speech}
+          onOpenVoice={onOpenVoice}
+          isLocal={isLocal}
+          model={model}
+        />
       </footer>
     </div>
   );

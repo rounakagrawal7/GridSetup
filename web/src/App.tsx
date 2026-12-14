@@ -199,6 +199,7 @@ export default function App() {
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (phase !== "ready") return;
+      if (event.defaultPrevented) return;
       if (event.key === "Escape" && coreFocus && !voiceOpen) {
         event.preventDefault();
         setCoreFocus(false);
@@ -482,7 +483,16 @@ export default function App() {
     const entry = palette.entries[index];
     setInput(entry.insertText);
     setSlashSelected(0);
-    textareaRef.current?.focus();
+  }
+
+  function updateComposerInput(value: string, element?: HTMLTextAreaElement) {
+    setInput(value);
+    setSlashSelected(0);
+    setSlashDismissed(false);
+    if (element) {
+      element.style.height = "auto";
+      element.style.height = `${Math.min(180, element.scrollHeight)}px`;
+    }
   }
 
   function handleComposerKeyDown(
@@ -689,14 +699,9 @@ export default function App() {
                     : "Directive for GRID… type / for commands"
                 }
                 value={input}
-                onChange={(event) => {
-                  setInput(event.target.value);
-                  setSlashSelected(0);
-                  setSlashDismissed(false);
-                  const target = event.currentTarget;
-                  target.style.height = "auto";
-                  target.style.height = `${Math.min(180, target.scrollHeight)}px`;
-                }}
+                onChange={(event) =>
+                  updateComposerInput(event.target.value, event.currentTarget)
+                }
                 onKeyDown={handleComposerKeyDown}
               />
               <button
@@ -744,6 +749,20 @@ export default function App() {
         onExit={() => setCoreFocus(false)}
         reducedMotion={reducedMotion}
         toolCount={tools.length}
+        items={session.items}
+        running={session.running}
+        input={input}
+        onInputChange={updateComposerInput}
+        onSubmit={(text) => void submitRaw(text)}
+        onStop={stopRun}
+        onComposerKeyDown={handleComposerKeyDown}
+        palette={palette}
+        slashSelected={slashSelected}
+        onSlashSelect={setSlashSelected}
+        onSlashApply={applySuggestion}
+        onApprove={(id) => handleApproval(id, "approve")}
+        onDeny={(id) => handleApproval(id, "deny")}
+        onAlways={(id) => handleApproval(id, "always")}
       />
       <VoiceModal open={voiceOpen} onClose={() => setVoiceOpen(false)} speech={speech} />
     </div>
