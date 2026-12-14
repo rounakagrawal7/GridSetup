@@ -130,6 +130,18 @@ class SlashPaletteTest {
     }
 
     @Test
+    fun voiceCommandAndSubcommandsAreAvailable() {
+        val command = assertNotNull(palette("/voi"))
+        assertTrue(command.suggestions.any { it.label == "/voice" })
+        val result = assertNotNull(palette("/voice "))
+        assertEquals("SUBCOMMANDS · /voice · 7", result.header)
+        val auto = result.suggestions.first { it.label == "auto" }
+        assertEquals("/voice auto ", auto.applyText)
+        val filtered = assertNotNull(palette("/voice spe"))
+        assertEquals(listOf("speak"), filtered.suggestions.map { it.label })
+    }
+
+    @Test
     fun serverSubcommandsFillAppCommandsWithoutTheirs() {
         val result = assertNotNull(palette("/rea "))
         assertTrue(result.suggestions.any { it.label == "authorized" })

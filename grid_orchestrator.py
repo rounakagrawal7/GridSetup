@@ -178,6 +178,11 @@ class GridOrchestrator:
             "close when done. Browser requests follow security.network; if a host is blocked, ask "
             "the user to add it with /security allow <host>. Prefer web_fetch for simple static pages. "
             "Use browser status to check installation and session state.\n\n"
+            "VOICE: Use voice speak <text> to speak on the host speakers, or voice save [path] | <text> "
+            "to save a WAV/AIFF artifact. Check voice status or voice voices when needed. Prefer short, "
+            "natural spoken summaries; do not speak secrets or long raw tool output. Microphone capture/STT "
+            "is not available. When voice.auto_speak is on, replies are spoken automatically; the user can "
+            "toggle it with /voice auto on|off.\n\n"
             "MEMORY: When the user asks you to remember a durable fact, call memory_add with the fact. "
             "Never claim you saved something without calling it.\n\n"
             "SUBAGENTS: Use subagent <role> | <task> to delegate focused isolated work. "
@@ -581,6 +586,8 @@ class GridOrchestrator:
             (r"(?:what is|what's|get|show)\s+(?:the )?weather\s+(?:in |for |at )?(.+)", "weather", "{0}"),
             (r"(?:search|google|look up)\s+(?:the web|the internet|web)?\s*(.+)", "web_search",
              lambda m: re.sub(r"^(?:online\s+)?(?:about|for|on)\s+", "", m.group(1).strip(), flags=re.I)),
+            (r"^(?:speak|say)\s+(.+?)\s+(?:out\s+loud|aloud)\s*[.!]?$", "voice", lambda m: f"speak {m.group(1)}"),
+            (r"^(?:speak|say)\s+out\s+loud[:,\s]+(.+)$", "voice", lambda m: f"speak {m.group(1)}"),
             (r"^(?:rea|reverse[- ]?engineer|tear\s*down)\s+(.+)$", "rea", "{0}"),
             (r"dork\s+(?:for|search|query)?\s*(.+)", "dork", "{0}"),
             (r"(?:run|use|try)\s+a?\s*(?:google\s+)?dork\s+(.+)", "dork", "{0}"),

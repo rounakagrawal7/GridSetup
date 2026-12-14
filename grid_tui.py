@@ -144,6 +144,7 @@ HOST_ONLY_COMMANDS = {
     "/security": "Security preset and network rules",
     "/subagents": "Isolated subagents: status, roles, history, run",
     "/browser": "Browser automation: open, text, click, fill, screenshot",
+    "/voice": "Voice/TTS: status, voices, speak, save, stop, auto",
     "/persona": "GRID identity",
     "/jobs": "Dynamic skills",
     "/social": "Moltbook social",
@@ -233,6 +234,15 @@ STATIC_SUBCOMMANDS = {
         ("wait", "Wait milliseconds or visible selector"),
         ("screenshot", "Capture a screenshot"),
         ("pdf", "Save the page as PDF"),
+    ],
+    "/voice": [
+        ("status", "Show TTS engine, voice and playback state"),
+        ("voices", "List installed local voices"),
+        ("speak", "Speak text on the host speakers"),
+        ("save", "Save speech audio: [path] | <text>"),
+        ("stop", "Stop current speech playback"),
+        ("auto", "Speak chat replies automatically: on|off"),
+        ("help", "Show voice commands"),
     ],
     "/persona": [("set", "Set identity"), ("clear", "Clear identity")],
     "/export": [("json", "Export JSON"), ("txt", "Export text"), ("html", "Export HTML")],
@@ -5810,6 +5820,12 @@ class GridTuiApp(App):
                 if self.agent_module is not None:
                     self.agent_module.set_event_sink(None)
             self._after_turn(prompt, answer)
+            try:
+                from grid_core.voice import voice_auto_speak
+
+                voice_auto_speak(answer, self.agent_module.load_config() if self.agent_module is not None else None)
+            except Exception:
+                pass
         except Exception as exc:
             answer = f"[TUI error] {exc}"
         finally:

@@ -192,5 +192,16 @@
     "full_page_screenshots": false,
     "max_text_chars": 12000,
     "max_links": 100
+  },
+  "voice": {
+    "enabled": true,
+    "engine": "auto",
+    "voice": "",
+    "rate": 0,
+    "volume": 100,
+    "max_chars": 4000,
+    "timeout_seconds": 60,
+    "output_dir": "refs/voice",
+    "auto_speak": false
   }
 }

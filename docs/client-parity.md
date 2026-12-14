@@ -40,6 +40,7 @@ GRID has three clients. They should not all become the same app.
 | Semantic memory recall | Yes (hybrid) | Planned | Planned |
 | Subagents | Tool + `/subagents` | Tool card + `/subagents` | Tool card + `/subagents` (no dedicated panel) |
 | Browser automation | Tool + `/browser` | Tool/artifact cards + `/browser` | Tool/artifact cards + `/browser` |
+| Voice / TTS | Tool + `/voice` + auto-speak | Tool/artifact cards + `/voice` (host playback) | Tool/artifact cards + `/voice` (host playback) |
 | Attachments | Partial | Yes | Yes |
 | Notifications | No | Native OS | WorkManager + foreground |
 
@@ -93,9 +94,10 @@ Android explicitly does **not** get:
 8. ✅ Memory provenance, tombstones and hybrid semantic recall
 9. ✅ Subagents
 10. ✅ Browser automation
-11. Next: voice/TTS, web client, media, iOS, cloud backends
-12. Last: standalone installer and auto-update
-13. Next: skill/plugin ecosystem and Discord
+11. ✅ Voice/TTS (local speech output; STT out of scope)
+12. Next: web client, media, iOS, cloud backends
+13. Last: standalone installer and auto-update
+14. Next: skill/plugin ecosystem and Discord
 
 ## Definition of done
 

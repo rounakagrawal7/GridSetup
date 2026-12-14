@@ -922,6 +922,16 @@ class TerminalUiTests(unittest.IsolatedAsyncioTestCase):
         completion = static_text(self.app.query_one("#completion"))
         self.assertIn("/browser screenshot", completion)
         self.assertNotIn("/browser fill", completion)
+        composer.value = "/voice "
+        await self.pilot.pause()
+        completion = static_text(self.app.query_one("#completion"))
+        for expected in ("status", "voices", "speak", "save", "stop", "auto", "help"):
+            self.assertIn(f"/voice {expected}", completion)
+        composer.value = "/voice spe"
+        await self.pilot.pause()
+        completion = static_text(self.app.query_one("#completion"))
+        self.assertIn("/voice speak", completion)
+        self.assertNotIn("/voice save", completion)
 
     async def test_turn_is_persisted(self):
         class FakeMemory:

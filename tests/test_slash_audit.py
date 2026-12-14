@@ -134,6 +134,16 @@ class SlashCompletionTests(unittest.TestCase):
         )
         self.assertEqual(self.pairs("/browser fi"), [("fill", "/browser")])
 
+    def test_voice_command_and_subcommands_complete(self):
+        from grid_core.voice import VOICE_COMMANDS
+
+        self.assertIn("/voice", [value for value, _meta in self.pairs("/voi")])
+        values = [value for value, _meta in self.pairs("/voice ")]
+        for expected in VOICE_COMMANDS:
+            self.assertIn(expected, values)
+        self.assertEqual(self.pairs("/voice spe"), [("speak", "/voice")])
+        self.assertEqual(self.pairs("/voice auto"), [("auto", "/voice")])
+
     def test_non_slash_text_has_no_completions(self):
         self.assertEqual(self.pairs("hello"), [])
 

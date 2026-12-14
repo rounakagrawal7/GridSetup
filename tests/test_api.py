@@ -1128,6 +1128,94 @@ class APITestCase(unittest.TestCase):
             self.assertEqual(approval.status_code, 409)
             self.assertTrue(approval.json()["approval_required"])
 
+    def test_voice_endpoint_and_command(self):
+        manager = mock.Mock()
+        manager.is_speaking.return_value = False
+        manager.list_voices.return_value = (
+            [
+                {
+                    "name": "Microsoft Zira Desktop",
+                    "culture": "en-US",
+                    "gender": "Female",
+                    "age": "Adult",
+                }
+            ],
+            "",
+        )
+        manager.speak.return_value = "Speaking with Microsoft Zira Desktop (sapi)."
+        engine_info = {
+            "engine": "sapi",
+            "requested": "auto",
+            "available": True,
+            "executable": "powershell.exe",
+            "reason": "",
+        }
+        config = {"voice": {"voice": "Microsoft Zira Desktop", "auto_speak": False}}
+        saved = []
+        with mock.patch("grid_core.voice.get_voice_manager", return_value=manager), \
+                mock.patch("grid_core.voice.detect_engine", return_value=engine_info), \
+                mock.patch.object(grid_agent, "load_config", return_value=config), \
+                mock.patch.object(
+                    grid_agent, "save_config",
+                    side_effect=lambda update: saved.append(update),
+                ):
+            info = requests.get(
+                f"{self.base}/voice", headers=self.headers, timeout=5
+            ).json()
+            self.assertTrue(info["ok"])
+            self.assertTrue(info["enabled"])
+            self.assertEqual(info["engine"], "sapi")
+            self.assertEqual(
+                info["voices"][0]["name"], "Microsoft Zira Desktop"
+            )
+
+            voices = requests.post(
+                f"{self.base}/command",
+                json={"command": "/voice voices"},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(voices.status_code, 200)
+            self.assertIn("Microsoft Zira Desktop", voices.json()["output"])
+
+            spoken = requests.post(
+                f"{self.base}/command",
+                json={"command": "/voice speak Hello there"},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(spoken.status_code, 200)
+            self.assertIn("Speaking", spoken.json()["output"])
+            manager.speak.assert_called_with(
+                "Hello there", config, mock.ANY
+            )
+
+            auto = requests.post(
+                f"{self.base}/command",
+                json={"command": "/voice auto on"},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(auto.status_code, 200)
+            self.assertIn("enabled", auto.json()["output"])
+            self.assertEqual(
+                saved,
+                [{"voice": {
+                    "voice": "Microsoft Zira Desktop",
+                    "auto_speak": True,
+                }}],
+            )
+
+            approval = requests.post(
+                f"{self.base}/tools/run",
+                json={"name": "voice", "input": "speak hello"},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(approval.status_code, 409)
+            self.assertTrue(approval.json()["approval_required"])
+            self.assertEqual(approval.json()["risk"], "local_write")
+
     def test_tools_info_includes_input_description(self):
         saved = Tools.registry.get("api_echo")
         Tools.registry["api_echo"] = {

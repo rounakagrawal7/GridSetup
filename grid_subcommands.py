@@ -214,6 +214,15 @@ SUBCOMMANDS: Dict[str, List[Dict[str, Any]]] = {
         _cmd("screenshot", "Capture a screenshot: [path]", "screenshot "),
         _cmd("pdf", "Save the page as PDF: [path]", "pdf "),
     ],
+    "voice": [
+        _cmd("status", "Show TTS engine, voice, playback and auto-speak state"),
+        _cmd("voices", "List installed local voices"),
+        _cmd("speak", "Speak text on the host: <text>", "speak "),
+        _cmd("save", "Save speech audio: [path] | <text>", "save "),
+        _cmd("stop", "Stop current speech playback"),
+        _cmd("auto", "Speak chat replies automatically: on|off", "auto "),
+        _cmd("help", "Show voice commands"),
+    ],
     "security": [
         _cmd("status", "Show network and sandbox policy"),
         _cmd("safe", "Allowlist network + Docker shell when available"),

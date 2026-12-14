@@ -2409,6 +2409,16 @@ class GridAPIServer:
             **browser_status_dict(cfg, get_browser_manager()),
         }
 
+    def _voice_info(self) -> Dict[str, Any]:
+        from grid_core.voice import get_voice_manager, voice_status_dict
+
+        loader = getattr(self.runtime, "load_config", None)
+        cfg = loader() if callable(loader) else {}
+        return {
+            "ok": True,
+            **voice_status_dict(cfg, get_voice_manager()),
+        }
+
     def _memory_info(self) -> Dict[str, Any]:
         tools = getattr(self.runtime, "Tools", None)
         recaller = getattr(tools, "recaller", None) if tools is not None else None
@@ -2574,6 +2584,11 @@ class GridAPIServer:
             from grid_permissions import browser_is_read_only
 
             if browser_is_read_only(tool_input):
+                risk = "read"
+        if name == "voice":
+            from grid_permissions import voice_is_read_only
+
+            if voice_is_read_only(tool_input):
                 risk = "read"
         if risk != "read" and not bool(body.get("approve")):
             return 409, {
@@ -2850,6 +2865,23 @@ class GridAPIServer:
             workspace=workspace,
         )
 
+    def _cmd_voice(self, args: str) -> str:
+        from grid_core.voice import voice_command
+
+        loader = getattr(self.runtime, "load_config", None)
+        saver = getattr(self.runtime, "save_config", None)
+        cfg = loader() if callable(loader) else {}
+        tools = getattr(self.runtime, "Tools", None)
+        workspace = str(
+            getattr(tools, "workspace", "") if tools is not None else ""
+        )
+        return voice_command(
+            args or "status",
+            config=cfg,
+            workspace=workspace,
+            save=saver if callable(saver) else None,
+        )
+
     def _cmd_rea(self, args: str) -> str:
         from grid_rea import authorize_host, list_allowlist, revoke_host
 
@@ -3103,6 +3135,7 @@ class GridAPIServer:
             "  /memory ...        = recall, add, profile, backfill\n"
             "  /subagents ...     = status, roles, history, run\n"
             "  /browser ...       = status, open, text, click, fill, screenshot\n"
+            "  /voice ...         = status, voices, speak, save, stop, auto\n"
             "  /life ...          = status, goals, commitments, tick\n"
             "  /plan              = toggle planner mode\n"
             "  /ref <id>          = read an offloaded tool output\n"
@@ -3132,6 +3165,7 @@ class GridAPIServer:
             "/security": self._cmd_security,
             "/subagents": self._cmd_subagents,
             "/browser": self._cmd_browser,
+            "/voice": self._cmd_voice,
             "/life": self._cmd_life,
             "/rea": self._cmd_rea,
             "/plan": self._cmd_plan,
@@ -3496,6 +3530,15 @@ class GridAPIServer:
                     stream.send(
                         {"type": "TEXT_MESSAGE_END", "messageId": message_id}
                     )
+            try:
+                from grid_core.voice import voice_auto_speak
+
+                loader = getattr(self.runtime, "load_config", None)
+                voice_cfg = loader() if callable(loader) else {}
+                if voice_cfg:
+                    voice_auto_speak(display_text, voice_cfg)
+            except Exception:
+                pass
             stream.send({"type": "STEP_FINISHED", "stepName": step_name})
             stream.send(
                 {
@@ -3718,6 +3761,8 @@ class GridAPIServer:
                     server._json(self, 200, server._subagents_info())
                 elif path == "/api/v1/browser":
                     server._json(self, 200, server._browser_info())
+                elif path == "/api/v1/voice":
+                    server._json(self, 200, server._voice_info())
                 elif path == "/api/v1/memory":
                     server._json(self, 200, server._memory_info())
                 elif path == "/api/v1/memory/search":

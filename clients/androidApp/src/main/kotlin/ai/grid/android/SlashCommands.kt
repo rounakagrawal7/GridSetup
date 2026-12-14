@@ -30,7 +30,7 @@ internal data class SlashPalette(
 
 /** Commands handled by POST /api/v1/command on the host. */
 internal val SERVER_COMMANDS = setOf(
-    "/memory", "/security", "/subagents", "/browser", "/life", "/rea", "/plan", "/ref", "/jobs", "/persona", "/social",
+    "/memory", "/security", "/subagents", "/browser", "/voice", "/life", "/rea", "/plan", "/ref", "/jobs", "/persona", "/social",
     "/pb", "/export", "/save", "/comms", "/ctf", "/game", "/gcal", "/gsheet",
     "/model", "/tools", "/pair",
 )
@@ -120,6 +120,19 @@ internal val APP_COMMANDS = listOf(
             SlashSubcommand("wait", "Wait ms or visible selector: <ms|selector>", "wait "),
             SlashSubcommand("screenshot", "Capture a screenshot: [path]", "screenshot "),
             SlashSubcommand("pdf", "Save the page as PDF: [path]", "pdf "),
+        ),
+    ),
+    SlashCommand(
+        "/voice",
+        "Local voice/TTS: speak, save audio, voices, auto",
+        subcommands = listOf(
+            SlashSubcommand("status", "Show TTS engine, voice and playback state"),
+            SlashSubcommand("voices", "List installed local voices"),
+            SlashSubcommand("speak", "Speak text on the host: <text>", "speak "),
+            SlashSubcommand("save", "Save speech audio: [path] | <text>", "save "),
+            SlashSubcommand("stop", "Stop current speech playback"),
+            SlashSubcommand("auto", "Speak chat replies automatically: on|off", "auto "),
+            SlashSubcommand("help", "Show voice commands"),
         ),
     ),
     SlashCommand(

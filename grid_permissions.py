@@ -28,7 +28,7 @@ SENSITIVE_READ: Set[str] = {
 }
 
 LOCAL_WRITE: Set[str] = {
-    "create_directory", "ctf", "game", "save_skill", "write_file",
+    "create_directory", "ctf", "game", "save_skill", "voice", "write_file",
 }
 
 EXTERNAL: Set[str] = {
@@ -130,6 +130,18 @@ def browser_is_read_only(tool_input: str) -> bool:
     return action in BROWSER_READ_COMMANDS
 
 
+VOICE_READ_COMMANDS = {"status", "voices", "list", "help", "stop", "?"}
+
+
+def voice_is_read_only(tool_input: str) -> bool:
+    """Inspection and stopping playback do not create output."""
+    text = str(tool_input or "").strip()
+    if not text:
+        return True
+    action = text.split(maxsplit=1)[0].lower()
+    return action in VOICE_READ_COMMANDS
+
+
 def social_is_read_only(tool_input: str) -> bool:
     """Social reads (history/feed/search/post lookup) should not need approval."""
     text = re.sub(
@@ -195,6 +207,8 @@ class PermissionPolicy:
         if name == "social" and social_is_read_only(tool_input):
             risk = "read"
         if name == "browser" and browser_is_read_only(tool_input):
+            risk = "read"
+        if name == "voice" and voice_is_read_only(tool_input):
             risk = "read"
         if risk == "read":
             return True, "read-only"

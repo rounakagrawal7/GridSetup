@@ -533,6 +533,12 @@ class Tools:
         return browser_tool(spec)
 
     @staticmethod
+    def _voice(spec: str = "") -> str:
+        from grid_core.voice import voice_tool
+
+        return voice_tool(spec)
+
+    @staticmethod
     def _clean_search_url(href: str) -> str:
         """Return a usable result URL, or '' for opaque redirect tokens."""
         raw = str(href or "").strip()
@@ -3703,6 +3709,24 @@ Comment Data:
                             },
                         }
                     )
+            if tool_name == "voice":
+                for reported in re.finditer(
+                    r"(?im)^Artifact:\s*(.+)$", str(result or "")
+                ):
+                    artifact_path = reported.group(1).strip()
+                    if not artifact_path:
+                        continue
+                    emit_event(
+                        {
+                            "type": "CUSTOM",
+                            "name": "grid.artifact",
+                            "value": {
+                                "kind": "voice_audio",
+                                "path": artifact_path,
+                                "tool": tool_name,
+                            },
+                        }
+                    )
             duration = int((time.time() - start) * 1000)
             if Tools.db:
                 is_error = result.startswith("Error:") or result.startswith("[Error:")
@@ -3882,6 +3906,7 @@ def register_tools() -> None:
     Tools._reg("web_search",       Tools._web_search,       "Search the web using DuckDuckGo", "search query string")
     Tools._reg("rea",              Tools._rea,              "Authorized passive reverse-engineering teardown of a web target. Use 'rea authorized <url>' or add the host to security.authorized_targets. Writes a Markdown report to refs/rea/.", "authorized <url> | <url>")
     Tools._reg("browser",          Tools._browser,          "Control a headless browser (optional Playwright, using system Chrome/Edge when available). Commands: status, install, open <url>, newtab [url], tabs, tab <n>, closetab [n], close, back, forward, reload, info, text [selector], html [selector], links [selector], click <selector>, fill <selector> | <value>, select <selector> | <value>, press <key>, wait <ms|selector>, screenshot [path], pdf [path]. Requests follow security.network allowlist.", "'open https://example.com' or 'text main' or 'links' or 'fill #q | GRID' or 'click button[type=submit]' or 'screenshot refs/browser/page.png'")
+    Tools._reg("voice",            Tools._voice,            "Local text-to-speech (Windows SAPI, macOS say, Linux espeak). Commands: status, voices, speak <text>, save [path] | <text>, stop, auto on|off, help. Speak plays on host speakers in the background; save writes WAV/AIFF audio artifact. Microphone capture/STT is not included.", "'speak Hello from GRID' or 'save refs/voice/hello.wav | Hello' or 'voices' or 'status' or 'stop'")
     Tools._reg("ping",             Tools._ping,             "Ping a host to check connectivity", "hostname or IP")
     Tools._reg("nmap_scan",        Tools._nmap_scan,        "Run Nmap scan (fast by default; supports -sV -A -O -sC -p --script= -T0-5)", "target [optional flags]")
     Tools._reg("netstat",          Tools._netstat,          "Show active network connections", "(ignored)")

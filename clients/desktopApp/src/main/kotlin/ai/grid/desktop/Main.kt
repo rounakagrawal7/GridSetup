@@ -344,6 +344,19 @@ private val SLASH_COMMANDS = listOf(
         ),
     ),
     SlashCommand(
+        "/voice",
+        "Local voice/TTS: speak, save audio, voices, auto",
+        subcommands = listOf(
+            SlashSubcommand("status", "Show TTS engine, voice and playback state"),
+            SlashSubcommand("voices", "List installed local voices"),
+            SlashSubcommand("speak", "Speak text on the host: <text>", "speak "),
+            SlashSubcommand("save", "Save speech audio: [path] | <text>", "save "),
+            SlashSubcommand("stop", "Stop current speech playback"),
+            SlashSubcommand("auto", "Speak chat replies automatically: on|off", "auto "),
+            SlashSubcommand("help", "Show voice commands"),
+        ),
+    ),
+    SlashCommand(
         "/life",
         "Status, goals, commitments, tick",
         subcommands = listOf(
@@ -404,7 +417,7 @@ private val SLASH_COMMANDS = listOf(
 )
 
 private val SERVER_COMMANDS = setOf(
-    "/memory", "/security", "/subagents", "/browser", "/life", "/plan", "/ref", "/jobs", "/persona", "/social",
+    "/memory", "/security", "/subagents", "/browser", "/voice", "/life", "/plan", "/ref", "/jobs", "/persona", "/social",
     "/pb", "/export", "/save", "/comms", "/ctf", "/game", "/gcal", "/gsheet",
     "/pair",
 )

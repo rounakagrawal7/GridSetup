@@ -1656,6 +1656,7 @@ SLASH_COMMANDS = {
     "/security": "Security preset and network rules",
     "/subagents": "Isolated subagents: status, roles, history, run",
     "/browser": "Browser automation: open, text, click, fill, screenshot",
+    "/voice": "Voice/TTS: status, voices, speak, save, stop, auto",
     "/memory": "View, recall or clear layered memory",
     "/menu": "Return to main menu",
     "/model": "Switch LLM model (`/model <name>` or picker)",
@@ -1694,6 +1695,7 @@ SLASH_SUBCOMMANDS = {
         "links", "click", "fill", "select", "press", "wait", "screenshot",
         "pdf",
     ],
+    "/voice": ["status", "voices", "speak", "save", "stop", "auto", "help"],
     "/rea": ["status", "list", "authorize", "revoke", "help"],
     "/pb": ["start", "stop", "install", "sync"],
     "/persona": ["set", "clear"],
@@ -3219,6 +3221,29 @@ def main(argv=None):
                         _persist_slash_output(raw_input, output_text)
                         continue
 
+                    if cmd in ("/voice", "/voice show") or cmd.startswith("/voice "):
+                        from grid_core.voice import voice_command
+
+                        raw_voice = raw_input[len("/voice"):].strip()
+                        try:
+                            output_text = voice_command(
+                                raw_voice,
+                                config=load_config(),
+                                workspace=str(Tools.workspace),
+                                save=save_config,
+                            )
+                        except Exception as exc:
+                            output_text = f"Voice failed: {exc}"
+                        console.print(Panel(
+                            output_text,
+                            title=f"[bold {M}]GRID Voice[/]",
+                            border_style=M,
+                            padding=(0, 1),
+                        ))
+                        console.print()
+                        _persist_slash_output(raw_input, output_text)
+                        continue
+
                     if cmd in ("/browser", "/browser show") or cmd.startswith("/browser "):
                         from grid_core.browser import browser_command
 
@@ -3570,6 +3595,12 @@ def main(argv=None):
                         combo += displayed
                         console.print(Panel(combo, title=f"[bold {M}]GRID[/]", border_style=M, padding=(0, 1)))
                     console.print()
+                    try:
+                        from grid_core.voice import voice_auto_speak
+
+                        voice_auto_speak(response, load_config())
+                    except Exception:
+                        pass
                     memory.add_turn(user_input, response)
                     if recaller is not None:
                         try:
