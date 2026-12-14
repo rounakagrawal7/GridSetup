@@ -57,9 +57,46 @@ class NetworkPolicyTests(unittest.TestCase):
         config = {"security": {"network": {"mode": "allowlist"}}}
         self.assertFalse(egress_allowed("file:///etc/passwd", config)[0])
 
-    def test_network_defaults_are_backwards_compatible(self):
-        self.assertEqual(network_policy({})["mode"], "open")
-        self.assertEqual(sandbox_policy({})["mode"], "host")
+    def test_network_defaults_are_safe(self):
+        self.assertEqual(network_policy({})["mode"], "allowlist")
+        self.assertEqual(sandbox_policy({})["mode"], "auto")
+        self.assertTrue(
+            egress_allowed("https://duckduckgo.com", {})[0]
+        )
+        self.assertFalse(
+            egress_allowed("https://random-unlisted.example", {})[0]
+        )
+
+    def test_apply_presets(self):
+        from grid_core.security import apply_preset
+
+        trusted = apply_preset({}, "trusted_local")
+        self.assertEqual(trusted["network"]["mode"], "open")
+        self.assertEqual(trusted["sandbox"]["mode"], "host")
+        safe = apply_preset(trusted, "safe")
+        self.assertEqual(safe["network"]["mode"], "allowlist")
+        self.assertEqual(safe["sandbox"]["mode"], "auto")
+
+    def test_extra_egress_hosts_is_scoped(self):
+        from grid_core.security import extra_egress_hosts
+
+        self.assertFalse(
+            egress_allowed("https://example.com", {})[0]
+        )
+        with extra_egress_hosts(["example.com"]):
+            self.assertTrue(
+                egress_allowed("https://example.com", {})[0]
+            )
+        self.assertFalse(
+            egress_allowed("https://example.com", {})[0]
+        )
+
+    def test_auto_sandbox_fails_closed_without_docker(self):
+        from grid_core.sandbox import run_sandboxed
+
+        with mock.patch("grid_core.sandbox.docker_available", return_value=False):
+            result = run_sandboxed("echo hi", ".", policy={"mode": "auto"})
+        self.assertIn("Docker is not available", result)
 
     def test_web_fetch_respects_allowlist(self):
         config = {

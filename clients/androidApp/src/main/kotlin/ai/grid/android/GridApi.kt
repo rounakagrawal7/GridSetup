@@ -737,6 +737,44 @@ private fun stringList(root: JSONObject, key: String): List<String> {
     }
 }
 
+internal data class SecurityStatus(
+    val networkMode: String,
+    val sandboxMode: String,
+    val effectiveSandbox: String,
+    val dockerAvailable: Boolean,
+    val trustedLocal: Boolean,
+)
+
+private fun securityFrom(root: JSONObject): SecurityStatus {
+    val network = root.optJSONObject("network")
+    val sandbox = root.optJSONObject("sandbox")
+    return SecurityStatus(
+        networkMode = network?.optString("mode")?.ifBlank { "unknown" } ?: "unknown",
+        sandboxMode = sandbox?.optString("mode")?.ifBlank { "unknown" } ?: "unknown",
+        effectiveSandbox = root.optString("effective_sandbox").ifBlank {
+            sandbox?.optString("mode")?.ifBlank { "unknown" } ?: "unknown"
+        },
+        dockerAvailable = root.optBoolean("docker_available"),
+        trustedLocal = root.optBoolean("trusted_local"),
+    )
+}
+
+internal fun fetchSecurityStatus(baseUrl: String, token: String): SecurityStatus =
+    securityFrom(getJson(baseUrl, token, "/api/v1/security"))
+
+internal fun postSecurityPreset(
+    baseUrl: String,
+    token: String,
+    preset: String,
+): SecurityStatus = securityFrom(
+    postJson(
+        baseUrl,
+        token,
+        "/api/v1/security/preset",
+        JSONObject().put("preset", preset),
+    )
+)
+
 private fun getJson(baseUrl: String, token: String, path: String): JSONObject {
     val connection = URL("$baseUrl$path").openConnection() as HttpURLConnection
     connection.requestMethod = "GET"

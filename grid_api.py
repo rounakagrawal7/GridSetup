@@ -2360,6 +2360,104 @@ class GridAPIServer:
         cfg = loader() if callable(loader) else {}
         return {"ok": True, **security_status(cfg)}
 
+    def _memory_info(self) -> Dict[str, Any]:
+        tools = getattr(self.runtime, "Tools", None)
+        recaller = getattr(tools, "recaller", None) if tools is not None else None
+        db = getattr(tools, "db", None) if tools is not None else None
+        items = []
+        if recaller is not None and hasattr(recaller, "profile_entries"):
+            try:
+                items.extend(recaller.profile_entries())
+            except Exception:
+                pass
+        counts = {}
+        tombstones = []
+        if db is not None:
+            try:
+                items.extend(db.list_memory_items(limit=200))
+                counts = db.memory_counts()
+                tombstones = db.list_memory_tombstones(50)
+            except Exception:
+                pass
+        return {
+            "ok": True,
+            "items": items,
+            "counts": counts,
+            "tombstones": tombstones,
+        }
+
+    def _memory_search(self, query: str, limit: int = 5) -> Dict[str, Any]:
+        from grid_core.memory_search import hybrid_search_memory
+
+        tools = getattr(self.runtime, "Tools", None)
+        db = getattr(tools, "db", None) if tools is not None else None
+        if db is None:
+            return {"ok": False, "error": "memory store is unavailable", "results": []}
+        loader = getattr(self.runtime, "load_config", None)
+        cfg = loader() if callable(loader) else {}
+        results = hybrid_search_memory(db, query, cfg, limit=limit)
+        return {"ok": True, "query": query, "results": results}
+
+    def _memory_forget(self, body: Dict[str, Any]):
+        layer = str(body.get("layer") or "").strip().lower()
+        item_id = str(body.get("item_id") or "").strip()
+        fact = str(body.get("fact") or "").strip()
+        tools = getattr(self.runtime, "Tools", None)
+        recaller = getattr(tools, "recaller", None) if tools is not None else None
+        db = getattr(tools, "db", None) if tools is not None else None
+        if layer == "profile":
+            if recaller is None:
+                return 500, {"ok": False, "error": "profile memory is unavailable"}
+            if not fact and item_id:
+                for entry in recaller.profile_entries():
+                    if entry.get("item_id") == item_id:
+                        fact = entry.get("text") or ""
+                        break
+            if not fact:
+                return 400, {"ok": False, "error": "fact or item_id is required"}
+            message = recaller.forget(fact)
+            return 200, {"ok": True, "message": message, "layer": "profile"}
+        if db is None:
+            return 500, {"ok": False, "error": "memory store is unavailable"}
+        removed = db.forget_memory_item(layer, item_id, reason="forgotten by user", text=fact)
+        if not removed:
+            return 404, {"ok": False, "error": "memory item not found"}
+        return 200, {"ok": True, "removed": removed}
+
+    def _memory_update(self, body: Dict[str, Any]):
+        layer = str(body.get("layer") or "").strip().lower()
+        item_id = str(body.get("item_id") or "").strip()
+        text = str(body.get("text") or "").strip()
+        tools = getattr(self.runtime, "Tools", None)
+        db = getattr(tools, "db", None) if tools is not None else None
+        if db is None:
+            return 500, {"ok": False, "error": "memory store is unavailable"}
+        if layer != "atom":
+            return 400, {"ok": False, "error": "only atom memory supports in-place editing"}
+        if not item_id.isdigit() or not text:
+            return 400, {"ok": False, "error": "item_id and text are required"}
+        if not db.update_memory_atom(int(item_id), text):
+            return 404, {"ok": False, "error": "atom not found or blocked by a tombstone"}
+        return 200, {"ok": True, "layer": "atom", "item_id": item_id, "text": text}
+
+    def _set_security_preset(self, body: Dict[str, Any]):
+        from grid_core.security import apply_preset, security_status
+
+        preset = str(body.get("preset") or "").strip().lower()
+        if preset not in ("safe", "trusted_local"):
+            return 400, {"ok": False, "error": "preset must be safe or trusted_local"}
+        loader = getattr(self.runtime, "load_config", None)
+        saver = getattr(self.runtime, "save_config", None)
+        if not callable(loader) or not callable(saver):
+            return 500, {"ok": False, "error": "config store is unavailable"}
+        try:
+            cfg = loader()
+            security = apply_preset(cfg.get("security") or {}, preset)
+            saver({"security": security})
+        except Exception as exc:
+            return 500, {"ok": False, "error": f"could not save security preset: {exc}"}
+        return 200, {"ok": True, "preset": preset, **security_status({"security": security})}
+
     def _tools_info(self) -> Dict[str, Any]:
         from grid_subcommands import subcommands_for
 
@@ -2452,11 +2550,72 @@ class GridAPIServer:
         sub = args.strip()
         low = sub.lower()
         if low in ("", "status", "show"):
+            counts = ""
+            if getattr(recaller, "db", None) is not None:
+                try:
+                    data = recaller.db.memory_counts()
+                    counts = (
+                        f"\natoms={data.get('atoms', 0)} scenarios={data.get('scenarios', 0)} "
+                        f"refs={data.get('refs', 0)} tombstones={data.get('tombstones', 0)} "
+                        f"embeddings={data.get('embeddings', 0)}"
+                    )
+                except Exception:
+                    pass
             return (
-                f"{tools._memory_status()}\n\n"
-                "Tip: /memory <query> recalls; /memory add <fact> teaches it; "
-                "/memory profile shows the user profile."
+                f"{tools._memory_status()}{counts}\n\n"
+                "Tip: /memory list shows provenance; /memory search <q> uses hybrid recall; "
+                "/memory forget-item <layer> <id> deletes with a tombstone."
             )
+        if low == "list":
+            return recaller.memory_list_text()
+        if low.startswith("search "):
+            from grid_core.memory_search import hybrid_search_memory, format_memory_rows
+
+            db = getattr(recaller, "db", None)
+            if db is None:
+                return "Memory store is unavailable."
+            loader = getattr(self.runtime, "load_config", None)
+            cfg = loader() if callable(loader) else {}
+            rows = hybrid_search_memory(db, sub[7:].strip(), cfg, limit=5)
+            return format_memory_rows(rows) or "No matching memory."
+        if low == "tombstones":
+            db = getattr(recaller, "db", None)
+            if db is None:
+                return "Memory store is unavailable."
+            rows = db.list_memory_tombstones(20)
+            if not rows:
+                return "No tombstones."
+            return "\n".join(
+                f"- [{row['layer']}] {row['content_hash'][:8]} {row['preview']} ({row['reason']})"
+                for row in rows
+            )
+        if low.startswith("forget-item "):
+            parts = sub.split(maxsplit=2)
+            if len(parts) < 3:
+                return "Usage: /memory forget-item <atom|scenario|ref|profile> <id> [text]"
+            db = getattr(recaller, "db", None)
+            if db is None:
+                return "Memory store is unavailable."
+            layer, item_id = parts[1].lower(), parts[2].split()[0]
+            extra = parts[2].split(maxsplit=1)[1] if " " in parts[2] else ""
+            if layer == "profile" and not extra:
+                for entry in recaller.profile_entries():
+                    if entry.get("item_id") == item_id:
+                        extra = entry.get("text") or ""
+                        break
+                if extra:
+                    return recaller.forget(extra)
+            removed = db.forget_memory_item(layer, item_id, text=extra)
+            return f"Forgotten: {removed}" if removed else "No such memory item."
+        if low.startswith("edit "):
+            parts = sub.split(maxsplit=2)
+            if len(parts) < 3 or not parts[1].isdigit():
+                return "Usage: /memory edit <atom_id> <new text>"
+            db = getattr(recaller, "db", None)
+            if db is None:
+                return "Memory store is unavailable."
+            ok = db.update_memory_atom(int(parts[1]), parts[2])
+            return "Memory updated." if ok else "Could not update memory."
         if low in ("profile", "user", "about"):
             return recaller.profile_text()
         if low.startswith("add "):
@@ -2565,6 +2724,47 @@ class GridAPIServer:
         if recaller is None:
             return "Memory layer not active."
         return recaller.read_ref(ref_id)
+
+    def _cmd_security(self, args: str) -> str:
+        from grid_core.security import apply_preset, security_status
+
+        loader = getattr(self.runtime, "load_config", None)
+        saver = getattr(self.runtime, "save_config", None)
+        if not callable(loader) or not callable(saver):
+            return "Security configuration is unavailable."
+        cfg = loader() or {}
+        security = dict(cfg.get("security") or {})
+        parts = str(args or "").strip().split(maxsplit=1)
+        sub = parts[0].lower() if parts else "status"
+        arg = parts[1].strip() if len(parts) > 1 else ""
+        if sub in ("safe", "trusted_local"):
+            security = apply_preset(security, sub)
+            saver({"security": security})
+        elif sub in ("allow", "deny", "remove") and arg:
+            network = dict(security.get("network") or {})
+            allow = list(network.get("allow") or [])
+            deny = list(network.get("deny") or [])
+            if sub == "allow" and arg not in allow:
+                allow.append(arg)
+            elif sub == "deny" and arg not in deny:
+                deny.append(arg)
+            elif sub == "remove":
+                allow = [item for item in allow if item != arg]
+                deny = [item for item in deny if item != arg]
+            network["allow"] = allow
+            network["deny"] = deny
+            security["network"] = network
+            saver({"security": security})
+        status = security_status({"security": security})
+        network = status["network"]
+        sandbox = status["sandbox"]
+        lines = [
+            f"Network: {network.get('mode')} (allow={len(network.get('allow') or [])}, deny={len(network.get('deny') or [])})",
+            f"Sandbox: {sandbox.get('mode')} · effective={status.get('effective_sandbox')} · docker={'yes' if status.get('docker_available') else 'no'}",
+            f"Trusted local: {'ON' if status.get('trusted_local') else 'OFF'}",
+            "Usage: /security [status|safe|trusted_local|allow <host>|deny <host>|remove <host>]",
+        ]
+        return "\n".join(lines)
 
     def _cmd_rea(self, args: str) -> str:
         from grid_rea import authorize_host, list_allowlist, revoke_host
@@ -2843,6 +3043,7 @@ class GridAPIServer:
         handlers = {
             "/help": self._cmd_help,
             "/memory": self._cmd_memory,
+            "/security": self._cmd_security,
             "/life": self._cmd_life,
             "/rea": self._cmd_rea,
             "/plan": self._cmd_plan,
@@ -3425,6 +3626,16 @@ class GridAPIServer:
                     server._json(self, 200, server._tools_info())
                 elif path == "/api/v1/security":
                     server._json(self, 200, server._security_info())
+                elif path == "/api/v1/memory":
+                    server._json(self, 200, server._memory_info())
+                elif path == "/api/v1/memory/search":
+                    query = parse_qs(urlparse(self.path).query)
+                    q = str((query.get("q") or [""])[0]).strip()
+                    try:
+                        limit = int((query.get("limit") or ["5"])[0])
+                    except ValueError:
+                        limit = 5
+                    server._json(self, 200, server._memory_search(q, limit=max(1, min(limit, 20))))
                 elif path == "/api/v1/threads":
                     server._json(self, 200, {"ok": True, "threads": server.threads.summaries()})
                 elif path.startswith("/api/v1/threads/"):
@@ -3584,6 +3795,18 @@ class GridAPIServer:
                     return
                 if path == "/api/v1/apikey":
                     code, payload = server._set_apikey(self._read_json())
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/security/preset":
+                    code, payload = server._set_security_preset(self._read_json())
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/memory/forget":
+                    code, payload = server._memory_forget(self._read_json())
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/memory/update":
+                    code, payload = server._memory_update(self._read_json())
                     server._json(self, code, payload)
                     return
                 if path == "/api/v1/tools/run":

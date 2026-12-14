@@ -1788,6 +1788,7 @@ private fun ChatScreen(
     var models by remember { mutableStateOf<List<String>>(emptyList()) }
     var showHistory by remember { mutableStateOf(false) }
     var showModels by remember { mutableStateOf(false) }
+    var showSecurity by remember { mutableStateOf(false) }
     var totalTokens by remember { mutableStateOf(0) }
     var lastTokens by remember { mutableStateOf(0) }
     var lastLatency by remember { mutableStateOf(0L) }
@@ -2167,6 +2168,10 @@ private fun ChatScreen(
                     contentPadding = PaddingValues(horizontal = 6.dp),
                 ) { Text("History", fontSize = 11.sp) }
                 TextButton(
+                    onClick = { showSecurity = true },
+                    contentPadding = PaddingValues(horizontal = 6.dp),
+                ) { Text("Security", fontSize = 11.sp) }
+                TextButton(
                     onClick = onSettings,
                     contentPadding = PaddingValues(horizontal = 6.dp),
                 ) { Text("⚙", fontSize = 14.sp) }
@@ -2393,6 +2398,13 @@ private fun ChatScreen(
         )
     }
 
+    if (showSecurity) {
+        SecurityDialog(
+            baseUrl = baseUrl,
+            token = token,
+            onDismiss = { showSecurity = false },
+        )
+    }
     if (showModels) {
         ModelProviderDialog(
             baseUrl = baseUrl,
@@ -2415,6 +2427,120 @@ private fun ChatScreen(
             onDismiss = { showModels = false },
         )
     }
+}
+
+@Composable
+private fun SecurityDialog(
+    baseUrl: String,
+    token: String,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf<SecurityStatus?>(null) }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+
+    fun load() {
+        scope.launch {
+            busy = true
+            error = ""
+            try {
+                status = withContext(Dispatchers.IO) {
+                    fetchSecurityStatus(baseUrl, token)
+                }
+            } catch (failure: Exception) {
+                error = failure.message ?: "Could not load security status."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun switchTo(preset: String) {
+        scope.launch {
+            busy = true
+            error = ""
+            try {
+                status = withContext(Dispatchers.IO) {
+                    postSecurityPreset(baseUrl, token, preset)
+                }
+            } catch (failure: Exception) {
+                error = failure.message ?: "Could not apply security preset."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) { load() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Security policy", color = GridGreen) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val current = status
+                if (current == null) {
+                    Text("Loading security status…", color = Muted, fontSize = 12.sp)
+                } else {
+                    Text(
+                        "Network: ${current.networkMode}",
+                        color = GridGreenDim,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Text(
+                        "Sandbox: ${current.effectiveSandbox}" +
+                            " (Docker ${if (current.dockerAvailable) "available" else "unavailable"})",
+                        color = GridGreenDim,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Text(
+                        if (current.trustedLocal) {
+                            "Trusted local is ON: host shell + open network."
+                        } else {
+                            "Safe preset is ON: allowlisted network + container shell."
+                        },
+                        color = if (current.trustedLocal) Warning else Muted,
+                        fontSize = 11.sp,
+                    )
+                }
+                if (error.isNotBlank()) {
+                    Text(error, color = Danger, fontSize = 11.sp)
+                }
+                Text(
+                    "Trusted local is an explicit override for machines without Docker " +
+                        "or for trusted local use. It disables the network allowlist and runs " +
+                        "shell commands on the host.",
+                    color = Muted,
+                    fontSize = 10.sp,
+                )
+            }
+        },
+        confirmButton = {
+            val current = status
+            if (current != null) {
+                TextButton(
+                    onClick = {
+                        switchTo(if (current.trustedLocal) "safe" else "trusted_local")
+                    },
+                    enabled = !busy,
+                ) {
+                    Text(
+                        if (current.trustedLocal) "Use safe mode" else "Trusted local",
+                        color = if (current.trustedLocal) GridGreenDim else Warning,
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = Muted) }
+        },
+        containerColor = PanelRaised,
+        titleContentColor = GridGreen,
+        textContentColor = Muted,
+    )
 }
 
 @Composable

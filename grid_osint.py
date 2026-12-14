@@ -30,6 +30,18 @@ KNOWN_TLDS = {
 }
 
 
+def _egress_get(url, **kwargs):
+    """requests.get with GRID's network egress policy applied."""
+    import requests
+    from grid_core.config import load_config
+    from grid_core.security import egress_allowed
+
+    allowed, reason = egress_allowed(url, load_config())
+    if not allowed:
+        raise requests.RequestException(f"Blocked by security.network: {reason}")
+    return requests.get(url, **kwargs)
+
+
 class OSINT:
     def __init__(self):
         self.results = {}
@@ -106,7 +118,7 @@ class OSINT:
     def _crt_sh_subdomains(self, domain):
         try:
             import requests
-            r = requests.get(f"https://crt.sh/?q=%25.{domain}&output=json", timeout=15,
+            r = _egress_get(f"https://crt.sh/?q=%25.{domain}&output=json", timeout=15,
                              headers={"User-Agent": "Mozilla/5.0"})
             if r.status_code != 200:
                 return []
@@ -125,7 +137,7 @@ class OSINT:
     def _tech_detect(self, url):
         try:
             import requests
-            r = requests.get(url, timeout=10, headers={"User-Agent": "Mozilla/5.0"}, allow_redirects=True)
+            r = _egress_get(url, timeout=10, headers={"User-Agent": "Mozilla/5.0"}, allow_redirects=True)
             headers = dict(r.headers)
             tech = []
             server = headers.get("Server", "")
@@ -157,7 +169,7 @@ class OSINT:
     def _ip_geolocation(self, ip):
         try:
             import requests
-            r = requests.get(f"http://ip-api.com/json/{ip}?fields=status,country,regionName,city,isp,org,as,mobile,proxy,hosting", timeout=5)
+            r = _egress_get(f"http://ip-api.com/json/{ip}?fields=status,country,regionName,city,isp,org,as,mobile,proxy,hosting", timeout=5)
             if r.status_code == 200:
                 return r.json()
         except Exception:
@@ -193,7 +205,7 @@ class OSINT:
         def _check(pair):
             pname, purl = pair
             try:
-                r = req.get(purl, timeout=1.5, allow_redirects=True)
+                r = _egress_get(purl, timeout=1.5, allow_redirects=True)
                 if r.status_code == 200:
                     return f"[URL EXISTS] {pname}: {purl}"
                 elif r.status_code == 403:
@@ -211,7 +223,7 @@ class OSINT:
         try:
             import requests
             from bs4 import BeautifulSoup
-            r = requests.get(url, timeout=10, headers={"User-Agent": "Mozilla/5.0"}, allow_redirects=True)
+            r = _egress_get(url, timeout=10, headers={"User-Agent": "Mozilla/5.0"}, allow_redirects=True)
             soup = BeautifulSoup(r.text, "html.parser")
             links = []
             for a in soup.find_all("a", href=True):
@@ -333,7 +345,7 @@ class OSINT:
         def _do_wa():
             try:
                 import requests
-                r = requests.get(f"https://wa.me/{raw_num}", timeout=2, allow_redirects=True)
+                r = _egress_get(f"https://wa.me/{raw_num}", timeout=2, allow_redirects=True)
                 if r.status_code == 200:
                     b = r.text.lower()[:1500]
                     if "whatsapp" in b and ("send" in b or "chat" in b or "message" in b):
@@ -358,7 +370,7 @@ class OSINT:
             try:
                 import requests
                 from urllib.parse import quote
-                r = requests.get(
+                r = _egress_get(
                     f"https://html.duckduckgo.com/html/?q={quote(web_q)}",
                     timeout=4, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"})
                 if r.status_code in (200, 202):
@@ -380,7 +392,7 @@ class OSINT:
             import requests as _req
             for label, url in dirs.items():
                 try:
-                    r = _req.get(url, timeout=2, allow_redirects=True)
+                    r = _egress_get(url, timeout=2, allow_redirects=True)
                     if r.status_code == 200:
                         b = r.text.lower()[:500]
                         if not any(x in b for x in ["not found", "doesn't exist", "no results"]):
@@ -444,7 +456,7 @@ class OSINT:
         for url, is_json in sources:
             try:
                 import requests as _req
-                r = _req.get(url, timeout=5, headers={"User-Agent": "Mozilla/5.0"})
+                r = _egress_get(url, timeout=5, headers={"User-Agent": "Mozilla/5.0"})
                 if r.status_code == 200 and r.text.strip():
                     if is_json:
                         try:
@@ -473,7 +485,7 @@ class OSINT:
             import requests as _req
             from urllib.parse import quote
             q = quote(f"@{domain} email OR contact")
-            r = _req.get(f"https://html.duckduckgo.com/html/?q={q}", timeout=5,
+            r = _egress_get(f"https://html.duckduckgo.com/html/?q={q}", timeout=5,
                 headers={"User-Agent": "Mozilla/5.0"})
             if r.status_code in (200, 202):
                 from bs4 import BeautifulSoup as _BS
@@ -635,7 +647,7 @@ class OSINT:
                 return None
             import requests as _req
             try:
-                r = _req.get(url, timeout=4, headers={"User-Agent": "Mozilla/5.0"}, allow_redirects=True)
+                r = _egress_get(url, timeout=4, headers={"User-Agent": "Mozilla/5.0"}, allow_redirects=True)
                 if r.status_code != 200:
                     return None
                 from bs4 import BeautifulSoup as _BS
@@ -671,7 +683,7 @@ class OSINT:
                 if not img_url.startswith("http"):
                     return None
 
-                img_r = _req.get(img_url, timeout=4, headers={"User-Agent": "Mozilla/5.0"})
+                img_r = _egress_get(img_url, timeout=4, headers={"User-Agent": "Mozilla/5.0"})
                 if img_r.status_code != 200 or len(img_r.content) < 200:
                     return None
 
@@ -973,7 +985,7 @@ class OSINT:
         url = f"https://www.gravatar.com/{h}.json"
         try:
             import requests
-            r = requests.get(url, timeout=5)
+            r = _egress_get(url, timeout=5)
             if r.status_code == 200:
                 data = r.json()
                 entries = data.get("entry", [])
@@ -1053,7 +1065,7 @@ class OSINT:
             import requests
             from urllib.parse import quote
             q = quote(query)
-            r = requests.get(
+            r = _egress_get(
                 f"https://html.duckduckgo.com/html/?q={q}",
                 headers={
                     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -1084,7 +1096,7 @@ class OSINT:
             from bs4 import BeautifulSoup
             q = f"{email} breach OR leak OR compromised OR exposed"
             from urllib.parse import quote
-            r = requests.get(
+            r = _egress_get(
                 f"https://html.duckduckgo.com/html/?q={quote(q)}",
                 headers={"User-Agent": "Mozilla/5.0"},
                 timeout=8,
@@ -1105,7 +1117,7 @@ class OSINT:
     def _email_domain_breach_check(self, domain):
         try:
             import requests
-            r = requests.get(f"https://haveibeenpwned.com/api/v3/breaches?domain={domain}", timeout=8)
+            r = _egress_get(f"https://haveibeenpwned.com/api/v3/breaches?domain={domain}", timeout=8)
             if r.status_code == 200:
                 breaches = r.json()
                 if breaches:
@@ -1118,7 +1130,7 @@ class OSINT:
     def _emailrep_check(self, email):
         try:
             import requests
-            r = requests.get(f"https://emailrep.io/{email}",
+            r = _egress_get(f"https://emailrep.io/{email}",
                              headers={"User-Agent": "Mozilla/5.0"},
                              timeout=8)
             if r.status_code == 200:
@@ -1137,7 +1149,7 @@ class OSINT:
         ]
         try:
             import requests as req
-            r = req.get(url, timeout=5, allow_redirects=True, headers={"User-Agent": "Mozilla/5.0"})
+            r = _egress_get(url, timeout=5, allow_redirects=True, headers={"User-Agent": "Mozilla/5.0"})
             if r.status_code == 200:
                 body = r.text.lower()[:2000]
                 for hint in not_found_hints:
@@ -1159,7 +1171,7 @@ class OSINT:
 
         for variant in set([local_part, local_part.replace(".", ""), local_part.replace(".", "-")]):
             try:
-                r = req.get(f"https://api.github.com/users/{variant}", timeout=5,
+                r = _egress_get(f"https://api.github.com/users/{variant}", timeout=5,
                             headers={"User-Agent": "Mozilla/5.0"})
                 if r.status_code == 200:
                     results.append(f"[GITHUB] user '{variant}' at https://github.com/{variant}")
@@ -1167,14 +1179,14 @@ class OSINT:
             except Exception:
                 pass
         try:
-            r = req.get(f"https://www.reddit.com/user/{local_part.replace('.','_')}/about.json", timeout=5,
+            r = _egress_get(f"https://www.reddit.com/user/{local_part.replace('.','_')}/about.json", timeout=5,
                         headers={"User-Agent": "Mozilla/5.0"})
             if r.status_code == 200:
                 results.append(f"[REDDIT] https://reddit.com/user/{local_part.replace('.','_')}")
         except Exception:
             pass
         try:
-            r = req.get(f"https://api.github.com/search/users?q={email}", timeout=5,
+            r = _egress_get(f"https://api.github.com/search/users?q={email}", timeout=5,
                         headers={"User-Agent": "Mozilla/5.0"})
             if r.status_code == 200:
                 data = r.json()
@@ -1184,7 +1196,7 @@ class OSINT:
         except Exception:
             pass
         try:
-            r = req.get(f"https://haveibeenpwned.com/api/v3/breachedaccount/{email}", timeout=5)
+            r = _egress_get(f"https://haveibeenpwned.com/api/v3/breachedaccount/{email}", timeout=5)
             if r.status_code == 200:
                 for b in r.json()[:5]:
                     results.append(f"[BREACH] {b['Name']} ({b.get('BreachDate','?')})")
@@ -1607,7 +1619,7 @@ class OSINT:
         results = {}
         for label, q in queries.items():
             try:
-                r = requests.get(
+                r = _egress_get(
                     "https://html.duckduckgo.com/html/",
                     params={"q": q},
                     headers={"User-Agent": "Mozilla/5.0"},

@@ -141,6 +141,7 @@ TUI_COMMANDS = {
 
 HOST_ONLY_COMMANDS = {
     "/memory": "Layered memory",
+    "/security": "Security preset and network rules",
     "/persona": "GRID identity",
     "/jobs": "Dynamic skills",
     "/social": "Moltbook social",
@@ -179,6 +180,13 @@ TUI_SUBCOMMANDS = {
 }
 
 STATIC_SUBCOMMANDS = {    "/memory": [("status", "Memory status"), ("clear", "Clear layered memory")],
+    "/security": [
+        ("status", "Show network and sandbox policy"),
+        ("safe", "Allowlist network + Docker shell when available"),
+        ("trusted_local", "Open network + host shell override"),
+        ("allow", "Allow a host pattern"),
+        ("deny", "Deny a host pattern"),
+    ],
     "/persona": [("set", "Set identity"), ("clear", "Clear identity")],
     "/export": [("json", "Export JSON"), ("txt", "Export text"), ("html", "Export HTML")],
     "/jobs": [

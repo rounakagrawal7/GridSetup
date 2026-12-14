@@ -41,6 +41,7 @@ from grid_core.deps import pip_install as _pip_install_core
 from grid_core.refs import RefIndex
 from grid_core.planner import Planner
 from grid_core.memory import Memory
+from grid_core.memory_search import hybrid_recall
 from grid_core.text import (
     estimate_tokens,
     strip_markdown,
@@ -769,6 +770,35 @@ class Recaller:
         fact = re.sub(r"\s+", " ", fact).strip().rstrip(".")
         return fact[:500].strip()
 
+    def _profile_fact_hash(self, fact: str) -> str:
+        from grid_db import memory_content_hash
+
+        return memory_content_hash("profile", fact)
+
+    def _record_profile_provenance(self, fact: str, source_kind: str = "user") -> None:
+        if self.db is None:
+            return
+        try:
+            digest = self._profile_fact_hash(fact)
+            self.db.set_memory_provenance(
+                "profile",
+                digest,
+                text=fact,
+                source_kind=source_kind,
+                turn_start=self.turn,
+                turn_end=self.turn,
+            )
+        except Exception:
+            pass
+
+    def _profile_tombstoned(self, fact: str) -> bool:
+        if self.db is None:
+            return False
+        try:
+            return bool(self.db._is_tombstoned("profile", fact))
+        except Exception:
+            return False
+
     def remember(self, fact: str) -> str:
         """Append one durable user fact to grid_persona.md."""
         fact = self._clean_fact(fact)
@@ -776,6 +806,8 @@ class Recaller:
             return "Nothing to remember."
         if self.SECRET_RE.search(fact):
             return "I won't store credentials or secrets in the user profile."
+        if self._profile_tombstoned(fact):
+            return f"Not re-adding a forgotten fact: {fact}"
         self._reload()
         existing = {self._fact_key(line.lstrip("- ")) for line in self._profile_lines()}
         if self._fact_key(fact) in existing:
@@ -783,6 +815,7 @@ class Recaller:
         self._ensure_profile_header()
         self._add_fact(fact)
         self._save_persona()
+        self._record_profile_provenance(fact, source_kind="user")
         return f"Saved to your profile: {fact}"
 
     def forget(self, fact: str) -> str:
@@ -792,16 +825,33 @@ class Recaller:
             return "Nothing to forget."
         self._reload()
         kept = []
-        removed = 0
+        removed_facts = []
         for line in (self._persona or "").splitlines():
             if line.strip().startswith("-") and key in self._fact_key(line):
-                removed += 1
+                removed_facts.append(line.strip().lstrip("- ").strip())
                 continue
             kept.append(line)
+        removed = len(removed_facts)
         if not removed:
             return f"No profile fact matched: {fact}"
         self._persona = "\n".join(kept).strip()
         self._save_persona()
+        if self.db is not None:
+            for removed_fact in removed_facts:
+                try:
+                    digest = self._profile_fact_hash(removed_fact)
+                    self.db.add_memory_tombstone(
+                        "profile", removed_fact, "forgotten by user"
+                    )
+                    self.db.set_memory_provenance(
+                        "profile",
+                        digest,
+                        text=removed_fact,
+                        source_kind="profile",
+                        status="forgotten",
+                    )
+                except Exception:
+                    pass
         return f"Removed {removed} profile fact(s) matching: {fact}"
 
     def profile_text(self) -> str:
@@ -830,8 +880,8 @@ class Recaller:
         self._save_persona()
         return "User profile cleared."
 
-    def _merge_facts(self, facts: List[str]) -> int:
-        """Merge facts with dedupe and secret filtering. Returns added count."""
+    def _merge_facts(self, facts: List[str], source_kind: str = "distilled") -> int:
+        """Merge facts with dedupe, tombstone and secret filtering. Returns added count."""
         self._reload()
         self._ensure_profile_header()
         existing = {self._fact_key(line.lstrip("- ")) for line in self._profile_lines()}
@@ -840,11 +890,14 @@ class Recaller:
             fact = self._clean_fact(raw)
             if not fact or self.SECRET_RE.search(fact):
                 continue
+            if self._profile_tombstoned(fact):
+                continue
             key = self._fact_key(fact)
             if not key or key in existing:
                 continue
             self._add_fact(fact)
             existing.add(key)
+            self._record_profile_provenance(fact, source_kind=source_kind)
             added += 1
         if added:
             self._save_persona()
@@ -937,7 +990,7 @@ class Recaller:
                 if "@" in fact or re.search(r"\+?\d[\d -]{7,}\d", fact):
                     continue
                 facts.append(fact)
-            added += self._merge_facts(facts)
+            added += self._merge_facts(facts, source_kind="backfill")
         return added
 
     def offload(self, tool_name: str, result: str, target: str = "") -> str:
@@ -985,12 +1038,72 @@ class Recaller:
             )
         if self.db is not None:
             try:
-                recalled = self.db.search_memory(user_input, 5)
+                recalled = hybrid_recall(
+                    self.db,
+                    user_input,
+                    load_config(),
+                    limit=5,
+                )
                 if recalled:
                     blocks.append("=== RECALLED MEMORY (relevant context) ===\n" + recalled)
             except Exception:
-                pass
+                try:
+                    recalled = self.db.search_memory(user_input, 5)
+                    if recalled:
+                        blocks.append("=== RECALLED MEMORY (relevant context) ===\n" + recalled)
+                except Exception:
+                    pass
         return "\n\n".join(blocks)
+
+    def profile_entries(self) -> List[Dict[str, Any]]:
+        """Profile facts with their provenance, for the memory API/UI."""
+        self._reload()
+        entries = []
+        for line in self._profile_lines():
+            fact = line.lstrip("- ").strip()
+            if not fact:
+                continue
+            prov = {}
+            if self.db is not None:
+                try:
+                    prov = self.db.get_memory_provenance(
+                        "profile", self._profile_fact_hash(fact)
+                    )
+                except Exception:
+                    prov = {}
+            entries.append({
+                "layer": "profile",
+                "item_id": self._profile_fact_hash(fact),
+                "text": fact,
+                "provenance": prov,
+            })
+        return entries
+
+    def memory_list_text(self, limit: int = 50) -> str:
+        entries = self.profile_entries()
+        lines = []
+        if entries:
+            lines.append("PROFILE")
+            for entry in entries:
+                lines.append(f"- [profile · {entry['item_id'][:8]}] {entry['text']}")
+        if self.db is not None:
+            rows = self.db.list_memory_items(limit=limit)
+            if rows:
+                lines.append("")
+                lines.append("STORED MEMORY")
+                for row in rows:
+                    prov = row.get("provenance") or {}
+                    meta = [row.get("layer", "memory")]
+                    if prov.get("source_kind"):
+                        meta.append(str(prov["source_kind"]))
+                    if prov.get("source_session"):
+                        meta.append("session " + str(prov["source_session"])[:8])
+                    if prov.get("turn_start") or prov.get("turn_end"):
+                        meta.append(f"turns {prov.get('turn_start', 0)}-{prov.get('turn_end', 0)}")
+                    lines.append(
+                        f"- [{' · '.join(meta)}] {row.get('item_id')}: {row.get('text')}"
+                    )
+        return "\n".join(lines).strip() or "No stored memory yet."
 
     def distill(self, pairs: List[Dict[str, str]]):
         """One LLM call to turn recent turns into persona + atoms + scenario."""
@@ -1060,16 +1173,25 @@ class Recaller:
                             scenario = (line, "")
 
         if new_persona:
-            self._merge_facts(new_persona)
+            self._merge_facts(new_persona, source_kind="distill")
 
         if (atoms or scenario) and self.db is not None:
             try:
                 for a in atoms:
                     kw = " ".join(re.findall(r"[A-Za-z0-9]{3,}", a.lower()))[:300]
-                    self.db.add_memory_atom(a, kw, self.turn)
+                    self.db.add_memory_atom(
+                        a, kw, self.turn,
+                        source_kind="distill",
+                        turn_start=max(0, self.turn - DISTILL_EVERY),
+                        turn_end=self.turn,
+                    )
                 if scenario:
                     title, body = scenario
-                    self.db.add_memory_scenario(title, body, max(0, self.turn - DISTILL_EVERY), self.turn)
+                    self.db.add_memory_scenario(
+                        title, body,
+                        max(0, self.turn - DISTILL_EVERY), self.turn,
+                        source_kind="distill",
+                    )
             except Exception:
                 pass
 
@@ -1531,6 +1653,7 @@ SLASH_COMMANDS = {
     "/help": "Show this help (also /?)",
     "/jobs": "Manage dynamic skills",
     "/life": "Start autopilot (Esc twice returns to manual)",
+    "/security": "Security preset and network rules",
     "/memory": "View, recall or clear layered memory",
     "/menu": "Return to main menu",
     "/model": "Switch LLM model (`/model <name>` or picker)",
@@ -1556,7 +1679,8 @@ SLASH_SUBCOMMANDS = {
         "commitments", "commitment", "pause", "resume", "identity",
         "diary",
     ],
-    "/memory": ["status", "clear"],
+    "/memory": ["status", "list", "search", "tombstones", "clear"],
+    "/security": ["status", "safe", "trusted_local", "allow", "deny", "remove"],
     "/rea": ["status", "list", "authorize", "revoke", "help"],
     "/pb": ["start", "stop", "install", "sync"],
     "/persona": ["set", "clear"],
@@ -3022,6 +3146,43 @@ def main(argv=None):
                         console.print()
                         continue
 
+                    if cmd in ("/security", "/security show") or cmd.startswith("/security "):
+                        from grid_core.security import apply_preset, security_status
+
+                        parts = cmd.split(maxsplit=1)
+                        sub = parts[1].strip() if len(parts) > 1 else "status"
+                        sub_parts = sub.split(maxsplit=1)
+                        action = sub_parts[0].lower()
+                        arg = sub_parts[1].strip() if len(sub_parts) > 1 else ""
+                        cfg = load_config()
+                        security = dict(cfg.get("security") or {})
+                        if action in ("safe", "trusted_local"):
+                            security = apply_preset(security, action)
+                            save_config({"security": security})
+                        elif action in ("allow", "deny", "remove") and arg:
+                            network = dict(security.get("network") or {})
+                            allow = list(network.get("allow") or [])
+                            deny = list(network.get("deny") or [])
+                            if action == "allow" and arg not in allow:
+                                allow.append(arg)
+                            elif action == "deny" and arg not in deny:
+                                deny.append(arg)
+                            elif action == "remove":
+                                allow = [item for item in allow if item != arg]
+                                deny = [item for item in deny if item != arg]
+                            network["allow"] = allow
+                            network["deny"] = deny
+                            security["network"] = network
+                            save_config({"security": security})
+                        status = security_status({"security": security})
+                        console.print(
+                            f"  [{M}]Network:[/] {status['network'].get('mode')}  "
+                            f"[{M}]Sandbox:[/] {status['sandbox'].get('mode')} "
+                            f"(effective {status.get('effective_sandbox')})  "
+                            f"[{M}]Trusted local:[/] {'ON' if status.get('trusted_local') else 'OFF'}\n"
+                        )
+                        continue
+
                     if cmd in ("/memory", "/memory show") or cmd.startswith("/memory "):
                         parts = cmd.split(maxsplit=1)
                         sub = parts[1].strip() if len(parts) > 1 else "status"
@@ -3029,6 +3190,42 @@ def main(argv=None):
                             console.print(f"  [{M_DIM}]Memory layer not active (needs duckdb). pip install duckdb[/]\n")
                             continue
                         low = sub.lower()
+                        if low == "list":
+                            console.print(f"  [{M}]{recaller.memory_list_text()}[/]\n")
+                            continue
+                        if low.startswith("search "):
+                            from grid_core.memory_search import hybrid_recall
+                            console.print(
+                                f"  [{M}]{hybrid_recall(recaller.db, sub[7:].strip(), load_config(), limit=5) or 'No matching memory.'}[/]\n"
+                            )
+                            continue
+                        if low.startswith("forget-item "):
+                            parts2 = sub.split(maxsplit=2)
+                            if len(parts2) < 3:
+                                console.print(f"  [{M_DIM}]Usage: /memory forget-item <atom|scenario|ref|profile> <id> [text][/]\n")
+                                continue
+                            layer, item_id = parts2[1].lower(), parts2[2].split()[0]
+                            extra = parts2[2].split(maxsplit=1)[1] if " " in parts2[2] else ""
+                            if layer == "profile" and not extra:
+                                for entry in recaller.profile_entries():
+                                    if entry.get("item_id") == item_id:
+                                        extra = entry.get("text") or ""
+                                        break
+                                if extra:
+                                    console.print(f"  [{M}]{recaller.forget(extra)}[/]\n")
+                                    continue
+                            removed = recaller.db.forget_memory_item(layer, item_id, text=extra)
+                            console.print(
+                                f"  [{M}]{'Forgotten: ' + str(removed) if removed else 'No such memory item.'}[/]\n"
+                            )
+                            continue
+                        if low.startswith("edit "):
+                            parts2 = sub.split(maxsplit=2)
+                            if len(parts2) >= 3 and parts2[1].isdigit() and recaller.db.update_memory_atom(int(parts2[1]), parts2[2]):
+                                console.print(f"  [{M}]Memory updated.[/]\n")
+                            else:
+                                console.print(f"  [{M_DIM}]Usage: /memory edit <atom_id> <new text>[/]\n")
+                            continue
                         if low in ("profile", "user", "about"):
                             console.print(f"  [{M}]{recaller.profile_text()}[/]\n")
                             continue

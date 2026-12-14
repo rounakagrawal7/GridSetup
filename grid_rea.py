@@ -32,6 +32,9 @@ from urllib.parse import urljoin, urlparse, urlunparse
 import requests
 from bs4 import BeautifulSoup
 
+from grid_core.config import load_config
+from grid_core.security import egress_allowed, extra_egress_hosts
+
 HERE = Path(__file__).resolve().parent
 REFS_DIR = HERE / "refs" / "rea"
 DEFAULT_REA_VERSION = "6.10.1"
@@ -348,6 +351,9 @@ def _run_rea(
 
 
 def _fetch(url: str, timeout: int = 15) -> Optional[requests.Response]:
+    allowed, _reason = egress_allowed(url, load_config())
+    if not allowed:
+        return None
     try:
         response = requests.get(
             url,
@@ -737,7 +743,7 @@ def _slug(host: str) -> str:
     return value[:80] or "target"
 
 
-def run_teardown(input_text: str, security: Optional[Dict[str, Any]] = None) -> str:
+def _run_teardown_impl(input_text: str, security: Optional[Dict[str, Any]] = None) -> str:
     """Run an authorized passive teardown and return a chat-ready summary."""
     security = security or {}
     try:
@@ -891,6 +897,21 @@ def run_teardown(input_text: str, security: Optional[Dict[str, Any]] = None) -> 
     if notes:
         summary.append(notes[0])
     return "\n".join(summary)
+
+
+def run_teardown(input_text: str, security: Optional[Dict[str, Any]] = None) -> str:
+    """Authorize the target, then run with its host temporarily allowed."""
+    security = security or {}
+    try:
+        target = parse_target(input_text)
+    except ValueError:
+        return _run_teardown_impl(input_text, security)
+    allowed, _reason = authorize(target, security)
+    if not allowed:
+        return _run_teardown_impl(input_text, security)
+    extra = [target.host, *list(security.get("authorized_targets") or [])]
+    with extra_egress_hosts(extra):
+        return _run_teardown_impl(input_text, security)
 
 
 def authorize_host(security: Dict[str, Any], host: str) -> Tuple[Dict[str, Any], str]:

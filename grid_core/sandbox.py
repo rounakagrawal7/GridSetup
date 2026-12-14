@@ -68,6 +68,12 @@ def run_sandboxed(
 ) -> str:
     policy = policy or sandbox_policy()
     if not docker_available():
+        if policy.get("mode") == "auto":
+            return (
+                "Error: shell sandbox is auto but Docker is not available. "
+                "Install Docker, or use the Trusted local preset to run "
+                "commands on the host explicitly."
+            )
         return (
             "Error: security.sandbox.mode=docker but Docker is not available. "
             "Install Docker or set security.sandbox.mode=host."

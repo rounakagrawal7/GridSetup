@@ -2727,7 +2727,8 @@ private fun ToolsScreen(
     var busy by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableStateOf(0) }
     var pendingApproval by remember { mutableStateOf<ToolRunResult?>(null) }
-    var securityLine by remember { mutableStateOf("") }
+    var securityInfo by remember { mutableStateOf<SecurityInfo?>(null) }
+    var confirmTrusted by remember { mutableStateOf(false) }
 
     val filtered = remember(allTools, query) {
         val needle = query.trim().lowercase()
@@ -2747,9 +2748,7 @@ private fun ToolsScreen(
         error = ""
         val loaded = withContext(Dispatchers.IO) { fetchTools(baseUrl, token) }
         val security = withContext(Dispatchers.IO) { fetchSecurity(baseUrl, token) }
-        if (security != null) {
-            securityLine = "Network: ${security.networkMode} · Sandbox: ${security.sandboxMode}"
-        }
+        if (security != null) securityInfo = security
         if (loaded == null) {
             error = "Could not load the tool registry."
         } else {
@@ -2757,6 +2756,15 @@ private fun ToolsScreen(
             if (loaded.none { it.name == selectedName }) {
                 selectedName = loaded.firstOrNull()?.name.orEmpty()
             }
+        }
+    }
+
+    fun applyPreset(preset: String) {
+        scope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                postSecurityPreset(baseUrl, token, preset)
+            }
+            if (updated != null) securityInfo = updated
         }
     }
 
@@ -2792,9 +2800,30 @@ private fun ToolsScreen(
                     color = Muted,
                     fontSize = 11.sp,
                 )
-                if (securityLine.isNotBlank()) {
-                    Text(securityLine, color = GridGreenDim, fontSize = 10.sp)
+                if (securityInfo != null) {
+                    val info = securityInfo!!
+                    val trustLabel = if (info.trustedLocal) " · trusted local" else ""
+                    Text(
+                        "Network: ${info.networkMode} · Sandbox: ${info.effectiveSandbox}$trustLabel",
+                        color = GridGreenDim,
+                        fontSize = 10.sp,
+                    )
                 }
+            }
+            TextButton(
+                onClick = {
+                    if (securityInfo?.trustedLocal == true) {
+                        applyPreset("safe")
+                    } else {
+                        confirmTrusted = true
+                    }
+                },
+            ) {
+                Text(
+                    if (securityInfo?.trustedLocal == true) "Safe mode" else "Trusted local",
+                    color = if (securityInfo?.trustedLocal == true) GridGreenDim else Warning,
+                    fontSize = 11.sp,
+                )
             }
             TextButton(onClick = { reloadKey += 1 }, enabled = !busy) {
                 Text("Refresh", color = GridGreenDim, fontSize = 11.sp)
@@ -2972,6 +3001,38 @@ private fun ToolsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingApproval = null }) {
+                    Text("Cancel", color = Muted)
+                }
+            },
+            containerColor = PanelRaised,
+            titleContentColor = OnSurface,
+            textContentColor = Muted,
+        )
+    }
+    if (confirmTrusted) {
+        AlertDialog(
+            onDismissRequest = { confirmTrusted = false },
+            title = { Text("Enable Trusted local mode?") },
+            text = {
+                Text(
+                    "This turns off the network allowlist and runs shell commands " +
+                        "directly on the host. Only use it when you trust every tool " +
+                        "and every conversation that can reach GRID.",
+                    color = Muted,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmTrusted = false
+                        applyPreset("trusted_local")
+                    }
+                ) {
+                    Text("Enable trusted local", color = Warning)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmTrusted = false }) {
                     Text("Cancel", color = Muted)
                 }
             },
@@ -4909,6 +4970,8 @@ private data class ToolInfo(
 private data class SecurityInfo(
     val networkMode: String,
     val sandboxMode: String,
+    val effectiveSandbox: String,
+    val trustedLocal: Boolean,
 )
 
 private fun fetchSecurity(baseUrl: String, token: String): SecurityInfo? {
@@ -4933,6 +4996,50 @@ private fun fetchSecurity(baseUrl: String, token: String): SecurityInfo? {
                         ?: "unknown",
                     sandboxMode = sandbox?.get("mode")?.jsonPrimitive?.contentOrNull
                         ?: "unknown",
+                    effectiveSandbox = root["effective_sandbox"]?.jsonPrimitive?.contentOrNull
+                        ?: sandbox?.get("mode")?.jsonPrimitive?.contentOrNull
+                        ?: "unknown",
+                    trustedLocal = root["trusted_local"]?.jsonPrimitive?.booleanOrNull ?: false,
+                )
+            }
+        } finally {
+            connection.disconnect()
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun postSecurityPreset(baseUrl: String, token: String, preset: String): SecurityInfo? {
+    return try {
+        val connection = URI.create("$baseUrl/api/v1/security/preset")
+            .toURL().openConnection() as HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.setRequestProperty("Authorization", "Bearer $token")
+        connection.setRequestProperty("Content-Type", "application/json")
+        connection.connectTimeout = 5000
+        connection.readTimeout = 15000
+        try {
+            val body = buildJsonObject { put("preset", preset) }.toString()
+            connection.outputStream.use { it.write(body.toByteArray()) }
+            if (connection.responseCode !in 200..299) {
+                null
+            } else {
+                val root = Json.parseToJsonElement(
+                    connection.inputStream.bufferedReader().readText()
+                ).jsonObject
+                val network = root["network"]?.jsonObject
+                val sandbox = root["sandbox"]?.jsonObject
+                SecurityInfo(
+                    networkMode = network?.get("mode")?.jsonPrimitive?.contentOrNull
+                        ?: "unknown",
+                    sandboxMode = sandbox?.get("mode")?.jsonPrimitive?.contentOrNull
+                        ?: "unknown",
+                    effectiveSandbox = root["effective_sandbox"]?.jsonPrimitive?.contentOrNull
+                        ?: sandbox?.get("mode")?.jsonPrimitive?.contentOrNull
+                        ?: "unknown",
+                    trustedLocal = root["trusted_local"]?.jsonPrimitive?.booleanOrNull ?: false,
                 )
             }
         } finally {

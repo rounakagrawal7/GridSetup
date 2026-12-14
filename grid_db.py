@@ -9,6 +9,11 @@ from datetime import datetime, timezone
 import duckdb
 
 
+def memory_content_hash(layer: str, text: str) -> str:
+    normalized = re.sub(r"\s+", " ", str(text or "").strip().lower())
+    return hashlib.sha256(f"{layer}:{normalized}".encode("utf-8")).hexdigest()[:32]
+
+
 class GridDB:
     def __init__(self, path: str = "grid_data.duckdb"):
         self.path = path
@@ -122,6 +127,46 @@ class GridDB:
                 preview VARCHAR,
                 ref_path VARCHAR,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS memory_provenance (
+                layer VARCHAR NOT NULL,
+                item_id VARCHAR NOT NULL,
+                source_kind VARCHAR DEFAULT 'distilled',
+                source_session VARCHAR,
+                turn_start INTEGER,
+                turn_end INTEGER,
+                source_message_id VARCHAR,
+                evidence_ref VARCHAR,
+                origin VARCHAR,
+                confidence DOUBLE DEFAULT 1.0,
+                status VARCHAR DEFAULT 'active',
+                content_hash VARCHAR,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (layer, item_id)
+            )
+        """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS memory_tombstones (
+                id VARCHAR PRIMARY KEY,
+                layer VARCHAR,
+                content_hash VARCHAR,
+                preview VARCHAR,
+                reason VARCHAR,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS memory_embeddings (
+                id VARCHAR PRIMARY KEY,
+                layer VARCHAR,
+                item_id VARCHAR,
+                model VARCHAR,
+                dimensions INTEGER,
+                vector_json VARCHAR,
+                content_hash VARCHAR,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
 
@@ -277,36 +322,376 @@ class GridDB:
 
         return "\n".join(lines)
 
-    # ── Layered memory (L1 atoms, L2 scenarios, offloaded refs) ──
-    def add_memory_atom(self, fact: str, keywords: str, turn: int):
+    # Layered memory (L1 atoms, L2 scenarios, offloaded refs) with provenance.
+    def _is_tombstoned(self, layer: str, text: str) -> bool:
+        digest = memory_content_hash(layer, text)
+        try:
+            row = self.conn.execute(
+                "SELECT 1 FROM memory_tombstones WHERE layer = ? AND content_hash = ? LIMIT 1",
+                [layer, digest],
+            ).fetchone()
+            return row is not None
+        except Exception:
+            return False
+
+    def add_memory_tombstone(self, layer: str, text: str, reason: str = "forgotten by user"):
+        digest = memory_content_hash(layer, text)
+        try:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO memory_tombstones (id, layer, content_hash, preview, reason) VALUES (?, ?, ?, ?, ?)",
+                [digest, layer, digest, str(text or "")[:240], str(reason or "")[:240]],
+            )
+        except Exception:
+            pass
+        return digest
+
+    def set_memory_provenance(
+        self,
+        layer: str,
+        item_id: str,
+        text: str = "",
+        source_kind: str = "distilled",
+        session_id: str = "",
+        turn_start: int = 0,
+        turn_end: int = 0,
+        source_message_id: str = "",
+        evidence_ref: str = "",
+        origin: str = "",
+        confidence: float = 1.0,
+        status: str = "active",
+    ) -> str:
+        digest = memory_content_hash(layer, text) if text else ""
+        try:
+            self.conn.execute(
+                """INSERT OR REPLACE INTO memory_provenance
+                   (layer, item_id, source_kind, source_session, turn_start, turn_end,
+                    source_message_id, evidence_ref, origin, confidence, status,
+                    content_hash, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)""",
+                [
+                    layer, str(item_id), source_kind or "distilled",
+                    session_id or self.session_id, int(turn_start or 0),
+                    int(turn_end or 0), source_message_id or "",
+                    evidence_ref or "", origin or "",
+                    float(confidence if confidence is not None else 1.0),
+                    status or "active", digest,
+                ],
+            )
+        except Exception:
+            pass
+        return digest
+
+    def get_memory_provenance(self, layer: str, item_id: str):
+        try:
+            row = self.conn.execute(
+                """SELECT source_kind, source_session, turn_start, turn_end,
+                          source_message_id, evidence_ref, origin, confidence,
+                          status, content_hash, updated_at
+                   FROM memory_provenance WHERE layer = ? AND item_id = ?""",
+                [layer, str(item_id)],
+            ).fetchone()
+        except Exception:
+            row = None
+        if not row:
+            return {}
+        return {
+            "source_kind": row[0] or "distilled",
+            "source_session": row[1] or "",
+            "turn_start": row[2] or 0,
+            "turn_end": row[3] or 0,
+            "source_message_id": row[4] or "",
+            "evidence_ref": row[5] or "",
+            "origin": row[6] or "",
+            "confidence": float(row[7] if row[7] is not None else 1.0),
+            "status": row[8] or "active",
+            "content_hash": row[9] or "",
+            "updated_at": str(row[10] or ""),
+        }
+
+    def add_memory_atom(
+        self,
+        fact: str,
+        keywords: str,
+        turn: int,
+        source_kind: str = "distilled",
+        session_id: str = "",
+        turn_start: int = None,
+        turn_end: int = None,
+        source_message_id: str = "",
+        evidence_ref: str = "",
+        origin: str = "",
+        confidence: float = 1.0,
+    ):
+        fact = str(fact or "").strip()
+        if not fact or self._is_tombstoned("atom", fact):
+            return None
+        row = self.conn.execute(
+            """INSERT INTO memory_atoms (id, session_id, fact, keywords, turn)
+               VALUES (nextval('seq_memory_atoms'), ?, ?, ?, ?) RETURNING id""",
+            [session_id or self.session_id, fact[:800], str(keywords or "")[:300], int(turn or 0)],
+        ).fetchone()
+        item_id = str(row[0])
+        self.set_memory_provenance(
+            "atom", item_id, text=fact, source_kind=source_kind,
+            session_id=session_id or self.session_id,
+            turn_start=turn if turn_start is None else turn_start,
+            turn_end=turn if turn_end is None else turn_end,
+            source_message_id=source_message_id, evidence_ref=evidence_ref,
+            origin=origin, confidence=confidence,
+        )
+        return item_id
+
+    def add_memory_scenario(
+        self,
+        title: str,
+        body: str,
+        turn_start: int,
+        turn_end: int,
+        source_kind: str = "distilled",
+        session_id: str = "",
+        source_message_id: str = "",
+        evidence_ref: str = "",
+        origin: str = "",
+        confidence: float = 1.0,
+    ):
+        title = str(title or "").strip()
+        body = str(body or "").strip()
+        combined = f"{title}: {body}"
+        if not title and not body:
+            return None
+        if self._is_tombstoned("scenario", combined) or self._is_tombstoned("scenario", body):
+            return None
+        row = self.conn.execute(
+            """INSERT INTO memory_scenarios (id, session_id, title, body, turn_start, turn_end)
+               VALUES (nextval('seq_memory_scenarios'), ?, ?, ?, ?, ?) RETURNING id""",
+            [session_id or self.session_id, title[:200], body[:1500], int(turn_start or 0), int(turn_end or 0)],
+        ).fetchone()
+        item_id = str(row[0])
+        self.set_memory_provenance(
+            "scenario", item_id, text=combined, source_kind=source_kind,
+            session_id=session_id or self.session_id, turn_start=turn_start,
+            turn_end=turn_end, source_message_id=source_message_id,
+            evidence_ref=evidence_ref, origin=origin, confidence=confidence,
+        )
+        return item_id
+
+    def store_memory_ref(
+        self,
+        ref_id: str,
+        tool_name: str,
+        target: str,
+        preview: str,
+        ref_path: str,
+        source_kind: str = "tool",
+        session_id: str = "",
+        evidence_ref: str = "",
+    ):
+        combined = f"{tool_name} {target} {preview}"
+        if self._is_tombstoned("ref", combined):
+            return None
         self.conn.execute(
-            """
-            INSERT INTO memory_atoms (id, session_id, fact, keywords, turn)
-            VALUES (nextval('seq_memory_atoms'), ?, ?, ?, ?)
-            """,
-            [self.session_id, fact[:800], keywords[:300], turn],
+            "INSERT OR REPLACE INTO memory_refs (id, session_id, tool_name, target, preview, ref_path) VALUES (?, ?, ?, ?, ?, ?)",
+            [ref_id, session_id or self.session_id, tool_name, target[:300], preview[:400], ref_path],
+        )
+        self.set_memory_provenance(
+            "ref", ref_id, text=combined, source_kind=source_kind,
+            session_id=session_id or self.session_id,
+            evidence_ref=evidence_ref or ref_path, origin="tool",
+        )
+        return ref_id
+
+    def set_memory_embedding(self, layer: str, item_id: str, model: str, vector, content_hash: str):
+        import json as _json
+        self.conn.execute(
+            """INSERT OR REPLACE INTO memory_embeddings
+               (id, layer, item_id, model, dimensions, vector_json, content_hash, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)""",
+            [f"{layer}:{item_id}", layer, str(item_id), str(model or ""),
+             len(vector), _json.dumps([float(value) for value in vector]), content_hash or ""],
         )
 
-    def add_memory_scenario(self, title: str, body: str, turn_start: int, turn_end: int):
-        self.conn.execute(
-            """
-            INSERT INTO memory_scenarios (id, session_id, title, body, turn_start, turn_end)
-            VALUES (nextval('seq_memory_scenarios'), ?, ?, ?, ?, ?)
-            """,
-            [self.session_id, title[:200], body[:1500], turn_start, turn_end],
-        )
+    def get_memory_embedding(self, layer: str, item_id: str):
+        import json as _json
+        row = self.conn.execute(
+            "SELECT model, dimensions, vector_json, content_hash FROM memory_embeddings WHERE id = ?",
+            [f"{layer}:{item_id}"],
+        ).fetchone()
+        if not row:
+            return {}
+        try:
+            vector = _json.loads(row[2] or "[]")
+        except Exception:
+            vector = []
+        return {"model": row[0] or "", "dimensions": int(row[1] or 0),
+                "vector": vector, "content_hash": row[3] or ""}
 
-    def store_memory_ref(self, ref_id: str, tool_name: str, target: str, preview: str, ref_path: str):
+    def list_memory_embeddings(self, layers=None):
+        import json as _json
+        try:
+            if layers:
+                placeholders = ",".join("?" for _ in layers)
+                rows = self.conn.execute(
+                    f"SELECT layer, item_id, model, dimensions, vector_json, content_hash FROM memory_embeddings WHERE layer IN ({placeholders})",
+                    list(layers),
+                ).fetchall()
+            else:
+                rows = self.conn.execute(
+                    "SELECT layer, item_id, model, dimensions, vector_json, content_hash FROM memory_embeddings"
+                ).fetchall()
+        except Exception:
+            return []
+        out = []
+        for layer, item_id, model, dimensions, vector_json, content_hash in rows:
+            try:
+                vector = _json.loads(vector_json or "[]")
+            except Exception:
+                vector = []
+            out.append({"layer": layer, "item_id": str(item_id), "model": model or "",
+                        "dimensions": int(dimensions or 0), "vector": vector,
+                        "content_hash": content_hash or ""})
+        return out
+
+    def delete_memory_embedding(self, layer: str, item_id: str):
+        try:
+            self.conn.execute("DELETE FROM memory_embeddings WHERE id = ?", [f"{layer}:{item_id}"])
+        except Exception:
+            pass
+
+    def memory_items_for_embedding(self, limit: int = 500):
+        rows = []
+        try:
+            for item_id, fact in self.conn.execute(
+                "SELECT id, fact FROM memory_atoms ORDER BY created_at DESC LIMIT ?", [int(limit)]
+            ).fetchall():
+                if not self._is_tombstoned("atom", fact):
+                    rows.append({"layer": "atom", "item_id": str(item_id), "text": fact,
+                                 "content_hash": memory_content_hash("atom", fact)})
+            for item_id, title, body in self.conn.execute(
+                "SELECT id, title, body FROM memory_scenarios ORDER BY created_at DESC LIMIT ?", [int(limit)]
+            ).fetchall():
+                combined = f"{title}: {body}"
+                if not self._is_tombstoned("scenario", combined):
+                    rows.append({"layer": "scenario", "item_id": str(item_id), "text": combined,
+                                 "content_hash": memory_content_hash("scenario", combined)})
+            for ref_id, tool_name, target, preview in self.conn.execute(
+                "SELECT id, tool_name, target, preview FROM memory_refs ORDER BY created_at DESC LIMIT ?", [int(limit)]
+            ).fetchall():
+                combined = f"{tool_name} {target} {preview}"
+                if not self._is_tombstoned("ref", combined):
+                    rows.append({"layer": "ref", "item_id": str(ref_id), "text": combined,
+                                 "content_hash": memory_content_hash("ref", combined)})
+        except Exception:
+            pass
+        return rows
+
+    def list_memory_items(self, limit: int = 200):
+        items = []
+        try:
+            for atom_id, session_id, fact, keywords, turn, created in self.conn.execute(
+                "SELECT id, session_id, fact, keywords, turn, created_at FROM memory_atoms ORDER BY created_at DESC LIMIT ?",
+                [int(limit)],
+            ).fetchall():
+                prov = self.get_memory_provenance("atom", str(atom_id))
+                if prov.get("status") == "forgotten":
+                    continue
+                items.append({"layer": "atom", "item_id": str(atom_id), "text": fact,
+                              "title": "", "keywords": keywords or "", "session_id": session_id or "",
+                              "turn": int(turn or 0), "created_at": str(created or ""), "provenance": prov})
+            for scenario_id, session_id, title, body, turn_start, turn_end, created in self.conn.execute(
+                "SELECT id, session_id, title, body, turn_start, turn_end, created_at FROM memory_scenarios ORDER BY created_at DESC LIMIT ?",
+                [int(limit)],
+            ).fetchall():
+                prov = self.get_memory_provenance("scenario", str(scenario_id))
+                if prov.get("status") == "forgotten":
+                    continue
+                items.append({"layer": "scenario", "item_id": str(scenario_id),
+                              "text": f"{title}: {body}", "title": title or "", "body": body or "",
+                              "session_id": session_id or "", "turn_start": int(turn_start or 0),
+                              "turn_end": int(turn_end or 0), "created_at": str(created or ""),
+                              "provenance": prov})
+            for ref_id, session_id, tool_name, target, preview, ref_path, created in self.conn.execute(
+                "SELECT id, session_id, tool_name, target, preview, ref_path, created_at FROM memory_refs ORDER BY created_at DESC LIMIT ?",
+                [int(limit)],
+            ).fetchall():
+                prov = self.get_memory_provenance("ref", str(ref_id))
+                if prov.get("status") == "forgotten":
+                    continue
+                items.append({"layer": "ref", "item_id": str(ref_id), "text": preview or "",
+                              "title": f"{tool_name}: {target}", "tool_name": tool_name or "",
+                              "target": target or "", "ref_path": ref_path or "",
+                              "session_id": session_id or "", "created_at": str(created or ""),
+                              "provenance": prov})
+        except Exception:
+            pass
+        items.sort(key=lambda item: item.get("created_at") or "", reverse=True)
+        return items[: int(limit)]
+
+    def forget_memory_item(self, layer: str, item_id: str, reason: str = "forgotten by user", text: str = ""):
+        layer = str(layer or "").strip().lower()
+        item_id = str(item_id or "").strip()
+        if layer == "profile":
+            if not text:
+                return None
+            self.add_memory_tombstone("profile", text, reason)
+            digest = memory_content_hash("profile", text)
+            self.set_memory_provenance("profile", digest, text=text, source_kind="profile", status="forgotten")
+            self.delete_memory_embedding("profile", digest)
+            return {"layer": "profile", "item_id": digest, "text": text}
+        if layer == "atom":
+            row = self.conn.execute("SELECT fact, session_id FROM memory_atoms WHERE id = ?", [int(item_id)]).fetchone() if item_id.isdigit() else None
+            if not row:
+                return None
+            fact, session_id = row
+            self.add_memory_tombstone("atom", fact, reason)
+            self.set_memory_provenance("atom", item_id, text=fact, source_kind="forgotten", session_id=session_id or self.session_id, status="forgotten")
+            self.conn.execute("DELETE FROM memory_atoms WHERE id = ?", [int(item_id)])
+            self.delete_memory_embedding("atom", item_id)
+            return {"layer": "atom", "item_id": item_id, "text": fact}
+        if layer == "scenario":
+            row = self.conn.execute("SELECT title, body, session_id FROM memory_scenarios WHERE id = ?", [int(item_id)]).fetchone() if item_id.isdigit() else None
+            if not row:
+                return None
+            title, body, session_id = row
+            combined = f"{title}: {body}"
+            self.add_memory_tombstone("scenario", combined, reason)
+            self.add_memory_tombstone("scenario", body, reason)
+            self.set_memory_provenance("scenario", item_id, text=combined, source_kind="forgotten", session_id=session_id or self.session_id, status="forgotten")
+            self.conn.execute("DELETE FROM memory_scenarios WHERE id = ?", [int(item_id)])
+            self.delete_memory_embedding("scenario", item_id)
+            return {"layer": "scenario", "item_id": item_id, "text": combined}
+        if layer == "ref":
+            row = self.conn.execute("SELECT tool_name, target, preview, ref_path FROM memory_refs WHERE id = ?", [item_id]).fetchone()
+            if not row:
+                return None
+            tool_name, target, preview, ref_path = row
+            combined = f"{tool_name} {target} {preview}"
+            self.add_memory_tombstone("ref", combined, reason)
+            self.set_memory_provenance("ref", item_id, text=combined, source_kind="forgotten", evidence_ref=ref_path or "", status="forgotten")
+            self.conn.execute("DELETE FROM memory_refs WHERE id = ?", [item_id])
+            self.delete_memory_embedding("ref", item_id)
+            return {"layer": "ref", "item_id": item_id, "text": combined}
+        return None
+
+    def update_memory_atom(self, atom_id: int, fact: str) -> bool:
+        fact = str(fact or "").strip()
+        if not fact:
+            return False
+        row = self.conn.execute("SELECT fact, session_id, turn FROM memory_atoms WHERE id = ?", [int(atom_id)]).fetchone()
+        if not row:
+            return False
+        _old, session_id, turn = row
+        if self._is_tombstoned("atom", fact):
+            return False
         self.conn.execute(
-            """
-            INSERT OR REPLACE INTO memory_refs (id, session_id, tool_name, target, preview, ref_path)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            [ref_id, self.session_id, tool_name, target[:300], preview[:400], ref_path],
+            "UPDATE memory_atoms SET fact = ?, keywords = ? WHERE id = ?",
+            [fact[:800], " ".join(re.findall(r"[A-Za-z0-9]{3,}", fact.lower()))[:300], int(atom_id)],
         )
+        self.set_memory_provenance("atom", str(atom_id), text=fact, source_kind="edited", session_id=session_id or self.session_id, turn_start=turn, turn_end=turn)
+        self.delete_memory_embedding("atom", str(atom_id))
+        return True
 
     def clear_memory(self):
-        for tbl in ("memory_atoms", "memory_scenarios", "memory_refs"):
+        for tbl in ("memory_atoms", "memory_scenarios", "memory_refs", "memory_provenance", "memory_embeddings"):
             self.conn.execute(f"DELETE FROM {tbl}")
 
     def memory_status(self) -> int:
@@ -318,35 +703,111 @@ class GridDB:
         except Exception:
             return 0
 
-    def search_memory(self, query: str, limit: int = 5) -> str:
-        """Keyword scoring over atoms + scenario titles. Zero deps, FTS-free."""
+    def memory_counts(self):
+        counts = {"atoms": 0, "scenarios": 0, "refs": 0, "tombstones": 0, "embeddings": 0}
+        for key, table in (("atoms", "memory_atoms"), ("scenarios", "memory_scenarios"),
+                           ("refs", "memory_refs"), ("tombstones", "memory_tombstones"),
+                           ("embeddings", "memory_embeddings")):
+            try:
+                row = self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()
+                counts[key] = int(row[0] if row else 0)
+            except Exception:
+                pass
+        return counts
+
+    def list_memory_tombstones(self, limit: int = 100):
         try:
-            tokens = [t for t in re.split(r"[^\w]+", query.lower()) if len(t) > 2]
+            rows = self.conn.execute(
+                "SELECT layer, content_hash, preview, reason, created_at FROM memory_tombstones ORDER BY created_at DESC LIMIT ?",
+                [int(limit)],
+            ).fetchall()
+        except Exception:
+            return []
+        return [{"layer": row[0] or "", "content_hash": row[1] or "", "preview": row[2] or "",
+                 "reason": row[3] or "", "created_at": str(row[4] or "")} for row in rows]
+
+    def search_memory_rows(self, query: str, limit: int = 10):
+        try:
+            tokens = [t for t in re.split(r"[^\w]+", str(query or "").lower()) if len(t) > 2]
         except Exception:
             tokens = []
         if not tokens:
-            return ""
+            return []
+        rows = []
         try:
-            conds_atoms = []
-            pats = []
-            for t in tokens:
-                conds_atoms.append("LOWER(fact) LIKE ?")
-                pats.append(f"%{t}%")
-            atoms = self.conn.execute(
-                f"SELECT fact, keywords FROM memory_atoms WHERE {' OR '.join(conds_atoms)} ORDER BY created_at DESC LIMIT {int(limit)}",
-                pats,
-            ).fetchall()
-            scen_rows = self.conn.execute(
-                "SELECT title, body FROM memory_scenarios ORDER BY created_at DESC LIMIT 4"
-            ).fetchall()
-            out = []
-            for fact, kw in atoms:
-                out.append(f"- {fact}")
-            for title, body in scen_rows:
-                out.append(f"[scenario] {title}: {body[:200]}")
-            return "\n".join(out) if out else ""
+            patterns = [f"%{token}%" for token in tokens]
+            atom_where = " OR ".join("LOWER(fact) LIKE ? OR LOWER(keywords) LIKE ?" for _ in tokens)
+            atom_args = []
+            for pattern in patterns:
+                atom_args.extend([pattern, pattern])
+            for atom_id, fact in self.conn.execute(
+                f"SELECT id, fact FROM memory_atoms WHERE {atom_where} ORDER BY created_at DESC LIMIT ?",
+                atom_args + [int(limit)],
+            ).fetchall():
+                if self._is_tombstoned("atom", fact):
+                    continue
+                prov = self.get_memory_provenance("atom", str(atom_id))
+                if prov.get("status") == "forgotten":
+                    continue
+                hits = sum(1 for token in tokens if token in fact.lower())
+                rows.append({"layer": "atom", "item_id": str(atom_id), "text": fact,
+                             "title": "", "score": 1.0 + 0.15 * hits, "provenance": prov})
+            scen_where = " OR ".join("LOWER(title) LIKE ? OR LOWER(body) LIKE ?" for _ in tokens)
+            scen_args = []
+            for pattern in patterns:
+                scen_args.extend([pattern, pattern])
+            for scenario_id, title, body in self.conn.execute(
+                f"SELECT id, title, body FROM memory_scenarios WHERE {scen_where} ORDER BY created_at DESC LIMIT ?",
+                scen_args + [int(limit)],
+            ).fetchall():
+                combined = f"{title}: {body}"
+                if self._is_tombstoned("scenario", combined):
+                    continue
+                prov = self.get_memory_provenance("scenario", str(scenario_id))
+                if prov.get("status") == "forgotten":
+                    continue
+                hits = sum(1 for token in tokens if token in combined.lower())
+                rows.append({"layer": "scenario", "item_id": str(scenario_id), "text": combined,
+                             "title": title or "", "score": 0.9 + 0.12 * hits, "provenance": prov})
+            ref_where = " OR ".join("LOWER(target) LIKE ? OR LOWER(preview) LIKE ?" for _ in tokens)
+            ref_args = []
+            for pattern in patterns:
+                ref_args.extend([pattern, pattern])
+            for ref_id, tool_name, target, preview in self.conn.execute(
+                f"SELECT id, tool_name, target, preview FROM memory_refs WHERE {ref_where} ORDER BY created_at DESC LIMIT ?",
+                ref_args + [int(limit)],
+            ).fetchall():
+                combined = f"{tool_name} {target} {preview}"
+                if self._is_tombstoned("ref", combined):
+                    continue
+                prov = self.get_memory_provenance("ref", str(ref_id))
+                if prov.get("status") == "forgotten":
+                    continue
+                hits = sum(1 for token in tokens if token in combined.lower())
+                rows.append({"layer": "ref", "item_id": str(ref_id), "text": preview or combined,
+                             "title": f"{tool_name}: {target}", "score": 0.7 + 0.1 * hits, "provenance": prov})
         except Exception:
+            return []
+        rows.sort(key=lambda item: item.get("score", 0), reverse=True)
+        return rows[: int(limit)]
+
+    def search_memory(self, query: str, limit: int = 5) -> str:
+        rows = self.search_memory_rows(query, limit)
+        if not rows:
             return ""
+        lines = []
+        for row in rows:
+            prov = row.get("provenance") or {}
+            meta = []
+            if prov.get("source_kind"):
+                meta.append(str(prov["source_kind"]))
+            if prov.get("source_session"):
+                meta.append("session " + str(prov["source_session"])[:8])
+            if prov.get("turn_start") or prov.get("turn_end"):
+                meta.append(f"turns {prov.get('turn_start', 0)}-{prov.get('turn_end', 0)}")
+            label = f"[{row.get('layer', 'memory')}" + ((" ? " + " ? ".join(meta)) if meta else "") + "]"
+            lines.append(f"- {label} {row.get('text', '')}")
+        return "\n".join(lines)
 
     def end_session(self):
         self.conn.execute(

@@ -35,7 +35,9 @@ GRID has three clients. They should not all become the same app.
 | Themes | Yes | Yes | Follow system |
 | Host start/stop | Yes | Yes | Out of scope |
 | Pairing | Yes | Yes | Yes |
-| Security / channel settings | API + policy | Tools status | Host status |
+| Security / channel settings | Safe default + API | Tools preset | Security dialog |
+| Memory provenance / tombstones | Yes (API/TUI) | Planned | Planned |
+| Semantic memory recall | Yes (hybrid) | Planned | Planned |
 | Attachments | Partial | Yes | Yes |
 | Notifications | No | Native OS | WorkManager + foreground |
 
@@ -85,10 +87,12 @@ Android explicitly does **not** get:
 4. ✅ Shared conversation reducer extraction
 5. ✅ Desktop theme, attachments and DNA mention routing
 6. ✅ Android attachments, resume refresh and notification retry
-7. ✅ Sandbox and egress policy
-8. ✅ Telegram Bot API; Discord next
-9. Next: standalone installer and auto-update
-10. Next: skill/plugin ecosystem and subagents
+7. ✅ Safe-by-default security, egress for OSINT/REA, policy panels
+8. ✅ Memory provenance, tombstones and hybrid semantic recall
+9. Next: subagents
+10. Next: browser automation, voice/TTS, web client, media, iOS, cloud backends
+11. Last: standalone installer and auto-update
+12. Next: skill/plugin ecosystem and Discord
 
 ## Definition of done
 

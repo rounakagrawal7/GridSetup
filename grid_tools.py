@@ -30,7 +30,7 @@ from grid_core.deps import pip_install as _pip_install_core
 from grid_core.input import prompt_input
 from grid_core.refs import RefIndex
 from grid_core.sandbox import run_sandboxed, sandbox_policy
-from grid_core.security import egress_allowed
+from grid_core.security import egress_allowed, extra_egress_hosts
 from grid_core.text import strip_markdown_compact as _strip_markdown
 from grid_ctf import ctf_main as ctf_tool
 from grid_docs import document_read as document_read_tool
@@ -326,7 +326,7 @@ class Tools:
     @staticmethod
     def _run_command(command: str) -> str:
         policy = sandbox_policy(load_config())
-        if policy.get("mode") == "docker":
+        if policy.get("mode") in ("docker", "auto"):
             return run_sandboxed(
                 command,
                 str(Tools.workspace),
@@ -2413,7 +2413,7 @@ Comment Data:
     @staticmethod
     def _run_code(code: str) -> str:
         policy = sandbox_policy(load_config())
-        if policy.get("mode") == "docker":
+        if policy.get("mode") in ("docker", "auto"):
             return run_sandboxed(
                 f"python -c {shlex.quote(code)}",
                 str(Tools.workspace),
@@ -3001,6 +3001,31 @@ Comment Data:
 
     @staticmethod
     def _osint(query: str) -> str:
+        text = str(query or "").strip()
+        tokens = text.split()
+        extra = []
+        if tokens:
+            command = tokens[0].lower()
+            target = ""
+            if command in {"domain", "ip", "email", "username", "phone", "url"} and len(tokens) > 1:
+                target = tokens[1]
+            elif command not in {
+                "help", "-h", "--help", "?", "search", "dork", "camera",
+                "flight", "flight_tracker", "youtube",
+            }:
+                target = tokens[0]
+            target = target.strip("<>").strip()
+            if "@" in target and not target.startswith("http"):
+                target = target.rsplit("@", 1)[-1]
+            host = re.sub(r"^https?://", "", target).split("/")[0]
+            host = host.split(":")[0].strip(".")
+            if host and re.fullmatch(r"[A-Za-z0-9_.-]+", host):
+                extra.extend([host, f"*.{host}"])
+        with extra_egress_hosts(extra):
+            return Tools._osint_impl(query)
+
+    @staticmethod
+    def _osint_impl(query: str) -> str:
         query = query.strip()
         if not query or query.lower() in ("help", "-h", "--help", "?"):
             return (

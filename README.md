@@ -79,7 +79,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **408 tests**. Shared Kotlin tests, desktop compile, Android unit tests and the debug APK build run in CI alongside the Python suite.
+- Python suite: **420 tests**. Shared Kotlin tests, desktop compile, Android unit tests and the debug APK build run in CI alongside the Python suite.
 - The default checkout exposes **86 tools**: 83 built-in tools plus 3 bundled GRID-native skills. `ref_search` searches the local refs index; the live count in the status bar grows when you adopt more skills.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
@@ -89,8 +89,9 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 - `run/api_token` is the full host token; `run/dna_token` is scoped to `/api/v1/dna/*` and is what `dna_cli.py` and OpenCode use by default.
 - `python tools/check_secrets.py` scans every tracked file for credential-shaped values and runs in CI on each push.
 - Tool calls are appended locally to `logs/audit.jsonl` with truncated, redacted input/output previews. Set `GRID_AUDIT=off` to disable it or `GRID_AUDIT_LOG` to choose another path.
-- **Network egress policy**: `security.network` supports `open`, `allowlist` and `deny` modes with exact host, suffix (`*.example.com`), CIDR and deny overrides. `web_fetch`, `web_search`, `http_request` and URL-backed data analysis enforce it. The default is `open` for compatibility; set `allowlist` to enforce.
-- **Shell sandbox**: `security.sandbox.mode: "docker"` runs `run_command`/`run_code` in a disposable container with a workspace mount, resource limits and `--network none` by default. If Docker is unavailable, the tool fails closed instead of running on the host. The default is `host`; set `docker` to contain execution.
+- **Safe-by-default network egress**: `security.network.mode` defaults to `allowlist` with GRID's built-in service hosts allowed; arbitrary hosts are blocked until added. `open` and `deny` modes, suffix patterns (`*.example.com`), CIDR and deny overrides are supported. `web_fetch`, `web_search`, `http_request`, URL-backed `data_analyze`, OSINT and REA enforce it (OSINT targets and authorized REA hosts are temporarily allowed for that operation).
+- **Safe-by-default shell sandbox**: `security.sandbox.mode` defaults to `auto`: Docker is used when available, and commands fail closed when Docker is missing. `host` is the explicit trusted-local override. The container gets a workspace mount, CPU/memory/PID limits, `--cap-drop ALL`, `no-new-privileges` and `--network none`.
+- **One-click policy**: the Tools tab on desktop has **Trusted local** / **Safe mode**; Android has a Security dialog; `POST /api/v1/security/preset` flips the presets.
 - If a real key was ever pasted into a tracked file, rotate it first. Removing it from the current tree is not enough because it remains in git history.
 
 ```json
@@ -103,7 +104,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
     "allow_private": true
   },
   "sandbox": {
-    "mode": "docker",
+    "mode": "auto",
     "image": "python:3.12-slim",
     "network": "none",
     "memory": "512m",
@@ -147,18 +148,25 @@ The latest release adds a real memory system that works across sessions with **z
 - **User profile first**: `grid_persona.md` is injected into every turn as the `USER PROFILE` block, before technical memory. The model is told to use it and not ask you to repeat yourself.
 - **Every 5 turns**, GRID silently runs one LLM distillation pass over recent history via `Recaller.distill()` — extracting atomic facts, task scenarios, and durable **user** facts. System specs, IPs and tool output are excluded from the profile.
 - **Remember lines**: when the model spots a durable fact about you, it can append `REMEMBER: <fact>`. The harness stores it and hides the line from the reply.
-- **On every turn**, `_build_messages()` injects the profile plus *only the memories relevant to the current request* (keyword recall) alongside your recent turns — so context stays lean and relevant, not bloated.
+- **On every turn**, `_build_messages()` injects the profile plus *only the memories relevant to the current request* (hybrid recall) alongside your recent turns — so context stays lean and relevant, not bloated.
+- **Provenance and tombstones**: every L1 atom, L2 scenario, ref and profile fact records where it came from (session, turn range, source kind, message/ref, origin model, confidence) in `memory_provenance`. Forgetting an item writes a `memory_tombstones` row, removes its embedding and blocks distillation/backfill from recreating it. Editing an atom updates its provenance and clears its embedding.
+- **Semantic + keyword recall**: atoms, scenarios and refs are embedded locally when possible (`memory.semantic.provider: "auto"` tries Ollama `nomic-embed-text`, then falls back to a deterministic offline hash embedding). `hybrid_search_memory` blends keyword score, cosine similarity and layer weights. Exact IDs/dates still work through keyword fallback.
 - **Tool-output offload**: verbose tool results (>800 chars) are written whole to `refs/`; the model is handed a short preview + a reference id it can pull the full output from on demand — dramatically cutting token usage on long chains.
 
 **Memory commands & tools:**
 
 | Command / Tool | Purpose |
 |---|---|
-| `/memory` | Show memory stats (atoms / scenarios / refs / profile) |
+| `/memory` | Show memory stats (atoms / scenarios / refs / profile / tombstones / embeddings) |
+| `/memory list` | List stored memory with provenance |
+| `/memory search <query>` | Hybrid keyword + semantic recall |
 | `/memory <query>` | Recall memories relevant to a query |
 | `/memory add <fact>` | Save a durable fact about you to the profile |
 | `/memory profile` | Show the full user profile |
-| `/memory forget <fact>` | Remove matching profile facts |
+| `/memory forget <fact>` | Remove matching profile facts (tombstoned) |
+| `/memory forget-item <layer> <id> [text]` | Forget an atom, scenario, ref or profile fact with a tombstone |
+| `/memory edit <atom_id> <new text>` | Edit an atom and mark its provenance edited |
+| `/memory tombstones` | Inspect recent deletion tombstones |
 | `/memory build-profile` | Mine previous chats for durable user facts |
 | `/memory clear` | Reset the technical memory store (profile untouched) |
 | `/memory clear-profile` | Clear the user profile |
@@ -173,6 +181,24 @@ The latest release adds a real memory system that works across sessions with **z
 
 The profile refuses credentials, API keys, passwords and secrets. You can also edit `grid_persona.md` directly; it is read again on the next turn.
 
+```json
+"memory": {
+  "semantic": {
+    "enabled": true,
+    "provider": "auto",
+    "model": "nomic-embed-text",
+    "base_url": "http://localhost:11434",
+    "dimensions": 256,
+    "fallback": "hash",
+    "keyword_weight": 0.45,
+    "semantic_weight": 0.55,
+    "top_k": 5
+  }
+}
+```
+
+The memory API exposes `GET /api/v1/memory`, `GET /api/v1/memory/search?q=...`, `POST /api/v1/memory/update` and `POST /api/v1/memory/forget`. The local harness reads `memory_provenance`, `memory_tombstones` and `memory_embeddings` alongside the existing L0–L3 and refs tables.
+
 ### DuckDB vs PocketBase
 
 They are separate layers, not alternatives.
@@ -183,7 +209,7 @@ They are separate layers, not alternatives.
 | Runs as | In-process library | `pocketbase.exe` on `127.0.0.1:8090` |
 | File/location | `grid_data.duckdb` | `pb_data/` + admin UI |
 | Required? | Core memory/analytics when installed | Optional mirror/admin surface |
-| Tables/collections | `tool_logs`, `web_cache`, `scan_results`, `sessions`, `memory_atoms`, `memory_scenarios`, `memory_refs` | `conversations`, `artifacts`, `settings` |
+| Tables/collections | `tool_logs`, `web_cache`, `scan_results`, `sessions`, `memory_atoms`, `memory_scenarios`, `memory_refs`, `memory_provenance`, `memory_tombstones`, `memory_embeddings` | `conversations`, `artifacts`, `settings` |
 | Used by | `Recaller`, `/memory`, `/ref`, `db_query`, `db_analytics`, tool logging | `/pb`, `pb_status`, `pb_sync`, `pb_upload` |
 | Network | None | Loopback REST |
 | Primary data? | **Yes** for layered memory, logs and refs | **No** — a sync/backup/inspection mirror |
@@ -204,9 +230,9 @@ Last checked: **December 2026**. Hermes Agent is at [v0.23.6](https://github.com
 |---|---|---|---|
 | **Primary focus** | Local-first **life + recon/field-ops** host with desktop and Android | Self-improving generalist for coding, knowledge work and servers | Messaging-first personal assistant and Gateway |
 | **Persistent autonomy** | **GRID Life**: identity, goals, commitments, heartbeat, iLog, diary and waiting messages; Start/Pause/Resume/Stop from desktop or Android | Cron, gateway, subagents and background runs; personality via SOUL.md/Bot Mode, but no dedicated life simulation/diary layer | Heartbeat, cron and proactive sessions; soul/personality files, but no dedicated life simulation/diary layer |
-| **Memory** | Profile + DuckDB atoms/scenarios/refs + transcript + **Life diary/iLog** | Agent-curated memory, FTS5 session search, Honcho user modeling, SQLite | Knowledge memory plugin + session/Gateway memory + compaction |
+| **Memory** | Profile + DuckDB atoms/scenarios/refs + provenance/tombstones + hybrid semantic recall + transcript + **Life diary/iLog** | Agent-curated memory, FTS5 session search, Honcho user modeling, SQLite | Knowledge memory plugin + session/Gateway memory + compaction |
 | **Skill evolution** | **DNA Level 2**: staged, tested, diffed, Request changes, human Approve/Reject, generation audit | **Strongest built-in learning loop** — auto-created and self-improving skills, bundled + optional | Skills, plugins and ClawHub; no equivalent staged proposal/approval loop documented |
-| **Approval / security** | Normal life tools run without prompts; deletion, disk/format and shutdown ask; DNA adoption needs a human; scoped `dna_token`; optional Docker sandbox + egress allowlist | Command approval, authorization and container isolation; OS is the security boundary | Policy-as-code, sender pairing and roles; sandboxing is off by default |
+| **Approval / security** | Normal life tools run without prompts; deletion, disk/format and shutdown ask; DNA adoption needs a human; scoped `dna_token`; safe-by-default allowlist + Docker shell sandbox with trusted-local override | Command approval, authorization and container isolation; OS is the security boundary | Policy-as-code, sender pairing and roles; sandboxing is off by default |
 | **OSINT** | Built-in domain/IP/email/phone/username, dorking, webcam/CCTV | Browser, web search, MCP/plugins; no dedicated recon suite | Deep Research with cited sources + browser; no dedicated recon suite |
 | **Network recon** | Built-in Nmap, DNS, netstat, TCP/UDP netcat suite | Generic shell/MCP + local/Docker/SSH/cloud terminal backends | Generic tools; no built-in recon suite |
 | **SDR / HAM radio** | Built-in Radio-Browser, KiwiSDR, RTL-SDR | Plugin/terminal only | Plugin/node only |
@@ -1137,6 +1163,7 @@ The `email` section must already have working SMTP settings. With `mode: "auto"`
 | `grid_core/audit.py` | Local redacted JSONL audit log for tool calls |
 | `grid_core/paths.py` | Clone/editable/wheel runtime-home resolution and first-run config bootstrap |
 | `grid_core/memory.py` | Conversation transcript load/save and recent-turn access |
+| `grid_core/memory_search.py` | Hybrid keyword + semantic memory recall and embedding providers |
 | `grid_core/config.py` | Config file path and JSON loading shared by the CLI and tools |
 | `grid_core/text.py` | Markdown stripping and token estimation shared by CLI, orchestrator and tools |
 | `grid_core/deps.py` | Runtime optional-dependency installer used by both CLI and tools |
@@ -1347,7 +1374,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **408 tests**, **14 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **420 tests**, **14 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 

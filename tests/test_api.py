@@ -13,6 +13,7 @@ import grid_agent
 from grid_api import DiscoveryResponder, GridAPIServer, PairingManager, ThreadStore
 from grid_dna import DnaStore
 from grid_agent import Tools
+from grid_db import GridDB
 
 
 class FakeBackend:
@@ -919,6 +920,55 @@ class APITestCase(unittest.TestCase):
         self.assertEqual(self.orch.backend.model, "other-model")
         save.assert_called_once_with({"model": "other-model"})
 
+    def test_memory_endpoints(self):
+        db = GridDB(str(self.root / "memory_api.duckdb"))
+        atom_id = db.add_memory_atom(
+            "Raxaul airport commissioning target 2029",
+            "raxaul airport 2029",
+            2,
+            source_kind="user",
+        )
+        recaller = mock.Mock()
+        recaller.profile_entries.return_value = []
+        config = {"memory": {"semantic": {"provider": "hash", "enabled": True}}}
+        try:
+            with mock.patch.object(Tools, "db", db), \
+                    mock.patch.object(Tools, "recaller", recaller), \
+                    mock.patch.object(grid_agent, "load_config", return_value=config):
+                info = requests.get(
+                    f"{self.base}/memory", headers=self.headers, timeout=5
+                ).json()
+                self.assertTrue(info["ok"])
+                self.assertTrue(any(
+                    item["layer"] == "atom" and item["item_id"] == atom_id
+                    for item in info["items"]
+                ))
+                search = requests.get(
+                    f"{self.base}/memory/search?q=Raxaul",
+                    headers=self.headers,
+                    timeout=5,
+                ).json()
+                self.assertTrue(search["ok"])
+                self.assertTrue(search["results"])
+                updated = requests.post(
+                    f"{self.base}/memory/update",
+                    json={"layer": "atom", "item_id": atom_id, "text": "Raxaul airport target 2029"},
+                    headers=self.headers,
+                    timeout=5,
+                )
+                self.assertEqual(updated.status_code, 200)
+                forgotten = requests.post(
+                    f"{self.base}/memory/forget",
+                    json={"layer": "atom", "item_id": atom_id},
+                    headers=self.headers,
+                    timeout=5,
+                )
+                self.assertEqual(forgotten.status_code, 200)
+                self.assertEqual(db.memory_counts()["atoms"], 0)
+                self.assertEqual(db.memory_counts()["tombstones"], 1)
+        finally:
+            db.close()
+
     def test_security_status_is_exposed(self):
         response = requests.get(
             f"{self.base}/security", headers=self.headers, timeout=5
@@ -926,8 +976,43 @@ class APITestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertTrue(payload["ok"])
+        self.assertEqual(payload["network"]["mode"], "allowlist")
+        self.assertEqual(payload["sandbox"]["mode"], "auto")
+        self.assertIn("effective_sandbox", payload)
+        self.assertIn("trusted_local", payload)
+
+    def test_security_preset_roundtrip(self):
+        with mock.patch.object(
+            grid_agent, "load_config", return_value={"security": {}}
+        ), mock.patch.object(grid_agent, "save_config") as save:
+            response = requests.post(
+                f"{self.base}/security/preset",
+                json={"preset": "trusted_local"},
+                headers=self.headers,
+                timeout=5,
+            )
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["trusted_local"])
         self.assertEqual(payload["network"]["mode"], "open")
         self.assertEqual(payload["sandbox"]["mode"], "host")
+        save.assert_called_once()
+        self.assertEqual(save.call_args.args[0]["security"]["network"]["mode"], "open")
+
+    def test_security_command(self):
+        with mock.patch.object(
+            grid_agent, "load_config", return_value={"security": {}}
+        ), mock.patch.object(grid_agent, "save_config") as save:
+            response = requests.post(
+                f"{self.base}/command",
+                json={"command": "/security trusted_local"},
+                headers=self.headers,
+                timeout=5,
+            )
+        self.assertEqual(response.status_code, 200)
+        output = response.json()["output"]
+        self.assertIn("Trusted local: ON", output)
+        save.assert_called_once()
 
     def test_tools_info_includes_input_description(self):
         saved = Tools.registry.get("api_echo")
