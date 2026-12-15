@@ -4,6 +4,7 @@ import {
   BrainCircuit,
   Cpu,
   Maximize2,
+  Play,
   Radio,
   Settings2,
   Square,
@@ -24,6 +25,8 @@ export function OrbDeck({
   onExpand,
   reducedMotion,
   toolCount,
+  previewState,
+  onCyclePreview,
 }: {
   orbState: OrbState;
   status: string;
@@ -34,6 +37,8 @@ export function OrbDeck({
   onExpand: () => void;
   reducedMotion: boolean;
   toolCount?: number;
+  previewState: OrbState | null;
+  onCyclePreview: () => void;
 }) {
   const copy = STATE_COPY[orbState];
   const backend = modelInfo?.backend || health?.backend || "";
@@ -54,7 +59,9 @@ export function OrbDeck({
         <span className="orb-hud-tag tag-a">
           <Cpu size={10} /> {isLocal ? "LOCAL CORE" : "CLOUD CORE"}
         </span>
-        <span className="orb-hud-tag tag-b">{toolCount ?? 0} TOOLS</span>
+        <span className="orb-hud-tag tag-b">
+          {previewState ? "ANIM PREVIEW" : `${toolCount ?? 0} TOOLS`}
+        </span>
         <span className="orb-hud-tag tag-c">{health?.threads ?? 0} THREADS</span>
         <span className="orb-expand-chip" aria-hidden="true">
           <Maximize2 size={10} /> FULL
@@ -103,6 +110,19 @@ export function OrbDeck({
           >
             <Radio size={13} />
             AUTO-SPEAK {speech.settings.autoSpeak ? "ON" : "OFF"}
+          </button>
+          <button
+            type="button"
+            className={`icon-btn preview-toggle ${previewState ? "active" : ""}`}
+            onClick={onCyclePreview}
+            aria-label="Cycle avatar animation preview"
+            title={
+              previewState
+                ? `Preview: ${previewState} — click for next`
+                : "Live state — click to preview animations"
+            }
+          >
+            <Play size={14} />
           </button>
           <button
             type="button"

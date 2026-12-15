@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { Minimize2 } from "lucide-react";
+import { Minimize2, Play } from "lucide-react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { PaletteState } from "../commands";
 import type { HealthInfo, ModelInfo, OrbState, ChatItem } from "../types";
@@ -19,6 +19,8 @@ export function CoreFocus({
   onExit,
   reducedMotion,
   toolCount,
+  previewState,
+  onCyclePreview,
   items,
   running,
   input,
@@ -44,6 +46,8 @@ export function CoreFocus({
   onExit: () => void;
   reducedMotion: boolean;
   toolCount?: number;
+  previewState: OrbState | null;
+  onCyclePreview: () => void;
   items: ChatItem[];
   running: boolean;
   input: string;
@@ -105,6 +109,19 @@ export function CoreFocus({
           </div>
         </div>
         <div className="focus-top-right">
+          <button
+            type="button"
+            className={`focus-exit focus-preview ${previewState ? "active" : ""}`}
+            onClick={onCyclePreview}
+            title={
+              previewState
+                ? `Preview: ${previewState} — click for next`
+                : "Live state — click to preview animations"
+            }
+          >
+            <Play size={14} />
+            <span>{previewState ? `Preview: ${previewState}` : "Preview anim"}</span>
+          </button>
           <span className={`focus-status ${statusTone}`}>
             <i /> {status}
           </span>

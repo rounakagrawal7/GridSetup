@@ -1037,6 +1037,7 @@ First-slice features:
   - six looping state animations: `Idle`, `Thinking`, `Tool`, `Approval`, `Speaking`, `Error`
   - half-body framing in the deck hero card; full body standing on a built-in reactor dais in Fullscreen Core
   - state transitions crossfade smoothly via Three.js `AnimationMixer`; pointer subtly steers the body; hair sway bones move the long locks
+  - built-in animation preview: click the **Play** icon in the deck (or **Preview anim** in fullscreen) to cycle live → Idle → Thinking → Tool → Approval → Speaking → Error and back to live without sending a prompt
   - the previous Three.js/R3F plasma orb remains as the login/boot visual and as an automatic fallback if the avatar bundle fails to load
 - **Command Deck shell:** live HUD (idle / thinking / tool / approval / speaking / error states), waveform, telemetry, brain card and sidebar.
 - **Fullscreen mode** (`F`, the **Core** button, or click the avatar): hides every panel and expands the avatar stage across the whole viewport with live telemetry, state copy, voice controls and pointer-steered camera; `Esc` or **Return to deck** exits. Includes an integrated **Directive Console** so you can chat with GRID without leaving fullscreen: streaming replies, tool/artifact events, inline approvals, slash command palette, quick prompt chips, collapse toggle, auto-speak/voice settings and stop-run. The topbar sidebar toggle collapses/restores the left and right panels (persisted locally).

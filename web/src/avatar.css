@@ -91,6 +91,19 @@
   outline: none;
 }
 
+.preview-toggle.active {
+  color: var(--amber);
+  border-color: rgba(255, 190, 89, 0.45);
+  background: rgba(255, 190, 89, 0.12);
+  box-shadow: 0 0 16px rgba(255, 190, 89, 0.16);
+}
+
+.focus-preview.active {
+  border-color: rgba(255, 190, 89, 0.45);
+  color: var(--amber);
+  background: rgba(255, 190, 89, 0.1);
+}
+
 /* In fullscreen, replace the old orb aura sizing */
 .focus-stage .avatar-core {
   position: absolute;

@@ -12,6 +12,7 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  Play,
   Send,
   Square,
   Volume2,
@@ -45,6 +46,7 @@ import type {
   GridEvent,
   HealthInfo,
   ModelInfo,
+  OrbState,
   ThreadSummary,
   ToolInfo,
 } from "./types";
@@ -63,6 +65,15 @@ type Phase = "loading" | "login" | "ready" | "offline";
 
 const THREAD_STORAGE_KEY = "grid.web.activeThread";
 const CHROME_STORAGE_KEY = "grid.web.chromeHidden";
+const PREVIEW_STATES: Array<OrbState | null> = [
+  null,
+  "idle",
+  "thinking",
+  "tool",
+  "approval",
+  "speaking",
+  "error",
+];
 
 function readStoredThread(): string {
   try {
@@ -110,6 +121,7 @@ export default function App() {
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [coreFocus, setCoreFocus] = useState(false);
+  const [previewState, setPreviewState] = useState<OrbState | null>(null);
   const [chromeHidden, setChromeHidden] = useState(readChromeHidden);
   const [loginError, setLoginError] = useState("");
   const [loginBusy, setLoginBusy] = useState(false);
@@ -370,6 +382,7 @@ export default function App() {
   async function submitRaw(raw: string) {
     const text = raw.trim();
     if (!text || session.running) return;
+    setPreviewState(null);
     setInput("");
     setSlashDismissed(false);
     setSlashSelected(0);
@@ -473,7 +486,15 @@ export default function App() {
     () => (slashDismissed ? null : buildSlashPalette(input)),
     [input, slashDismissed],
   );
-  const orbState = deriveOrbState(session, speech.speaking);
+  const liveOrbState = deriveOrbState(session, speech.speaking);
+  const orbState = previewState ?? liveOrbState;
+
+  function cyclePreviewState() {
+    setPreviewState((current) => {
+      const index = PREVIEW_STATES.indexOf(current);
+      return PREVIEW_STATES[(index + 1) % PREVIEW_STATES.length];
+    });
+  }
   const approvals = pendingApprovals(session.items);
   const activeThreadTitle =
     threads.find((thread) => thread.id === activeThreadId)?.title || "New briefing";
@@ -664,6 +685,8 @@ export default function App() {
             onExpand={openCoreFocus}
             reducedMotion={reducedMotion}
             toolCount={tools.length}
+            previewState={previewState}
+            onCyclePreview={cyclePreviewState}
           />
 
           <ChatStream
@@ -749,6 +772,8 @@ export default function App() {
         onExit={() => setCoreFocus(false)}
         reducedMotion={reducedMotion}
         toolCount={tools.length}
+        previewState={previewState}
+        onCyclePreview={cyclePreviewState}
         items={session.items}
         running={session.running}
         input={input}

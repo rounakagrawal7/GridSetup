@@ -10,6 +10,9 @@
   fullscreen stage shows the full body on a Three.js reactor dais with
   state-driven `AnimationMixer` crossfades, pointer steering and mobile camera
   fitting. The plasma orb remains for login/boot and as load-failure fallback.
+  Added a built-in animation preview control (Play icon in the deck and
+  Preview anim button in fullscreen) that cycles live → Idle → Thinking → Tool
+  → Approval → Speaking → Error for testing without calling the model.
   AI image-to-3D samples from the reference image were evaluated as a likeness
   source; deformation tests tore the fragmented mesh, so the rigged sculpt is
   the primary animated character.
