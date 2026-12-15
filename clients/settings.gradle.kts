@@ -15,7 +15,8 @@ dependencyResolutionManagement {
     repositories {
         mavenCentral()
         google()
-        maven("https://maven.pkg.jetbrains.space/public/p/compose/dev")
+        // Required by the embedded desktop WebView (JCEF / JOGL runtime).
+        maven("https://jogamp.org/deployment/maven")
     }
 }
 

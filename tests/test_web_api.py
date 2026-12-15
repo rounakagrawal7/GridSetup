@@ -171,6 +171,38 @@ class WebClientAPITests(unittest.TestCase):
         self.assertIn("RUN_FINISHED", events_response.text)
         self.assertIn("TEXT_MESSAGE_CONTENT", events_response.text)
 
+    def test_bearer_token_creates_web_session_without_pairing_code(self):
+        code_before = self.server.pairing.status()["code"]
+        response = requests.post(
+            f"{self.api}/web/session",
+            headers=self.headers,
+            json={},
+            timeout=5,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["expires_in"], 600)
+        cookie = response.headers.get("Set-Cookie", "")
+        self.assertIn("grid_web_session=", cookie)
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Strict", cookie)
+        value = cookie.split(";", 1)[0].split("=", 1)[1]
+        health = requests.get(
+            f"{self.api}/health",
+            headers={"Cookie": f"grid_web_session={value}"},
+            timeout=5,
+        )
+        self.assertEqual(health.status_code, 200)
+        self.assertEqual(self.server.pairing.status()["code"], code_before)
+        unauth = requests.post(f"{self.api}/web/session", json={}, timeout=5)
+        self.assertEqual(unauth.status_code, 401)
+        wrong_bearer = requests.post(
+            f"{self.api}/web/session",
+            headers={"Authorization": "Bearer wrong"},
+            json={},
+            timeout=5,
+        )
+        self.assertEqual(wrong_bearer.status_code, 401)
+
     def test_login_rejects_bad_or_consumed_code(self):
         code = self.server.pairing.status()["code"]
         wrong = requests.post(

@@ -9,7 +9,7 @@
 [![CI](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml/badge.svg)](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE.md)
-[![Tests](https://img.shields.io/badge/Tests-503%20passing-brightgreen.svg)](#validation)
+[![Tests](https://img.shields.io/badge/Tests-504%20passing-brightgreen.svg)](#validation)
 [![Clients](https://img.shields.io/badge/Clients-TUI%20%7C%20Desktop%20%7C%20Android%20%7C%20Web-7F52FF.svg)](#clients)
 [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00b894.svg)](docs/ADR-0002-kmp-agent-ui.md)
 [![Local-first](https://img.shields.io/badge/Local--First-No%20account%20required-green.svg)](#security-and-privacy)
@@ -69,7 +69,7 @@ One Python host owns the runtime, the database and the tool policy. Every client
 |---|---|---|
 | **Web Command Deck** | Host `--api`, open `http://127.0.0.1:8771/` | Visual command deck, animated 3D avatar, Life / DNA / Canvas / Memory / Settings workspaces, attachments, voice dictation, chat console, phone/tablet browser |
 | **Terminal workspace (TUI)** | `grid` / `.\grid.cmd` / `./grid.sh` | Full keyboard control, tabs for Chat / Life / DNA / Tools, local or host mode |
-| **Compose Desktop** | `.\gradlew.bat :desktopApp:run` | Native desktop app, approvals, provider setup, threads, Life/DNA screens |
+| **Compose Desktop** | `.\gradlew.bat :desktopApp:run` | Native desktop app with embedded Web Command Deck + 3D avatar, messaging-style composer, approvals, provider setup, threads, Life/DNA/Tools screens |
 | **Android companion** | `.\gradlew.bat :androidApp:assembleDebug` | Chat, Life controls and DNA review over your LAN |
 | **Classic terminal host** | `python grid_agent.py` | Lightweight CLI, `--api` host, `--resident`, `--autopilot` |
 
@@ -96,7 +96,7 @@ What makes GRID different from a general chat wrapper:
 - **Layered memory with governance** — forget with tombstones, edit with provenance, hybrid recall, and full output search through SQLite FTS5 refs.
 - **DNA Level 2 rooms** — live SSE transcripts, `@grid` / `@opencode` mentions, Level 2 proposals with tests, diffs, Request changes, Approve/Reject and generation records.
 - **Subagents, browser automation, local TTS, Agent Skills, MCP client/server, OpenCode bridge.**
-- **Extensive verification** — 503 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
+- **Extensive verification** — 504 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
 - **Runs offline** — web bundle is prebuilt in `web/dist`; no Node.js needed to use the Web Command Deck.
 
 ---
@@ -380,6 +380,8 @@ cd clients
 
 **Features**
 
+- **Embedded Web Command Deck:** open the web deck inside the desktop window from the sidebar/header **Command Deck** button, `/deck` / `/canvas`, or with `.\gradlew.bat :desktopApp:run --args="--deck"`. The desktop exchanges its local host bearer token for a web session cookie (`POST /api/v1/web/session` with bearer auth), injects it into the embedded JCEF browser and loads the Command Deck same-origin — no pairing code is consumed. Includes **Refresh**, **Open in browser** and **Native chat** actions. First use downloads and caches the JCEF runtime under `%LOCALAPPDATA%\GRID\kcef-bundle` (~300 MB) unless running on a JetBrains Runtime with bundled JCEF.
+- **Modern messaging-style UI:** rounded gradient chat panel, compact right/left bubbles with asymmetric corners, GRID badge on assistant replies, welcome/empty state with quick actions, and a pill-shaped composer with circular attach/send buttons, focus glow, inline attachment chip, slash-command palette and keyboard hints.
 - Chat with streaming replies, tool cards, approval cards, REA artifact cards and copy buttons.
 - **Change provider** / **Change model** dialogs that rebuild the backend without restarting the host and persist to `config.json`.
 - Light/dark theme shared with the other desktop surfaces.
@@ -388,7 +390,7 @@ cd clients
 - **Tools** tab for searching and running the registry with host-side approval.
 - **Life** workspace and **DNA Room** with proposal review and `@grid` / `@opencode` mentions.
 - Persisted threads with replay; `/shutdown` stops the host, `/exit` closes the app and leaves the host running.
-- **Pair phone** button for Android pairing.
+- **Pair phone** button for Android pairing; `/deck` and `/canvas` jump to the embedded Command Deck.
 
 Build details: Java 21, Gradle foojay toolchain resolver, Android SDK via `clients/local.properties`.
 
@@ -925,7 +927,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **503 tests** (including 9 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
+Current suite: **504 tests** (including 9 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
 
 CI runs on every push and pull request: a Windows job (web build, syntax checks, secret scan, Python tests, routing evals, wheel with bundled web/skills, portable bundle) and an Ubuntu job (shared Kotlin tests, desktop compile, Android unit tests and debug APK).
 

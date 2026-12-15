@@ -2,6 +2,30 @@
 
 ## v3.2 - authorized reverse-engineering (in progress)
 
+- Desktop embedded Web Command Deck + modern messaging UI:
+  - Added a JCEF/KCEF embedded browser (`EmbeddedCommandDeck.kt`) using
+    `compose-webview-multiplatform:2.0.3` inside a frameless-in-flow desktop
+    view with a slim chrome bar (Native chat, Refresh, Open in browser). The
+    deck opens from the sidebar/header **Command Deck** buttons, `/deck` and
+    `/canvas` slash commands, or `desktopApp:run --args="--deck"`. First use
+    downloads and caches the JetBrains JCEF runtime under
+    `%LOCALAPPDATA%/GRID/kcef-bundle` (or cache dir on Linux/macOS) unless
+    running on a JetBrains Runtime with bundled JCEF.
+  - Added bearer-authorized web session creation to `POST
+    /api/v1/web/session`: when called with the host `Authorization: Bearer`
+    token (and no pairing code), it issues the normal HttpOnly
+    SameSite=Strict `grid_web_session` cookie without consuming a phone
+    pairing code. The desktop injects that cookie into CEF's global request
+    context before loading the Command Deck, with a session retry on failure.
+  - Redesigned the native desktop UI into a messaging-app layout: gradient
+    backdrop, rounded chat panel, status pill header, GRID mark, asymmetric
+    user/assistant bubbles with `widthIn` sizing, assistant badge, empty-state
+    welcome actions, reworked sidebar cards/nav tiles/history/quick-start, and
+    a rounded pill composer with circular attach/send controls, focus border,
+    inline attachment chip, slash palette and keyboard hints. Added shared
+    M3 shapes, `--add-opens`/`--add-exports` JVM flags, and the JogAmp Maven
+    repository for JCEF runtime dependencies.
+  - Added a Python API test for bearer-token web sessions (504 tests total).
 - Kimodo avatar animation upgrade: regenerated all six looping avatar clips
   with NVIDIA Kimodo text-to-motion (SOMA RP v1.1 motion GGUF through the
   CPU `kimodo.cpp` backend with the Q4_K_M Llama-3 LLM2Vec text encoder) and

@@ -24,6 +24,8 @@ dependencies {
     implementation(compose.material3)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+    // Embedded Command Deck browser (KCEF / JCEF) inside the Compose window.
+    implementation("io.github.kevinnzou:compose-webview-multiplatform:2.0.3")
 }
 
 // AG-UI 0.4.1 is built against kotlinx-datetime 0.6.x. Compose Material3
@@ -35,9 +37,28 @@ configurations.all {
     )
 }
 
+val webViewJvmArgs = buildList {
+    add("--add-opens"); add("java.desktop/sun.awt=ALL-UNNAMED")
+    add("--add-opens"); add("java.desktop/java.awt.peer=ALL-UNNAMED")
+    add("--add-exports"); add("java.base/java.lang=ALL-UNNAMED")
+    add("--add-exports"); add("java.desktop/sun.awt=ALL-UNNAMED")
+    add("--add-exports"); add("java.desktop/sun.java2d=ALL-UNNAMED")
+    if (System.getProperty("os.name").lowercase().contains("mac")) {
+        add("--add-opens"); add("java.desktop/sun.lwawt=ALL-UNNAMED")
+        add("--add-opens"); add("java.desktop/sun.lwawt.macosx=ALL-UNNAMED")
+    }
+}
+
 compose.desktop {
     application {
         mainClass = "ai.grid.desktop.MainKt"
         javaHome = java21Home
+        jvmArgs += webViewJvmArgs
+    }
+}
+
+afterEvaluate {
+    tasks.withType<JavaExec>().configureEach {
+        jvmArgs(webViewJvmArgs)
     }
 }

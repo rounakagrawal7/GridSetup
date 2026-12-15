@@ -58,7 +58,8 @@ GRID has four clients. They should not all become the same app.
 
 ### Desktop
 
-- Four workspaces: Chat, Life, DNA, Tools
+- Four workspaces: Chat, Life, DNA, Tools, plus embedded Web Command Deck (avatar, Canvas, Life, DNA, Memory, Settings) inside the desktop window via JCEF/KCEF; `/deck`, `/canvas` or `--deck` open it directly
+- Modern messaging-style chat UI: rounded gradient chat surface, compact asymmetric bubbles, GRID avatar badge on replies, empty-state quick actions and a pill composer with circular attach/send controls, inline attachment chip and slash palette
 - Host lifecycle, provider/model switching, pairing
 - Native tool cards, tables, forms, approvals and artifacts
 - Light/dark theme with a shared palette

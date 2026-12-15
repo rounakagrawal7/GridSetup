@@ -4453,6 +4453,22 @@ class GridAPIServer:
                     return
                 if path == "/api/v1/web/session":
                     body = self._read_json()
+                    if not str(body.get("code") or "").strip() and self._bearer_valid():
+                        token, expires_in = server._create_web_session(
+                            self.client_address[0]
+                        )
+                        server._json_with_cookie(
+                            self,
+                            200,
+                            {
+                                "ok": True,
+                                "protocol": PROTOCOL_VERSION,
+                                "expires_in": expires_in,
+                                "message": "Signed in to GRID web",
+                            },
+                            server._web_cookie(token, expires_in),
+                        )
+                        return
                     code, payload, token, expires_in = server._web_login(
                         body, self.client_address[0]
                     )
