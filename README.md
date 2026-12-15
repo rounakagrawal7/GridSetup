@@ -1033,10 +1033,11 @@ Enter the 6-digit pairing code shown by `/pair` on the host or **Pair phone** in
 
 First-slice features:
 - **Animated 3D avatar** — the live GRID character replaces the orb in the deck and fullscreen:
-  - exported rigged GLB at `web/public/models/grid_avatar.glb` (23-bone armature, 116 skinned meshes, ~3.8 MB)
+  - exported rigged GLB at `web/public/models/grid_avatar.glb` (23-bone armature, 116 skinned meshes, Meshopt-compressed to ~0.85 MB)
   - six looping state animations: `Idle`, `Thinking`, `Tool`, `Approval`, `Speaking`, `Error`
   - half-body framing in the deck hero card; full body standing on a built-in reactor dais in Fullscreen Core
   - state transitions crossfade smoothly via Three.js `AnimationMixer`; pointer subtly steers the body; hair sway bones move the long locks
+  - the 3D scene loads lazily (separate Vite chunk) so the initial Command Deck JS stays light; the GLB uses Meshopt compression decoded locally (CSP allows `'wasm-unsafe-eval'` for the bundled decoder)
   - built-in animation preview: click the **Play** icon in the deck (or **Preview anim** in fullscreen) to cycle live → Idle → Thinking → Tool → Approval → Speaking → Error and back to live without sending a prompt
   - the previous Three.js/R3F plasma orb remains as the login/boot visual and as an automatic fallback if the avatar bundle fails to load
 - **Command Deck shell:** live HUD (idle / thinking / tool / approval / speaking / error states), waveform, telemetry, brain card and sidebar.

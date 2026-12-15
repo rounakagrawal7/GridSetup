@@ -214,6 +214,19 @@ class WebClientAPITests(unittest.TestCase):
             401,
         )
 
+    def test_avatar_model_served_and_csp_allows_wasm(self):
+        root = requests.get(f"{self.base}/", timeout=5)
+        csp = root.headers.get("Content-Security-Policy", "")
+        self.assertIn("script-src 'self' 'wasm-unsafe-eval'", csp)
+        models = self.dist / "models"
+        models.mkdir()
+        payload = b"glTF" + b"\x00" * 16
+        (models / "grid_avatar.glb").write_bytes(payload)
+        glb = requests.get(f"{self.base}/models/grid_avatar.glb", timeout=5)
+        self.assertEqual(glb.status_code, 200)
+        self.assertEqual(glb.content, payload)
+        self.assertIn("model/gltf-binary", glb.headers.get("Content-Type", ""))
+
     def test_bearer_token_still_supported(self):
         response = requests.get(
             f"{self.api}/health", headers=self.headers, timeout=5

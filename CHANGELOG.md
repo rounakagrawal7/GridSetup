@@ -13,6 +13,13 @@
   Added a built-in animation preview control (Play icon in the deck and
   Preview anim button in fullscreen) that cycles live → Idle → Thinking → Tool
   → Approval → Speaking → Error for testing without calling the model.
+  Hardened delivery: optimized the GLB with glTF-Transform (weld/quantize/
+  Meshopt) from 3.78 MB to 0.85 MB, lazy-loaded the three.js/avatar/orb scenes
+  into async chunks (initial app bundle 1.56 MB → 582 kB), added
+  `'wasm-unsafe-eval'` to the web CSP for the bundled Meshopt decoder, served
+  `.glb` as `model/gltf-binary`, and added GLB/asset/preview Playwright tests
+  (`tests/test_web_avatar.py`, plus CSP/model-serving checks in
+  `tests/test_web_api.py`).
   AI image-to-3D samples from the reference image were evaluated as a likeness
   source; deformation tests tore the fragmented mesh, so the rigged sculpt is
   the primary animated character.

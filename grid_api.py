@@ -812,6 +812,8 @@ class GridAPIServer:
             content_type = "font/woff2"
         elif target.suffix == ".json":
             content_type = "application/json; charset=utf-8"
+        elif target.suffix == ".glb":
+            content_type = "model/gltf-binary"
         handler.send_response(200)
         handler.send_header("Content-Type", content_type)
         handler.send_header("Content-Length", str(len(data)))
@@ -824,7 +826,7 @@ class GridAPIServer:
         if target.suffix == ".html":
             handler.send_header(
                 "Content-Security-Policy",
-                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
                 "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
                 "media-src 'self' blob:; worker-src 'self' blob:",
             )
