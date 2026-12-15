@@ -1,16 +1,19 @@
 import { useState } from "react";
 import {
+  Activity,
   AudioLines,
   BrainCircuit,
   Check,
+  GitBranch,
   LogOut,
+  MessageSquare,
   Plus,
   RefreshCw,
   Settings2,
   Square,
   X,
 } from "lucide-react";
-import type { HealthInfo, ModelInfo, ThreadSummary } from "../types";
+import type { HealthInfo, ModelInfo, ThreadSummary, Workspace } from "../types";
 import type { SpeechController } from "../speech";
 
 function formatTime(value: string): string {
@@ -37,6 +40,8 @@ export function Sidebar({
   onLogout,
   speech,
   onOpenVoice,
+  workspace,
+  onWorkspaceChange,
   open,
   onClose,
 }: {
@@ -51,6 +56,8 @@ export function Sidebar({
   onLogout: () => void;
   speech: SpeechController;
   onOpenVoice: () => void;
+  workspace: Workspace;
+  onWorkspaceChange: (workspace: Workspace) => void;
   open: boolean;
   onClose: () => void;
 }) {
@@ -101,6 +108,33 @@ export function Sidebar({
           </span>
         </div>
       </div>
+
+      <nav className="sidebar-workspaces" aria-label="Workspaces">
+        <button
+          type="button"
+          className={`sidebar-workspace-btn ${workspace === "chat" ? "active" : ""}`}
+          onClick={() => onWorkspaceChange("chat")}
+        >
+          <MessageSquare size={14} />
+          <span>Chat</span>
+        </button>
+        <button
+          type="button"
+          className={`sidebar-workspace-btn ${workspace === "life" ? "active" : ""}`}
+          onClick={() => onWorkspaceChange("life")}
+        >
+          <Activity size={14} />
+          <span>Life</span>
+        </button>
+        <button
+          type="button"
+          className={`sidebar-workspace-btn ${workspace === "dna" ? "active" : ""}`}
+          onClick={() => onWorkspaceChange("dna")}
+        >
+          <GitBranch size={14} />
+          <span>DNA</span>
+        </button>
+      </nav>
 
       <button type="button" className="new-thread-btn" onClick={onNewThread}>
         <Plus size={16} />

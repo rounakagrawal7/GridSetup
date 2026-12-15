@@ -1,0 +1,1607 @@
+/* ──────────────────────────────────────────────────────────────────
+   GRID workspaces: Life autopilot loop + DNA evolution bus
+   Loaded after the Command Deck cinematic layer.
+   ────────────────────────────────────────────────────────────────── */
+
+.text-input,
+.text-area {
+  width: 100%;
+  background: rgba(3, 12, 9, 0.76);
+  border: 1px solid rgba(110, 255, 200, 0.15);
+  border-radius: 10px;
+  color: var(--text);
+  padding: 9px 11px;
+  font-size: 12px;
+  line-height: 1.45;
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.text-input::placeholder,
+.text-area::placeholder {
+  color: var(--dim);
+}
+
+.text-input:focus,
+.text-area:focus {
+  border-color: rgba(110, 255, 200, 0.42);
+  box-shadow: 0 0 0 3px rgba(72, 255, 165, 0.08);
+}
+
+.text-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.text-area {
+  resize: vertical;
+  min-height: 52px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.ghost-btn.danger {
+  color: var(--red);
+  border-color: rgba(255, 98, 123, 0.28);
+}
+
+.ghost-btn.danger:hover:not(:disabled) {
+  color: #ffd2da;
+  border-color: rgba(255, 98, 123, 0.5);
+  background: rgba(255, 98, 123, 0.09);
+}
+
+.ghost-btn.warn {
+  color: var(--amber);
+  border-color: rgba(255, 190, 89, 0.3);
+}
+
+.ghost-btn.warn:hover:not(:disabled) {
+  color: #ffe4b8;
+  border-color: rgba(255, 190, 89, 0.5);
+  background: rgba(255, 190, 89, 0.08);
+}
+
+.ghost-btn.active {
+  color: var(--green-bright);
+  border-color: rgba(72, 255, 165, 0.38);
+  background: rgba(72, 255, 165, 0.08);
+}
+
+.ghost-btn.tiny {
+  padding: 4px 8px;
+  font-size: 10px;
+  border-radius: 7px;
+  gap: 5px;
+}
+
+.ghost-btn:disabled,
+.icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.icon-btn.small {
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+}
+
+.icon-btn.danger {
+  color: var(--red);
+}
+
+.spin {
+  animation: workspace-spin 0.9s linear infinite;
+}
+
+@keyframes workspace-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ── Topbar workspace tabs + sidebar nav ─────────────────────────── */
+
+.workspace-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid rgba(110, 255, 200, 0.14);
+  background: rgba(3, 12, 9, 0.55);
+  flex-shrink: 0;
+}
+
+.workspace-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 6px 11px;
+  border-radius: 999px;
+  transition: 140ms ease;
+  white-space: nowrap;
+}
+
+.workspace-tab:hover {
+  color: var(--text);
+  background: rgba(72, 255, 165, 0.06);
+}
+
+.workspace-tab.active {
+  color: #03120c;
+  background: linear-gradient(135deg, #48ffa5, #38d9d4);
+  box-shadow: 0 4px 18px rgba(72, 255, 165, 0.22);
+  font-weight: 600;
+}
+
+.sidebar-workspaces {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sidebar-workspace-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 5px;
+  border-radius: 10px;
+  border: 1px solid rgba(110, 255, 200, 0.12);
+  background: rgba(4, 14, 11, 0.55);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  transition: 140ms ease;
+}
+
+.sidebar-workspace-btn:hover {
+  color: var(--text);
+  border-color: rgba(110, 255, 200, 0.35);
+}
+
+.sidebar-workspace-btn.active {
+  color: var(--green-bright);
+  border-color: rgba(72, 255, 165, 0.4);
+  background: rgba(72, 255, 165, 0.11);
+  box-shadow: inset 0 0 18px rgba(72, 255, 165, 0.08);
+}
+
+/* ── Shell in workspace mode (right rail hidden) ─────────────────── */
+
+.app-shell.workspace-mode {
+  grid-template-columns: 256px minmax(0, 1fr);
+}
+
+.app-shell.workspace-mode.chrome-hidden {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (max-width: 1300px) {
+  .app-shell.workspace-mode {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 860px) {
+  .app-shell.workspace-mode {
+    display: block;
+  }
+}
+
+.workspace-view {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  overflow: hidden;
+}
+
+.workspace-empty {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+  padding: 20px 10px;
+  text-align: center;
+}
+
+.workspace-empty.compact {
+  padding: 8px;
+  font-size: 9.5px;
+  text-align: left;
+}
+
+.workspace-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(110, 255, 200, 0.15);
+  background: rgba(5, 18, 14, 0.7);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.workspace-alert svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.workspace-alert strong {
+  display: block;
+  font-size: 11px;
+  margin-bottom: 2px;
+}
+
+.workspace-alert span {
+  color: var(--text-soft);
+}
+
+.workspace-alert.error {
+  border-color: rgba(255, 98, 123, 0.32);
+  background: rgba(255, 98, 123, 0.075);
+  color: #ffd3db;
+}
+
+.workspace-alert.warn {
+  border-color: rgba(255, 190, 89, 0.3);
+  background: rgba(255, 190, 89, 0.065);
+  color: #ffe3b7;
+}
+
+/* ── GRID Life workspace ─────────────────────────────────────────── */
+
+.life-workspace {
+  overflow-y: auto;
+}
+
+.life-hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 18px 20px;
+  border-radius: 18px;
+  border: 1px solid rgba(110, 255, 200, 0.18);
+  background:
+    radial-gradient(circle at 10% 30%, rgba(72, 255, 165, 0.15), transparent 42%),
+    radial-gradient(circle at 88% 0%, rgba(71, 230, 255, 0.1), transparent 40%),
+    linear-gradient(118deg, rgba(7, 26, 20, 0.9), rgba(3, 11, 9, 0.7));
+  box-shadow:
+    inset 0 1px 0 rgba(210, 255, 238, 0.08),
+    0 20px 50px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.life-hero::before {
+  content: "";
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(72, 255, 165, 0.95), rgba(71, 230, 255, 0.9), transparent);
+  box-shadow: 0 0 16px rgba(72, 255, 165, 0.65);
+}
+
+.life-hero.state-paused,
+.life-hero.state-stopping {
+  border-color: rgba(255, 190, 89, 0.32);
+  background:
+    radial-gradient(circle at 10% 30%, rgba(255, 176, 72, 0.13), transparent 42%),
+    linear-gradient(118deg, rgba(24, 18, 8, 0.86), rgba(8, 8, 5, 0.72));
+}
+
+.life-hero-copy {
+  min-width: 0;
+}
+
+.life-hero-copy .eyebrow {
+  color: var(--green);
+  font-size: 8.5px;
+}
+
+.life-hero h1 {
+  margin: 6px 0 6px;
+  font-size: 28px;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  color: #f2fff9;
+}
+
+.life-hero p {
+  margin: 0;
+  max-width: 720px;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.life-hero-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 9px;
+  flex-shrink: 0;
+}
+
+.life-state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(110, 255, 200, 0.18);
+  background: rgba(3, 12, 9, 0.55);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+}
+
+.life-state-pill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.life-state-pill.state-running {
+  color: var(--green-bright);
+  border-color: rgba(72, 255, 165, 0.35);
+  background: rgba(72, 255, 165, 0.08);
+}
+
+.life-state-pill.state-running i {
+  box-shadow: 0 0 10px rgba(72, 255, 165, 0.9);
+  animation: pulse-dot 1.5s ease-in-out infinite;
+}
+
+.life-state-pill.state-paused,
+.life-state-pill.state-stopping {
+  color: var(--amber);
+  border-color: rgba(255, 190, 89, 0.35);
+  background: rgba(255, 190, 89, 0.07);
+}
+
+.life-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  color: var(--dim);
+}
+
+.life-control-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: 16px;
+  border: 1px solid rgba(110, 255, 200, 0.13);
+  background: linear-gradient(180deg, rgba(8, 24, 19, 0.74), rgba(4, 13, 10, 0.78));
+  flex-shrink: 0;
+}
+
+.life-focus-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.life-focus-field label {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}
+
+.life-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.life-btn {
+  padding: 8px 13px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.life-refresh {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+}
+
+.life-grid {
+  flex: 1;
+  min-height: 260px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(290px, 0.85fr);
+  gap: 12px;
+}
+
+.life-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-radius: 16px;
+  border: 1px solid rgba(110, 255, 200, 0.13);
+  background: linear-gradient(180deg, rgba(7, 22, 17, 0.7), rgba(3, 10, 8, 0.8));
+  overflow: hidden;
+}
+
+.life-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 13px;
+  border-bottom: 1px solid rgba(110, 255, 200, 0.1);
+  background: rgba(4, 14, 11, 0.42);
+  flex-shrink: 0;
+}
+
+.life-card-head .eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--green-bright);
+  font-size: 8.5px;
+}
+
+.life-live-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.life-live-dot i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dim);
+}
+
+.life-live-dot.on {
+  color: var(--green);
+}
+
+.life-live-dot.on i {
+  background: var(--green);
+  box-shadow: 0 0 10px rgba(72, 255, 165, 0.9);
+  animation: pulse-dot 1.4s ease-in-out infinite;
+}
+
+.life-feed {
+  flex: 1;
+  min-height: 170px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+
+.life-event {
+  display: flex;
+  gap: 10px;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+
+.life-event:hover {
+  background: rgba(72, 255, 165, 0.04);
+}
+
+.life-event-index {
+  flex: 0 0 auto;
+  color: var(--dim);
+  user-select: none;
+}
+
+.life-event-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-soft);
+}
+
+.life-event.tone-error .life-event-text {
+  color: #ff9fb0;
+}
+
+.life-event.tone-accent .life-event-text {
+  color: var(--green-bright);
+}
+
+.life-event.tone-goal .life-event-text {
+  color: #9beec8;
+}
+
+.life-event.tone-tool .life-event-text {
+  color: var(--amber);
+}
+
+.life-event.tone-warn .life-event-text {
+  color: var(--amber);
+}
+
+.life-event.tone-muted .life-event-text {
+  color: var(--muted);
+}
+
+.life-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.life-tab {
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 5px 9px;
+  border-radius: 999px;
+  transition: 140ms ease;
+}
+
+.life-tab:hover {
+  color: var(--text);
+}
+
+.life-tab.active {
+  color: var(--green-bright);
+  border-color: rgba(72, 255, 165, 0.3);
+  background: rgba(72, 255, 165, 0.08);
+}
+
+.life-info-body {
+  flex: 1;
+  min-height: 170px;
+  margin: 0;
+  padding: 13px 15px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.65;
+  color: var(--text-soft);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.life-info-body.tab-status {
+  color: var(--green-bright);
+}
+
+/* ── DNA workspace ───────────────────────────────────────────────── */
+
+.dna-workspace {
+  padding: 12px;
+  gap: 0;
+}
+
+.dna-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 268px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.dna-rooms-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  position: relative;
+  background: linear-gradient(180deg, rgba(7, 22, 17, 0.82), rgba(2, 9, 7, 0.88));
+}
+
+.dna-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 13px 9px;
+  border-bottom: 1px solid rgba(110, 255, 200, 0.1);
+  flex-shrink: 0;
+}
+
+.dna-pane-head .eyebrow {
+  color: var(--green-bright);
+  font-size: 8px;
+}
+
+.dna-pane-head strong {
+  display: block;
+  margin-top: 3px;
+  font-size: 14px;
+}
+
+.dna-pane-head-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.dna-rooms-close {
+  display: none;
+}
+
+.dna-room-controls {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(110, 255, 200, 0.08);
+  flex-shrink: 0;
+}
+
+.dna-room-controls button {
+  flex: 1;
+  justify-content: center;
+  padding-left: 7px;
+  padding-right: 7px;
+  white-space: nowrap;
+}
+
+.dna-room-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dna-room-row {
+  border: 1px solid rgba(110, 255, 200, 0.1);
+  border-radius: 11px;
+  background: rgba(4, 14, 11, 0.55);
+  display: flex;
+  flex-direction: column;
+  transition: 140ms ease;
+  flex-shrink: 0;
+}
+
+.dna-room-row:hover {
+  border-color: rgba(110, 255, 200, 0.24);
+  background: rgba(8, 24, 19, 0.62);
+}
+
+.dna-room-row.active {
+  border-color: rgba(72, 255, 165, 0.42);
+  background: linear-gradient(135deg, rgba(72, 255, 165, 0.13), rgba(71, 230, 255, 0.05));
+  box-shadow: inset 0 0 22px rgba(72, 255, 165, 0.06);
+}
+
+.dna-room-row.archived {
+  opacity: 0.72;
+}
+
+.dna-room-open {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  padding: 9px 10px 5px;
+  color: var(--text);
+}
+
+.dna-room-title {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dna-room-meta,
+.dna-room-budget {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dna-room-budget {
+  color: var(--dim);
+}
+
+.dna-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dim);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.dna-status-dot.status-thinking,
+.dna-status-dot.status-proposing {
+  background: var(--cyan);
+  box-shadow: 0 0 8px rgba(71, 230, 255, 0.8);
+  animation: pulse-dot 1.1s ease-in-out infinite;
+}
+
+.dna-status-dot.status-review,
+.dna-status-dot.status-proposed,
+.dna-status-dot.status-changes_requested {
+  background: var(--amber);
+}
+
+.dna-status-dot.status-approved {
+  background: var(--green);
+}
+
+.dna-status-dot.status-rejected,
+.dna-status-dot.status-failed {
+  background: var(--red);
+}
+
+.dna-room-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px 7px;
+}
+
+.dna-room-row-actions .icon-btn {
+  width: 23px;
+  height: 23px;
+  min-width: 23px;
+}
+
+.dna-generations {
+  border-top: 1px solid rgba(110, 255, 200, 0.1);
+  background: rgba(3, 11, 9, 0.55);
+  max-height: 40%;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.dna-generations-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+}
+
+.dna-generations-toggle {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.12em;
+  padding: 5px 4px;
+  text-align: left;
+}
+
+.dna-generations-toggle span {
+  flex: 1;
+}
+
+.dna-generations-toggle svg {
+  transition: transform 160ms ease;
+}
+
+.dna-generations-toggle svg.open {
+  transform: rotate(180deg);
+}
+
+.dna-gen-list {
+  overflow-y: auto;
+  padding: 2px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.dna-gen-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 10px;
+}
+
+.dna-gen-num {
+  min-width: 42px;
+  color: var(--green);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+}
+
+.dna-gen-row strong {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.dna-gen-row span {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  line-height: 1.5;
+}
+
+.dna-gen-row.rolled {
+  opacity: 0.55;
+}
+
+.dna-room-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(7, 22, 17, 0.72), rgba(2, 9, 7, 0.82));
+}
+
+.dna-room-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-bottom: 1px solid rgba(110, 255, 200, 0.1);
+  background: rgba(4, 14, 11, 0.42);
+  flex-shrink: 0;
+}
+
+.dna-rooms-toggle {
+  display: none;
+  align-items: center;
+  gap: 5px;
+}
+
+.dna-room-title-wrap {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-right: 4px;
+}
+
+.dna-room-title-wrap .eyebrow {
+  font-size: 7.5px;
+  color: var(--green);
+}
+
+.dna-room-title-wrap strong {
+  font-size: 14px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+
+.dna-room-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(110, 255, 200, 0.18);
+  background: rgba(72, 255, 165, 0.06);
+  color: var(--green-bright);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.dna-room-status i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.dna-room-status.status-idle,
+.dna-room-status.status-archived {
+  color: var(--muted);
+  border-color: rgba(110, 255, 200, 0.12);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.dna-room-status.status-review,
+.dna-room-status.status-proposed,
+.dna-room-status.status-changes_requested,
+.dna-room-status.status-verified {
+  color: var(--amber);
+  border-color: rgba(255, 190, 89, 0.32);
+  background: rgba(255, 190, 89, 0.07);
+}
+
+.dna-room-status.status-thinking,
+.dna-room-status.status-proposing,
+.dna-room-status.status-stopping {
+  color: var(--cyan-soft);
+  border-color: rgba(71, 230, 255, 0.3);
+  background: rgba(71, 230, 255, 0.07);
+}
+
+.dna-room-status.status-thinking i,
+.dna-room-status.status-proposing i {
+  animation: pulse-dot 1.1s ease-in-out infinite;
+}
+
+.dna-room-status.status-rejected,
+.dna-room-status.status-failed {
+  color: var(--red);
+  border-color: rgba(255, 98, 123, 0.3);
+  background: rgba(255, 98, 123, 0.07);
+}
+
+.dna-room-stat {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.dna-room-stat.budget {
+  color: var(--dim);
+}
+
+.dna-room-head > .ghost-btn {
+  padding: 5px 8px;
+  font-size: 10px;
+  gap: 5px;
+}
+
+.dna-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  background: rgba(255, 98, 123, 0.09);
+  border-bottom: 1px solid rgba(255, 98, 123, 0.25);
+  color: #ffd0d8;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.dna-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 13px 13px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.dna-message {
+  display: flex;
+  width: 100%;
+}
+
+.dna-message.sender-user {
+  justify-content: flex-end;
+}
+
+.dna-message-bubble {
+  min-width: 140px;
+  max-width: min(86%, 800px);
+  padding: 8px 11px 9px;
+  border-radius: 14px;
+  border: 1px solid rgba(110, 255, 200, 0.13);
+  background: linear-gradient(180deg, rgba(11, 29, 23, 0.9), rgba(5, 17, 13, 0.92));
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22);
+}
+
+.sender-user .dna-message-bubble {
+  max-width: min(78%, 690px);
+  background: linear-gradient(135deg, rgba(24, 82, 58, 0.92), rgba(11, 43, 33, 0.94));
+  border-color: rgba(72, 255, 165, 0.28);
+}
+
+.sender-system .dna-message-bubble {
+  max-width: min(94%, 880px);
+  background: rgba(6, 15, 12, 0.55);
+  border-style: dashed;
+  border-color: rgba(110, 255, 200, 0.14);
+}
+
+.sender-opencode .dna-message-bubble {
+  border-color: rgba(255, 190, 89, 0.24);
+  background: linear-gradient(180deg, rgba(26, 21, 10, 0.55), rgba(8, 14, 11, 0.9));
+}
+
+.dna-message-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 5px;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.1em;
+}
+
+.dna-sender {
+  font-weight: 600;
+  color: var(--green-bright);
+}
+
+.sender-user .dna-sender {
+  color: var(--green);
+}
+
+.sender-system .dna-sender {
+  color: var(--muted);
+}
+
+.sender-opencode .dna-sender {
+  color: var(--amber);
+}
+
+.dna-kind {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 190, 89, 0.3);
+  background: rgba(255, 190, 89, 0.08);
+  color: var(--amber);
+  font-size: 7.5px;
+}
+
+.dna-time {
+  margin-left: auto;
+  color: var(--dim);
+  font-size: 8px;
+}
+
+.dna-copy {
+  width: 22px !important;
+  height: 22px !important;
+  min-width: 22px !important;
+}
+
+.dna-message-content {
+  color: #f1fff9;
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.dna-subline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(110, 255, 200, 0.1);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--muted);
+}
+
+.dna-proposal-meta,
+.dna-gap-status {
+  letter-spacing: 0.03em;
+}
+
+.dna-gap-status.warn {
+  color: var(--amber);
+}
+
+.dna-gap-status.ok {
+  color: var(--green-bright);
+}
+
+.dna-gap-grid {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.dna-gap-grid > div > span {
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--green);
+}
+
+.dna-gap-grid p {
+  margin: 2px 0 0;
+  color: var(--text-soft);
+  font-size: 10.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.dna-gap-foot {
+  display: flex;
+  gap: 12px;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  color: var(--dim);
+}
+
+.dna-proposal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.dna-reviewed {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+  color: var(--dim);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+}
+
+.dna-changes-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 9px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 190, 89, 0.22);
+  background: rgba(255, 190, 89, 0.05);
+}
+
+.dna-changes-box label {
+  color: var(--amber);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.08em;
+}
+
+.dna-proposal-details {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(110, 255, 200, 0.1);
+}
+
+.dna-detail-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 4px;
+  color: var(--green);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.dna-file-list {
+  margin: 0;
+  padding-left: 16px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 1.6;
+}
+
+.dna-code-block {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 260px;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid rgba(110, 255, 200, 0.09);
+  background: rgba(1, 7, 5, 0.72);
+  color: var(--text-soft);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.dna-code-block.error {
+  color: #ffb6c2;
+  border-color: rgba(255, 98, 123, 0.25);
+}
+
+.dna-code-block.muted {
+  color: var(--muted);
+}
+
+.dna-repaired {
+  color: var(--amber);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+}
+
+.dna-diff-file {
+  margin-top: 6px;
+  border: 1px solid rgba(110, 255, 200, 0.1);
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgba(1, 7, 5, 0.7);
+}
+
+.dna-diff-path {
+  padding: 5px 8px;
+  border-bottom: 1px solid rgba(110, 255, 200, 0.08);
+  color: var(--cyan-soft);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.04em;
+}
+
+.dna-diff-code {
+  margin: 0;
+  padding: 6px 8px;
+  max-height: 260px;
+  overflow: auto;
+  color: var(--text-soft);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  line-height: 1.5;
+}
+
+.dna-diff-code .diff-add {
+  color: #8dffc8;
+  background: rgba(72, 255, 165, 0.07);
+}
+
+.dna-diff-code .diff-del {
+  color: #ff9fb0;
+  background: rgba(255, 98, 123, 0.07);
+}
+
+.dna-diff-code .diff-hunk {
+  color: var(--cyan-soft);
+}
+
+.dna-diff-code .diff-meta {
+  color: var(--muted);
+}
+
+.dna-room-activity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 13px;
+  border-top: 1px solid rgba(110, 255, 200, 0.08);
+  background: rgba(72, 255, 165, 0.045);
+  color: var(--green-bright);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  flex-shrink: 0;
+}
+
+.dna-room-activity i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pulse-dot 1.1s ease-in-out infinite;
+}
+
+.dna-room-activity.amber {
+  color: var(--amber);
+  background: rgba(255, 190, 89, 0.045);
+}
+
+.dna-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 10px;
+  border-top: 1px solid rgba(110, 255, 200, 0.1);
+  background: rgba(3, 11, 9, 0.58);
+  flex-shrink: 0;
+}
+
+.dna-inline-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(71, 230, 255, 0.22);
+  background: rgba(71, 230, 255, 0.045);
+}
+
+.dna-inline-form label {
+  color: var(--cyan-soft);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.1em;
+}
+
+.dna-inline-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.dna-gap-form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 110px;
+  gap: 7px;
+}
+
+.dna-composer-shell {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.dna-composer-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 46px;
+  max-height: 140px;
+  resize: vertical;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid rgba(110, 255, 200, 0.15);
+  background: rgba(3, 12, 9, 0.78);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+  outline: none;
+}
+
+.dna-composer-input:focus {
+  border-color: rgba(110, 255, 200, 0.42);
+  box-shadow: 0 0 0 3px rgba(72, 255, 165, 0.07);
+}
+
+.dna-composer-input::placeholder {
+  color: var(--dim);
+}
+
+.dna-composer-actions {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.dna-composer-actions .primary-btn,
+.dna-composer-actions .ghost-btn {
+  min-width: 104px;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.dna-composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dna-composer-tools {
+  display: flex;
+  gap: 5px;
+}
+
+.dna-hint {
+  color: var(--dim);
+  font-family: var(--font-mono);
+  font-size: 8px;
+}
+
+.dna-room-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 30px;
+  text-align: center;
+}
+
+.dna-empty-glyph {
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(72, 255, 165, 0.25);
+  background: radial-gradient(circle, rgba(72, 255, 165, 0.16), transparent 70%);
+  color: var(--green);
+  box-shadow: 0 0 34px rgba(72, 255, 165, 0.12);
+}
+
+.dna-room-empty h2 {
+  margin: 0;
+  font-size: 22px;
+  letter-spacing: -0.01em;
+}
+
+.dna-room-empty p {
+  margin: 0;
+  max-width: 440px;
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+/* ── Responsive ──────────────────────────────────────────────────── */
+
+@media (max-width: 1040px) {
+  .dna-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dna-rooms-pane {
+    display: none;
+  }
+  .dna-workspace.rooms-open .dna-rooms-pane {
+    display: flex;
+    position: absolute;
+    inset: 12px;
+    z-index: 12;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+    background: linear-gradient(180deg, rgba(7, 22, 17, 0.99), rgba(2, 9, 7, 0.99));
+  }
+  .dna-rooms-toggle {
+    display: inline-flex;
+  }
+  .dna-rooms-close {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 980px) {
+  .life-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(220px, 1fr) minmax(160px, 0.78fr);
+  }
+}
+
+@media (max-width: 900px) {
+  .workspace-tab {
+    padding: 7px 8px;
+    font-size: 8.5px;
+  }
+  .workspace-tab span {
+    display: none;
+  }
+  .workspace-view {
+    padding: 10px;
+  }
+  .life-hero {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 15px 16px;
+  }
+  .life-hero h1 {
+    font-size: 24px;
+  }
+  .life-hero-status {
+    align-items: flex-start;
+  }
+  .life-meta {
+    align-items: flex-start;
+  }
+  .life-control-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .dna-workspace {
+    padding: 8px;
+  }
+  .dna-workspace.rooms-open .dna-rooms-pane {
+    inset: 8px;
+  }
+}
+
+@media (max-width: 560px) {
+  .topbar-title strong {
+    max-width: 28vw;
+  }
+  .dna-room-head .dna-room-stat.budget {
+    display: none;
+  }
+  .dna-room-title-wrap strong {
+    max-width: 42vw;
+  }
+  .dna-composer-shell {
+    flex-direction: column;
+  }
+  .dna-composer-actions {
+    flex-direction: row;
+  }
+  .dna-composer-actions .primary-btn,
+  .dna-composer-actions .ghost-btn {
+    flex: 1;
+    min-width: 0;
+  }
+  .dna-message-bubble,
+  .sender-user .dna-message-bubble,
+  .sender-system .dna-message-bubble {
+    max-width: 96%;
+  }
+  .dna-gap-form-row {
+    grid-template-columns: 1fr;
+  }
+  .life-grid {
+    grid-template-rows: minmax(200px, 1fr) minmax(150px, 0.8fr);
+  }
+  .life-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  }
+  .life-actions .primary-btn,
+  .life-actions .ghost-btn {
+    padding-left: 6px;
+    padding-right: 6px;
+    font-size: 10.5px;
+  }
+}

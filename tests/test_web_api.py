@@ -227,6 +227,41 @@ class WebClientAPITests(unittest.TestCase):
         self.assertEqual(glb.content, payload)
         self.assertIn("model/gltf-binary", glb.headers.get("Content-Type", ""))
 
+    def test_post_json_body_keeps_keepalive_connection_in_sync(self):
+        session = requests.Session()
+        headers = {**self.headers, "Origin": self.base}
+        created = session.post(
+            f"{self.api}/dna/rooms",
+            json={"title": "Keepalive room"},
+            headers=headers,
+            timeout=5,
+        )
+        self.assertEqual(created.status_code, 200)
+        room_id = created.json()["room"]["id"]
+        archived = session.post(
+            f"{self.api}/dna/rooms/{room_id}/archive",
+            json={},
+            headers=headers,
+            timeout=5,
+        )
+        self.assertEqual(archived.status_code, 200)
+        room = session.get(
+            f"{self.api}/dna/rooms/{room_id}", headers=self.headers, timeout=5
+        )
+        self.assertEqual(room.status_code, 200)
+        self.assertTrue(room.json()["room"]["archived"])
+        life = session.post(
+            f"{self.api}/life/pause",
+            json={},
+            headers=headers,
+            timeout=5,
+        )
+        self.assertIn(life.status_code, (200, 503))
+        health = session.get(
+            f"{self.api}/health", headers=self.headers, timeout=5
+        )
+        self.assertEqual(health.status_code, 200)
+
     def test_bearer_token_still_supported(self):
         response = requests.get(
             f"{self.api}/health", headers=self.headers, timeout=5

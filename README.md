@@ -52,7 +52,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 - **One tab-aware composer**: Chat, Life, DNA and Tools share a single input. On DNA, plain text posts to the room, `@grid` asks GRID to reply and `@opencode` wakes OpenCode; typing on another tab can no longer leak into Chat.
 - **Full local command parity**: classic slash commands, `/apikey`, provider/model switching, memory, skills and DNA forms all work without `--api`. `/host start` serves desktop/Android from inside the TUI, with a shared run lock.
 - **Investigation follow-ups**: “search again” and “this topic” resolve against recent conversation instead of being searched literally; recent results are cached, and “what have you searched?” lists the session's queries. News questions use `web_search`; OSINT is reserved for concrete domains, IPs, emails, phones and usernames.
-- **Web Command Deck**: a new browser UI served same-origin by `grid_api.py` at `http://127.0.0.1:8771/` with pairing-code login and an HttpOnly `SameSite=Strict` session cookie (the host token never enters browser storage). It ships a rigged, fully animated 3D GRID avatar (half-body in the deck, full-body on the reactor dais in fullscreen) plus the Three.js/R3F core orb for login/fallback, streaming chat, threads, approval cards, artifacts, a real tool dock + quick runner, model switching, slash command palette, browser TTS with voice/gender controls and optional host `/voice` playback. Built with React + TypeScript + Vite; static bundle lives in `web/dist`.
+- **Web Command Deck**: a new browser UI served same-origin by `grid_api.py` at `http://127.0.0.1:8771/` with pairing-code login and an HttpOnly `SameSite=Strict` session cookie (the host token never enters browser storage). It ships a rigged, fully animated 3D GRID avatar (half-body in the deck, full-body on the reactor dais in fullscreen) plus the Three.js/R3F core orb for login/fallback, streaming chat, threads, approval cards, artifacts, a real tool dock + quick runner, model switching, slash command palette, browser TTS with voice/gender controls and optional host `/voice` playback, plus full **Life** (autopilot controls, feed, status/goals/diary) and **DNA** (rooms, live messages, gaps, Level 2 proposal review/diffs, generations) workspaces. Built with React + TypeScript + Vite; static bundle lives in `web/dist`.
 - **Local voice/TTS**: the `voice` tool speaks replies on the host with built-in OS speech engines (Windows SAPI, macOS `say`, Linux `espeak-ng`), lists voices, saves WAV/AIFF artifacts, stops playback and supports `voice.auto_speak` for automatic reply readout across the TUI, classic CLI and API host. `/voice status|voices|speak|save|stop|auto` works everywhere; no microphone capture/STT is enabled.
 - **Browser automation**: optional Playwright-backed `browser` tool uses system Chrome/Edge when present, keeps a persistent session in a dedicated worker thread and exposes `open`, `text`, `html`, `links`, `click`, `fill`, `select`, `press`, `wait`, tabs, `screenshot` and `pdf`. Every top-level and subresource request follows `security.network`; blocked requests abort and are reported. `screenshot`/`pdf` emit artifacts for desktop/Android cards. `/browser ...` works across the TUI, desktop and Android.
 - **Subagents**: the `subagent` tool spawns bounded isolated workers (`researcher`, `coder`, `reviewer`, `planner`, `general`) with fresh context, role-scoped tools, depth/turn/time/concurrency limits and DuckDB run history. `/subagents status|roles|history|run <role> | <task>` works across the TUI, desktop and Android.
@@ -1031,7 +1031,10 @@ http://127.0.0.1:8771/
 
 Enter the 6-digit pairing code shown by `/pair` on the host or **Pair phone** in the desktop app; the web client exchanges it for an HttpOnly, SameSite=Strict session cookie. The long-lived host token never goes into browser storage.
 
-First-slice features:
+Features:
+- **Workspace switch** — topbar tabs and sidebar buttons switch between **Chat**, **Life** and **DNA** (the chosen workspace persists locally); typing `/life` or `/dna` in the chat composer jumps straight to that workspace.
+- **GRID Life workspace:** Start (with optional focus), Pause/Resume, Stop, live activity feed (auto-refreshed every 2.5s while visible), and Status / Goals / Diary views. Shows a clear notice when the host has no DuckDB/Life engine.
+- **DNA workspace:** rooms list with create, archive/restore, two-step delete, and archived filter; live room transcript over server-sent events (with polling fallback); Send and Ask GRID; Record gap form; Level 2 Propose skill request form; proposal cards with Approve / Reject / Request changes, expandable files, SKILL.md preview, test output, validation errors and on-demand colored file diff; generations history panel.
 - **Animated 3D avatar** — the live GRID character replaces the orb in the deck and fullscreen:
   - exported rigged GLB at `web/public/models/grid_avatar.glb` (23-bone armature, 116 skinned meshes, Meshopt-compressed to ~0.85 MB)
   - six looping state animations: `Idle`, `Thinking`, `Tool`, `Approval`, `Speaking`, `Error`
@@ -1048,7 +1051,7 @@ First-slice features:
 - **Brain card** showing local vs cloud provider and switching models.
 - **Slash command palette** with subcommands and host commands (`/memory`, `/security`, `/browser`, `/voice`, `/life`, `/subagents`, etc.).
 - **Voice controls**: device browser speech synthesis by default with voice/gender/rate/auto-speak settings; optional host `/voice` mode.
-- **Responsive layout**: full command deck on desktop, compact orb + chat + scrollable tool dock on phone/tablet.
+- **Responsive layout**: full command deck on desktop; on phone/tablet the workspace tabs collapse to icons, DNA rooms become a slide-over drawer with a Rooms button, and Life cards stack vertically.
 
 Development and packaging:
 - Sources live in `web/` (React + TypeScript + Vite).

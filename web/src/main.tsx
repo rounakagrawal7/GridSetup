@@ -11,6 +11,7 @@ import "./styles.css";
 import "./deck.css";
 import "./focus.css";
 import "./avatar.css";
+import "./workspaces.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

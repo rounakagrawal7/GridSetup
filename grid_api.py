@@ -4114,6 +4114,7 @@ class GridAPIServer:
                     server._json_with_cookie(self, code, payload, cookie)
                     return
                 if path == "/api/v1/web/logout":
+                    self._read_json()
                     token = self._web_session_token()
                     if token:
                         server._revoke_web_session(token)
@@ -4141,14 +4142,17 @@ class GridAPIServer:
                     server._json(self, code, payload)
                     return
                 if path == "/api/v1/life/pause":
+                    self._read_json()
                     code, payload = server._life_pause()
                     server._json(self, code, payload)
                     return
                 if path == "/api/v1/life/resume":
+                    self._read_json()
                     code, payload = server._life_resume()
                     server._json(self, code, payload)
                     return
                 if path == "/api/v1/life/stop":
+                    self._read_json()
                     code, payload = server._life_stop()
                     server._json(self, code, payload)
                     return
@@ -4216,21 +4220,25 @@ class GridAPIServer:
                         return
                     if rest.endswith("/stop"):
                         room_id = rest[: -len("/stop")]
+                        self._read_json()
                         code, payload = server._dna_stop(room_id)
                         server._json(self, code, payload)
                         return
                     if rest.endswith("/archive"):
                         room_id = rest[: -len("/archive")]
+                        self._read_json()
                         code, payload = server._dna_archive(room_id, True)
                         server._json(self, code, payload)
                         return
                     if rest.endswith("/unarchive"):
                         room_id = rest[: -len("/unarchive")]
+                        self._read_json()
                         code, payload = server._dna_archive(room_id, False)
                         server._json(self, code, payload)
                         return
                     if rest.endswith("/delete"):
                         room_id = rest[: -len("/delete")]
+                        self._read_json()
                         code, payload = server._dna_delete(room_id)
                         server._json(self, code, payload)
                         return
@@ -4276,9 +4284,11 @@ class GridAPIServer:
                     server._json(self, code, payload)
                     return
                 if path == "/api/v1/threads/clear":
+                    self._read_json()
                     server._json(self, 200, server._clear_threads())
                     return
                 if path == "/api/v1/pair/rotate":
+                    self._read_json()
                     server._json(
                         self,
                         200,
@@ -4301,6 +4311,7 @@ class GridAPIServer:
                     server._json(self, code, payload)
                     return
                 if path == "/api/v1/shutdown":
+                    self._read_json()
                     code, payload = server._shutdown_host()
                     server._json(self, code, payload)
                     if code == 200:
@@ -4316,6 +4327,7 @@ class GridAPIServer:
                     server._json(self, code, payload)
                     return
                 if path == "/api/v1/agent/resume":
+                    self._read_json()
                     server._json(
                         self,
                         501,

@@ -7,9 +7,12 @@ import {
   useState,
 } from "react";
 import {
+  Activity,
   BrainCircuit,
+  GitBranch,
   Maximize2,
   Menu,
+  MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   Play,
@@ -49,10 +52,13 @@ import type {
   OrbState,
   ThreadSummary,
   ToolInfo,
+  Workspace,
 } from "./types";
 import { ChatStream } from "./components/ChatStream";
 import { AmbientBackground } from "./components/AmbientBackground";
 import { CoreFocus } from "./components/CoreFocus";
+import { DnaWorkspace } from "./components/DnaWorkspace";
+import { LifeWorkspace } from "./components/LifeWorkspace";
 import { LoginScreen } from "./components/LoginScreen";
 import { OrbDeck } from "./components/OrbDeck";
 import { RightRail } from "./components/RightRail";
@@ -65,6 +71,7 @@ type Phase = "loading" | "login" | "ready" | "offline";
 
 const THREAD_STORAGE_KEY = "grid.web.activeThread";
 const CHROME_STORAGE_KEY = "grid.web.chromeHidden";
+const WORKSPACE_STORAGE_KEY = "grid.web.workspace";
 const PREVIEW_STATES: Array<OrbState | null> = [
   null,
   "idle",
@@ -107,6 +114,24 @@ function storeChromeHidden(hidden: boolean): void {
   }
 }
 
+function readStoredWorkspace(): Workspace {
+  try {
+    const value = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+    if (value === "life" || value === "dna" || value === "chat") return value;
+  } catch {
+    // ignore storage failures
+  }
+  return "chat";
+}
+
+function storeWorkspace(workspace: Workspace): void {
+  try {
+    localStorage.setItem(WORKSPACE_STORAGE_KEY, workspace);
+  } catch {
+    // ignore storage failures
+  }
+}
+
 export default function App() {
   const [phase, setPhase] = useState<Phase>("loading");
   const [health, setHealth] = useState<HealthInfo | null>(null);
@@ -121,6 +146,7 @@ export default function App() {
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [coreFocus, setCoreFocus] = useState(false);
+  const [workspace, setWorkspace] = useState<Workspace>(readStoredWorkspace);
   const [previewState, setPreviewState] = useState<OrbState | null>(null);
   const [chromeHidden, setChromeHidden] = useState(readChromeHidden);
   const [loginError, setLoginError] = useState("");
@@ -209,6 +235,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    storeWorkspace(workspace);
+  }, [workspace]);
+
+  const handleAuthLost = useCallback(() => {
+    abortRef.current?.abort();
+    setCoreFocus(false);
+    setPhase("login");
+  }, []);
+
+  useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (phase !== "ready") return;
       if (event.defaultPrevented) return;
@@ -227,6 +263,7 @@ export default function App() {
         setInput("");
         setSidebarOpen(false);
         setCoreFocus(false);
+        setWorkspace("chat");
         return;
       }
       const target = event.target as HTMLElement | null;
@@ -241,7 +278,8 @@ export default function App() {
         !event.metaKey &&
         !event.ctrlKey &&
         !event.altKey &&
-        event.key.toLowerCase() === "f"
+        event.key.toLowerCase() === "f" &&
+        workspace === "chat"
       ) {
         event.preventDefault();
         setSidebarOpen(false);
@@ -250,7 +288,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [phase, coreFocus, voiceOpen]);
+  }, [phase, coreFocus, voiceOpen, workspace]);
 
   async function handleLogin(code: string) {
     setLoginBusy(true);
@@ -298,6 +336,12 @@ export default function App() {
     setCoreFocus(true);
   }
 
+  function switchWorkspace(next: Workspace) {
+    setSidebarOpen(false);
+    setCoreFocus(false);
+    setWorkspace(next);
+  }
+
   function newThread() {
     abortRef.current?.abort();
     dispatch({ type: "reset" });
@@ -306,9 +350,11 @@ export default function App() {
     storeActiveThread(id);
     setInput("");
     setSidebarOpen(false);
+    setWorkspace("chat");
   }
 
   async function openThread(id: string) {
+    setWorkspace("chat");
     if (id === activeThreadId) {
       setSidebarOpen(false);
       return;
@@ -383,6 +429,14 @@ export default function App() {
     const text = raw.trim();
     if (!text || session.running) return;
     setPreviewState(null);
+    const direct = text.toLowerCase();
+    if (direct === "/life" || direct === "/dna") {
+      setInput("");
+      setSlashDismissed(false);
+      setSlashSelected(0);
+      switchWorkspace(direct === "/life" ? "life" : "dna");
+      return;
+    }
     setInput("");
     setSlashDismissed(false);
     setSlashSelected(0);
@@ -600,7 +654,11 @@ export default function App() {
       <div className="bg-aurora aurora-c" />
       <div className="bg-grid" />
       <div className="bg-horizon" />
-      <div className={`app-shell ${chromeHidden ? "chrome-hidden" : ""}`}>
+      <div
+        className={`app-shell ${chromeHidden ? "chrome-hidden" : ""} ${
+          workspace !== "chat" ? "workspace-mode" : ""
+        }`}
+      >
         {sidebarOpen ? (
           <button
             type="button"
@@ -621,6 +679,8 @@ export default function App() {
           onLogout={() => void handleLogout()}
           speech={speech}
           onOpenVoice={() => setVoiceOpen(true)}
+          workspace={workspace}
+          onWorkspaceChange={switchWorkspace}
           open={sidebarOpen}
           onClose={() => setSidebarOpen(false)}
         />
@@ -636,22 +696,70 @@ export default function App() {
               <Menu size={18} />
             </button>
             <div className="topbar-title">
-              <span className="eyebrow">THREAD // ACTIVE</span>
-              <strong>{activeThreadTitle}</strong>
-            </div>
-            <div className="topbar-right">
-              <span
-                className={`status-pill ${
-                  session.running ? "running" : session.errorFlag ? "error" : "ready"
-                }`}
-              >
-                <i />
-                {session.status}
+              <span className="eyebrow">
+                {workspace === "chat"
+                  ? "THREAD // ACTIVE"
+                  : workspace === "life"
+                    ? "WORKSPACE // LIFE"
+                    : "WORKSPACE // DNA"}
               </span>
-              {session.running ? (
-                <button type="button" className="ghost-btn stop-run" onClick={stopRun}>
-                  <Square size={12} /> Stop run
-                </button>
+              <strong>
+                {workspace === "chat"
+                  ? activeThreadTitle
+                  : workspace === "life"
+                    ? "Autonomous life loop"
+                    : "DNA evolution bus"}
+              </strong>
+            </div>
+            <nav className="workspace-nav" aria-label="Workspaces">
+              <button
+                type="button"
+                className={`workspace-tab ${workspace === "chat" ? "active" : ""}`}
+                aria-current={workspace === "chat" ? "page" : undefined}
+                onClick={() => switchWorkspace("chat")}
+                title="Chat workspace"
+              >
+                <MessageSquare size={13} />
+                <span>Chat</span>
+              </button>
+              <button
+                type="button"
+                className={`workspace-tab ${workspace === "life" ? "active" : ""}`}
+                aria-current={workspace === "life" ? "page" : undefined}
+                onClick={() => switchWorkspace("life")}
+                title="GRID Life workspace"
+              >
+                <Activity size={13} />
+                <span>Life</span>
+              </button>
+              <button
+                type="button"
+                className={`workspace-tab ${workspace === "dna" ? "active" : ""}`}
+                aria-current={workspace === "dna" ? "page" : undefined}
+                onClick={() => switchWorkspace("dna")}
+                title="DNA workspace"
+              >
+                <GitBranch size={13} />
+                <span>DNA</span>
+              </button>
+            </nav>
+            <div className="topbar-right">
+              {workspace === "chat" ? (
+                <>
+                  <span
+                    className={`status-pill ${
+                      session.running ? "running" : session.errorFlag ? "error" : "ready"
+                    }`}
+                  >
+                    <i />
+                    {session.status}
+                  </span>
+                  {session.running ? (
+                    <button type="button" className="ghost-btn stop-run" onClick={stopRun}>
+                      <Square size={12} /> Stop run
+                    </button>
+                  ) : null}
+                </>
               ) : null}
               <button
                 type="button"
@@ -663,132 +771,146 @@ export default function App() {
               >
                 {chromeHidden ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
               </button>
-              <button
-                type="button"
-                className="ghost-btn core-launch-btn"
-                onClick={openCoreFocus}
-                title="Fullscreen core (F)"
-              >
-                <Maximize2 size={13} />
-                <span>Core</span>
-              </button>
+              {workspace === "chat" ? (
+                <button
+                  type="button"
+                  className="ghost-btn core-launch-btn"
+                  onClick={openCoreFocus}
+                  title="Fullscreen core (F)"
+                >
+                  <Maximize2 size={13} />
+                  <span>Core</span>
+                </button>
+              ) : null}
             </div>
           </header>
 
-          <OrbDeck
-            orbState={orbState}
-            status={session.status}
-            health={health}
-            modelInfo={modelInfo}
-            speech={speech}
-            onOpenVoice={() => setVoiceOpen(true)}
-            onExpand={openCoreFocus}
-            reducedMotion={reducedMotion}
-            toolCount={tools.length}
-            previewState={previewState}
-            onCyclePreview={cyclePreviewState}
-          />
+          {workspace === "chat" ? (
+            <>
+              <OrbDeck
+                orbState={orbState}
+                status={session.status}
+                health={health}
+                modelInfo={modelInfo}
+                speech={speech}
+                onOpenVoice={() => setVoiceOpen(true)}
+                onExpand={openCoreFocus}
+                reducedMotion={reducedMotion}
+                toolCount={tools.length}
+                previewState={previewState}
+                onCyclePreview={cyclePreviewState}
+              />
 
-          <ChatStream
-            items={session.items}
-            speaking={speech.speaking}
-            speakingId={speech.speakingId}
-            onSpeak={(text, id) => void speech.speak(text, id)}
-            onStopSpeaking={speech.stop}
+              <ChatStream
+                items={session.items}
+                speaking={speech.speaking}
+                speakingId={speech.speakingId}
+                onSpeak={(text, id) => void speech.speak(text, id)}
+                onStopSpeaking={speech.stop}
+                onApprove={(id) => handleApproval(id, "approve")}
+                onDeny={(id) => handleApproval(id, "deny")}
+                onAlways={(id) => handleApproval(id, "always")}
+                onPrompt={(text) => void submitRaw(text)}
+              />
+
+              <div className="composer-area">
+                {palette ? (
+                  <SlashPalette
+                    palette={palette}
+                    selected={Math.min(slashSelected, Math.max(0, palette.entries.length - 1))}
+                    onSelect={setSlashSelected}
+                    onApply={applySuggestion}
+                  />
+                ) : null}
+                <div className="composer-shell">
+                  <div className="composer-prompt-glyph">▸</div>
+                  <textarea
+                    ref={textareaRef}
+                    className="composer-input"
+                    rows={2}
+                    placeholder={
+                      session.running
+                        ? "GRID is working…"
+                        : "Directive for GRID… type / for commands"
+                    }
+                    value={input}
+                    onChange={(event) =>
+                      updateComposerInput(event.target.value, event.currentTarget)
+                    }
+                    onKeyDown={handleComposerKeyDown}
+                  />
+                  <button
+                    type="button"
+                    className={`send-btn ${session.running ? "stop" : ""}`}
+                    onClick={() => (session.running ? stopRun() : void submitRaw(input))}
+                    aria-label={session.running ? "Stop run" : "Send directive"}
+                    title={session.running ? "Stop run" : "Send directive"}
+                  >
+                    {session.running ? <Square size={16} /> : <Send size={17} />}
+                  </button>
+                </div>
+                <div className="composer-meta">
+                  <span>
+                    <kbd>/</kbd> commands · <kbd>Shift</kbd>+<kbd>Enter</kbd> newline ·{" "}
+                    <kbd>⌘K</kbd> new thread · <kbd>F</kbd> core
+                  </span>
+                  <span className="composer-voice-hint">
+                    <Volume2 size={12} /> {speech.effectiveLabel}
+                  </span>
+                </div>
+                <ToolDock tools={tools} onResult={handleToolResult} />
+              </div>
+            </>
+          ) : workspace === "life" ? (
+            <LifeWorkspace onAuthLost={handleAuthLost} />
+          ) : (
+            <DnaWorkspace onAuthLost={handleAuthLost} />
+          )}
+        </main>
+
+        {workspace === "chat" ? (
+          <RightRail
+            state={session}
+            orbState={orbState}
+            approvals={approvals}
             onApprove={(id) => handleApproval(id, "approve")}
             onDeny={(id) => handleApproval(id, "deny")}
             onAlways={(id) => handleApproval(id, "always")}
-            onPrompt={(text) => void submitRaw(text)}
           />
+        ) : null}
 
-          <div className="composer-area">
-            {palette ? (
-              <SlashPalette
-                palette={palette}
-                selected={Math.min(slashSelected, Math.max(0, palette.entries.length - 1))}
-                onSelect={setSlashSelected}
-                onApply={applySuggestion}
-              />
-            ) : null}
-            <div className="composer-shell">
-              <div className="composer-prompt-glyph">▸</div>
-              <textarea
-                ref={textareaRef}
-                className="composer-input"
-                rows={2}
-                placeholder={
-                  session.running
-                    ? "GRID is working…"
-                    : "Directive for GRID… type / for commands"
-                }
-                value={input}
-                onChange={(event) =>
-                  updateComposerInput(event.target.value, event.currentTarget)
-                }
-                onKeyDown={handleComposerKeyDown}
-              />
-              <button
-                type="button"
-                className={`send-btn ${session.running ? "stop" : ""}`}
-                onClick={() => (session.running ? stopRun() : void submitRaw(input))}
-                aria-label={session.running ? "Stop run" : "Send directive"}
-                title={session.running ? "Stop run" : "Send directive"}
-              >
-                {session.running ? <Square size={16} /> : <Send size={17} />}
-              </button>
-            </div>
-            <div className="composer-meta">
-              <span>
-                <kbd>/</kbd> commands · <kbd>Shift</kbd>+<kbd>Enter</kbd> newline ·{" "}
-                <kbd>⌘K</kbd> new thread · <kbd>F</kbd> core
-              </span>
-              <span className="composer-voice-hint">
-                <Volume2 size={12} /> {speech.effectiveLabel}
-              </span>
-            </div>
-            <ToolDock tools={tools} onResult={handleToolResult} />
-          </div>
-        </main>
+      </div>
 
-        <RightRail
-          state={session}
+      {workspace === "chat" ? (
+        <CoreFocus
+          open={coreFocus}
           orbState={orbState}
-          approvals={approvals}
+          status={session.status}
+          health={health}
+          modelInfo={modelInfo}
+          speech={speech}
+          onOpenVoice={() => setVoiceOpen(true)}
+          onExit={() => setCoreFocus(false)}
+          reducedMotion={reducedMotion}
+          toolCount={tools.length}
+          previewState={previewState}
+          onCyclePreview={cyclePreviewState}
+          items={session.items}
+          running={session.running}
+          input={input}
+          onInputChange={updateComposerInput}
+          onSubmit={(text) => void submitRaw(text)}
+          onStop={stopRun}
+          onComposerKeyDown={handleComposerKeyDown}
+          palette={palette}
+          slashSelected={slashSelected}
+          onSlashSelect={setSlashSelected}
+          onSlashApply={applySuggestion}
           onApprove={(id) => handleApproval(id, "approve")}
           onDeny={(id) => handleApproval(id, "deny")}
           onAlways={(id) => handleApproval(id, "always")}
         />
-
-      </div>
-
-      <CoreFocus
-        open={coreFocus}
-        orbState={orbState}
-        status={session.status}
-        health={health}
-        modelInfo={modelInfo}
-        speech={speech}
-        onOpenVoice={() => setVoiceOpen(true)}
-        onExit={() => setCoreFocus(false)}
-        reducedMotion={reducedMotion}
-        toolCount={tools.length}
-        previewState={previewState}
-        onCyclePreview={cyclePreviewState}
-        items={session.items}
-        running={session.running}
-        input={input}
-        onInputChange={updateComposerInput}
-        onSubmit={(text) => void submitRaw(text)}
-        onStop={stopRun}
-        onComposerKeyDown={handleComposerKeyDown}
-        palette={palette}
-        slashSelected={slashSelected}
-        onSlashSelect={setSlashSelected}
-        onSlashApply={applySuggestion}
-        onApprove={(id) => handleApproval(id, "approve")}
-        onDeny={(id) => handleApproval(id, "deny")}
-        onAlways={(id) => handleApproval(id, "always")}
-      />
+      ) : null}
       <VoiceModal open={voiceOpen} onClose={() => setVoiceOpen(false)} speech={speech} />
     </div>
   );

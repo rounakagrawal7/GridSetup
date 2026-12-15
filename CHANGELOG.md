@@ -2,6 +2,22 @@
 
 ## v3.2 - authorized reverse-engineering (in progress)
 
+- Web Life + DNA workspaces: added Chat / Life / DNA workspace switching in the
+  command-deck topbar and sidebar (persisted; `/life` and `/dna` jump directly).
+  The Life workspace controls Start/Pause/Resume/Stop with optional focus, shows
+  a live activity feed refreshed every 2.5s and Status / Goals / Diary panels,
+  and handles hosts without DuckDB gracefully. The DNA workspace adds room
+  management (create, archive/restore, two-step delete, archived filter), live
+  SSE room transcripts with polling fallback, Send / Ask GRID, Record gap and
+  Level 2 Propose skill forms, proposal review cards (Approve / Reject /
+  Request changes, expandable files, SKILL.md preview, test output and colored
+  file diffs), and a generations history panel. Both are responsive with a
+  mobile rooms drawer, and `grid_api.py` now consumes JSON bodies on action
+  routes (life pause/resume/stop, dna stop/archive/unarchive/delete, etc.) so
+  HTTP/1.1 keep-alive connections stay in sync. Added Playwright coverage in
+  `tests/test_web_workspaces.py` and a keep-alive regression test in
+  `tests/test_web_api.py`.
+
 - Animated GRID avatar: built the rigged full-body character in Blender
   (23-bone armature, 116 skinned meshes, hair sway bones) with six looping
   actions (`Idle`, `Thinking`, `Tool`, `Approval`, `Speaking`, `Error`), exported

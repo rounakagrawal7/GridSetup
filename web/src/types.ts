@@ -1,3 +1,5 @@
+export type Workspace = "chat" | "life" | "dna";
+
 export type OrbState =
   | "idle"
   | "thinking"
@@ -162,6 +164,76 @@ export interface ThreadDetail {
   title: string;
   updated_at: string;
   messages: Array<Record<string, unknown>>;
+}
+
+export interface LifeStatus {
+  ok?: boolean;
+  running: boolean;
+  paused: boolean;
+  status: string;
+  started_at?: string;
+  goal?: string;
+  events?: string[];
+  status_text?: string;
+  goals_text?: string;
+  diary_text?: string;
+  error?: string;
+}
+
+export interface LifeActionResponse {
+  ok: boolean;
+  status?: string;
+  paused?: boolean;
+  started_at?: string;
+  message?: string;
+  error?: string;
+}
+
+export type LifeAction = "start" | "pause" | "resume" | "stop";
+
+export interface DnaRoom {
+  id: string;
+  title: string;
+  status: string;
+  generation: number;
+  created_at?: string;
+  updated_at: string;
+  message_count: number;
+  last_message?: string;
+  archived: boolean;
+  turns: number;
+  tokens: number;
+  turn_budget: number;
+  token_budget: number;
+}
+
+export interface DnaMessage {
+  id: number;
+  timestamp: string;
+  sender: string;
+  kind: string;
+  content: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface DnaGeneration {
+  generation: number;
+  name: string;
+  kind: string;
+  created_at?: string;
+  approver?: string;
+  proposal_id?: string;
+  room_id?: string;
+  verification_ok?: boolean;
+  tests_ok?: boolean;
+  rolled_back?: boolean;
+  parent?: string;
+}
+
+export interface DnaDiffFile {
+  path: string;
+  new?: boolean;
+  diff: string;
 }
 
 export interface VoiceStatus {

@@ -1,6 +1,13 @@
 import type {
+  DnaDiffFile,
+  DnaGeneration,
+  DnaMessage,
+  DnaRoom,
   GridEvent,
   HealthInfo,
+  LifeAction,
+  LifeActionResponse,
+  LifeStatus,
   ModelInfo,
   ThreadDetail,
   ThreadSummary,
@@ -206,6 +213,226 @@ export async function streamAgent(
       const block = buffer.slice(0, separator);
       buffer = buffer.slice(separator + 2);
       emitBlock(block);
+      separator = buffer.indexOf("\n\n");
+    }
+  }
+  buffer += decoder.decode();
+  if (buffer.trim()) emitBlock(buffer);
+}
+
+export function getLifeStatus(): Promise<LifeStatus> {
+  return request<LifeStatus>("/life/status");
+}
+
+export function postLifeAction(
+  action: LifeAction,
+  focus = "",
+): Promise<LifeActionResponse> {
+  const body = action === "start" ? { focus } : {};
+  return request<LifeActionResponse>(`/life/${action}`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function getDnaRooms(
+  includeArchived = false,
+): Promise<{ ok: boolean; rooms: DnaRoom[] }> {
+  const suffix = includeArchived ? "?include_archived=1" : "";
+  return request(`/dna/rooms${suffix}`);
+}
+
+export function createDnaRoom(
+  title: string,
+): Promise<{ ok: boolean; room: DnaRoom }> {
+  return request("/dna/rooms", {
+    method: "POST",
+    body: JSON.stringify({ title }),
+  });
+}
+
+export function getDnaRoom(
+  roomId: string,
+  after = 0,
+): Promise<{ ok: boolean; room: DnaRoom; messages: DnaMessage[] }> {
+  return request(
+    `/dna/rooms/${encodeURIComponent(roomId)}?after=${Math.max(0, after)}`,
+  );
+}
+
+export function sendDnaMessage(
+  roomId: string,
+  content: string,
+  sender = "user",
+  kind = "chat",
+): Promise<{ ok: boolean; message: DnaMessage }> {
+  return request(`/dna/rooms/${encodeURIComponent(roomId)}/messages`, {
+    method: "POST",
+    body: JSON.stringify({ sender, kind, content }),
+  });
+}
+
+export function askDnaRoom(
+  roomId: string,
+  prompt: string,
+): Promise<{ ok: boolean; status?: string }> {
+  return request(`/dna/rooms/${encodeURIComponent(roomId)}/ask`, {
+    method: "POST",
+    body: JSON.stringify({ prompt }),
+  });
+}
+
+export interface DnaGapPayload {
+  task: string;
+  expected: string;
+  actual: string;
+  tool?: string;
+  attempts?: number;
+  evidence?: string;
+  suggested_help?: string;
+  wake?: boolean;
+}
+
+export function postDnaGap(
+  roomId: string,
+  payload: DnaGapPayload,
+): Promise<Record<string, unknown>> {
+  return request(`/dna/rooms/${encodeURIComponent(roomId)}/gap`, {
+    method: "POST",
+    body: JSON.stringify({ ...payload, auto: false, wake: payload.wake ?? true }),
+  });
+}
+
+export function proposeDnaRoom(
+  roomId: string,
+  prompt: string,
+): Promise<{ ok: boolean; proposal_id?: string; status?: string }> {
+  return request(`/dna/rooms/${encodeURIComponent(roomId)}/propose`, {
+    method: "POST",
+    body: JSON.stringify({ request: prompt }),
+  });
+}
+
+export function stopDnaRoom(roomId: string): Promise<{ ok: boolean; status?: string }> {
+  return request(`/dna/rooms/${encodeURIComponent(roomId)}/stop`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+export function archiveDnaRoom(
+  roomId: string,
+  archived: boolean,
+): Promise<{ ok: boolean; room?: DnaRoom }> {
+  const action = archived ? "archive" : "unarchive";
+  return request(`/dna/rooms/${encodeURIComponent(roomId)}/${action}`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+export function deleteDnaRoom(roomId: string): Promise<{ ok: boolean }> {
+  return request(`/dna/rooms/${encodeURIComponent(roomId)}/delete`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+export function decideDnaProposal(
+  proposalId: string,
+  action: "approve" | "reject" | "request-changes",
+  body: Record<string, unknown> = {},
+): Promise<{ ok: boolean; status?: string }> {
+  return request(
+    `/dna/proposals/${encodeURIComponent(proposalId)}/${action}`,
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+export function getDnaDiff(
+  proposalId: string,
+): Promise<{ ok: boolean; files: DnaDiffFile[] }> {
+  return request(`/dna/proposals/${encodeURIComponent(proposalId)}/diff`);
+}
+
+export function getDnaGenerations(): Promise<{
+  ok: boolean;
+  generations: DnaGeneration[];
+}> {
+  return request("/dna/generations");
+}
+
+export async function streamDnaRoom(
+  roomId: string,
+  after: number,
+  handlers: {
+    onRoom: (room: DnaRoom) => void;
+    onMessage: (message: DnaMessage) => void;
+  },
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetch(
+    `${API_ROOT}/dna/rooms/${encodeURIComponent(roomId)}/events?after=${Math.max(0, after)}`,
+    {
+      credentials: "same-origin",
+      signal,
+      headers: { Accept: "text/event-stream" },
+    },
+  );
+  if (!response.ok) {
+    const payload = await parseJson(response);
+    throw new ApiError(
+      response.status,
+      typeof payload.error === "string"
+        ? payload.error
+        : `Room stream failed (${response.status})`,
+      payload,
+    );
+  }
+  if (!response.body) {
+    throw new Error("Room event stream is unavailable.");
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const emitBlock = (block: string) => {
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const rawLine of block.split(/\r?\n/)) {
+      const line = rawLine.trimEnd();
+      if (!line || line.startsWith(":")) continue;
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim() || "message";
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+    if (!dataLines.length) return;
+    const data = dataLines.join("\n");
+    try {
+      const parsed = JSON.parse(data) as Record<string, unknown>;
+      if (eventName === "room") {
+        const room = (parsed.room || parsed) as unknown as DnaRoom;
+        if (room && typeof room.id === "string") handlers.onRoom(room);
+      } else if (eventName === "message") {
+        const message = parsed as unknown as DnaMessage;
+        if (message && typeof message.id === "number") handlers.onMessage(message);
+      }
+    } catch {
+      // Ignore malformed keep-alive or partial frames.
+    }
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let separator = buffer.indexOf("\n\n");
+    while (separator >= 0) {
+      emitBlock(buffer.slice(0, separator));
+      buffer = buffer.slice(separator + 2);
       separator = buffer.indexOf("\n\n");
     }
   }
