@@ -38,7 +38,7 @@ GRID Life is the persistent-agent layer: it keeps its own clock, goals and histo
 | **Heartbeat** | Wakes on a timer, works through goals, rests during quiet hours. |
 | **iLog & diary** | Every action is logged, and GRID writes a first-person diary about what it did. |
 | **Messages** | Questions and updates wait for you instead of disappearing. |
-| **Desktop + Android controls** | Start, Pause/Resume and Stop, with a live feed and Status/Goals/Diary tabs. |
+| **Desktop, Android + Web controls** | Start, Pause/Resume and Stop, with a live feed and Status/Goals/Diary tabs. |
 | **Autonomy policy** | Normal tools run without prompts; deletion, disk/format and shutdown still ask first. |
 | **Model tiers** | e2b for chat, e4b for life, 35B+ for full autonomy. |
 
@@ -52,7 +52,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 - **One tab-aware composer**: Chat, Life, DNA and Tools share a single input. On DNA, plain text posts to the room, `@grid` asks GRID to reply and `@opencode` wakes OpenCode; typing on another tab can no longer leak into Chat.
 - **Full local command parity**: classic slash commands, `/apikey`, provider/model switching, memory, skills and DNA forms all work without `--api`. `/host start` serves desktop/Android from inside the TUI, with a shared run lock.
 - **Investigation follow-ups**: “search again” and “this topic” resolve against recent conversation instead of being searched literally; recent results are cached, and “what have you searched?” lists the session's queries. News questions use `web_search`; OSINT is reserved for concrete domains, IPs, emails, phones and usernames.
-- **Web Command Deck**: a new browser UI served same-origin by `grid_api.py` at `http://127.0.0.1:8771/` with pairing-code login and an HttpOnly `SameSite=Strict` session cookie (the host token never enters browser storage). It ships a rigged, fully animated 3D GRID avatar (half-body in the deck, full-body on the reactor dais in fullscreen) plus the Three.js/R3F core orb for login/fallback, streaming chat, threads, approval cards, artifacts, a real tool dock + quick runner, model switching, slash command palette, browser TTS with voice/gender controls and optional host `/voice` playback, plus full **Life** (autopilot controls, feed, status/goals/diary) and **DNA** (rooms, live messages, gaps, Level 2 proposal review/diffs, generations) workspaces. Built with React + TypeScript + Vite; static bundle lives in `web/dist`.
+- **Web Command Deck**: a new browser UI served same-origin by `grid_api.py` at `http://127.0.0.1:8771/` with pairing-code login and an HttpOnly `SameSite=Strict` session cookie (the host token never enters browser storage). It ships a rigged, fully animated 3D GRID avatar (half-body in the deck, full-body on the reactor dais in fullscreen) plus the Three.js/R3F core orb for login/fallback, streaming chat, threads, approval cards, artifacts, a real tool dock + quick runner, provider & model switching (Ollama, LM Studio, OpenRouter, OpenAI; base URL + cloud API key entry + model list/filter), slash command palette, browser TTS with voice/gender controls and optional host `/voice` playback, plus full **Life** (autopilot controls, feed, status/goals/diary) and **DNA** (rooms, live messages, gaps, Level 2 proposal review/diffs, generations) workspaces. Built with React + TypeScript + Vite; static bundle lives in `web/dist`.
 - **Local voice/TTS**: the `voice` tool speaks replies on the host with built-in OS speech engines (Windows SAPI, macOS `say`, Linux `espeak-ng`), lists voices, saves WAV/AIFF artifacts, stops playback and supports `voice.auto_speak` for automatic reply readout across the TUI, classic CLI and API host. `/voice status|voices|speak|save|stop|auto` works everywhere; no microphone capture/STT is enabled.
 - **Browser automation**: optional Playwright-backed `browser` tool uses system Chrome/Edge when present, keeps a persistent session in a dedicated worker thread and exposes `open`, `text`, `html`, `links`, `click`, `fill`, `select`, `press`, `wait`, tabs, `screenshot` and `pdf`. Every top-level and subresource request follows `security.network`; blocked requests abort and are reported. `screenshot`/`pdf` emit artifacts for desktop/Android cards. `/browser ...` works across the TUI, desktop and Android.
 - **Subagents**: the `subagent` tool spawns bounded isolated workers (`researcher`, `coder`, `reviewer`, `planner`, `general`) with fresh context, role-scoped tools, depth/turn/time/concurrency limits and DuckDB run history. `/subagents status|roles|history|run <role> | <task>` works across the TUI, desktop and Android.
@@ -83,7 +83,7 @@ The terminal, desktop and phone all share the same `grid_data.duckdb`. Read the 
 ### Current status
 
 - **Level 2 is complete** for the DNA evolution loop. Level 3 core-code evolution is intentionally out of scope.
-- Python suite: **485 tests**. Shared Kotlin tests, desktop compile, Android unit tests and the debug APK build run in CI alongside the Python suite.
+- Python suite: **493 tests** (including 3 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable). Shared Kotlin tests, desktop compile, Android unit tests and the debug APK build run in CI alongside the Python suite.
 - The default checkout exposes **89 tools**: 86 built-in tools plus 3 bundled GRID-native skills. `ref_search` searches the local refs index; the live count in the status bar grows when you adopt more skills.
 - Credentials stay out of git: `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc` and `clients/local.properties` are ignored. OpenCode/CLI use the scoped `run/dna_token`, which only reaches `/api/v1/dna/*`.
 
@@ -354,40 +354,50 @@ PocketBase does **not** need the Python `pocketbase` package. `grid_pb.py` talks
 
 ## 🥊 GRID vs Hermes vs OpenClaw — where each fits
 
-Last checked: **December 2026**. Hermes Agent is at [v0.23.6](https://github.com/NousResearch/hermes-agent/releases/tag/v0.23.6) (Dec 2) and OpenClaw at [v2026.12.3](https://github.com/openclaw/openclaw/releases/tag/v2026.12.3) (Dec 5). Both are broader than the old “coding vs messaging” split, so this table compares what each is actually built for.
+Last checked: **December 16, 2026**. Hermes Agent is at [v1.0.4](https://github.com/NousResearch/hermes-agent/releases/tag/v1.0.4) (Dec 14, after the [v1.0.0 “Olympus” release](https://github.com/NousResearch/hermes-agent/releases/tag/v1.0.0) on Dec 8) and OpenClaw is at [v2026.12.12](https://github.com/openclaw/openclaw/releases/tag/v2026.12.12) (Dec 15). Hermes v1.0 shipped a redesigned Desktop + Webapp, Hermes Cloud machines, login startup, live channel changes, a self-managing prompt cache, resumable subagents and a ~2,900-entry plugin catalog; OpenClaw's latest releases focus on multi-agent reliability, idle compaction and automatic memory summaries, messaging/automation delivery and its native apps/nodes. Both are broader than the old “coding vs messaging” split, so this table compares what each is actually built for.
 
-| Capability | **GRID v3** | **Hermes Agent v0.23.6** | **OpenClaw v2026.12.3** |
+| Capability | **GRID v3** | **Hermes Agent v1.0.4** | **OpenClaw v2026.12.12** |
 |---|---|---|---|
-| **Primary focus** | Local-first **life + recon/field-ops** host with desktop and Android | Self-improving generalist for coding, knowledge work and servers | Messaging-first personal assistant and Gateway |
-| **Persistent autonomy** | **GRID Life**: identity, goals, commitments, heartbeat, iLog, diary and waiting messages; Start/Pause/Resume/Stop from desktop or Android | Cron, gateway, subagents and background runs; personality via SOUL.md/Bot Mode, but no dedicated life simulation/diary layer | Heartbeat, cron and proactive sessions; soul/personality files, but no dedicated life simulation/diary layer |
-| **Memory** | Profile + DuckDB atoms/scenarios/refs + provenance/tombstones + hybrid semantic recall + transcript + **Life diary/iLog** | Agent-curated memory, FTS5 session search, Honcho user modeling, SQLite | Knowledge memory plugin + session/Gateway memory + compaction |
-| **Skill evolution** | **DNA Level 2**: staged, tested, diffed, Request changes, human Approve/Reject, generation audit | **Strongest built-in learning loop** — auto-created and self-improving skills, bundled + optional | Skills, plugins and ClawHub; no equivalent staged proposal/approval loop documented |
-| **Approval / security** | Normal life tools run without prompts; deletion, disk/format and shutdown ask; DNA adoption needs a human; scoped `dna_token`; safe-by-default allowlist + Docker shell sandbox with trusted-local override | Command approval, authorization and container isolation; OS is the security boundary | Policy-as-code, sender pairing and roles; sandboxing is off by default |
+| **Primary focus** | Local-first **life + recon/field-ops** host with desktop, Android and web | Self-improving generalist for coding, knowledge work and servers | Messaging-first personal assistant and Gateway |
+| **Persistent autonomy** | **GRID Life**: identity, goals, commitments, heartbeat, iLog, diary and waiting messages; Start/Pause/Resume/Stop from desktop, Android and web | Cron, gateway, subagents, background runs and **start-at-login**; personality via SOUL.md/Bot Mode; Hermes Cloud machines; no dedicated life simulation/diary layer | Heartbeat, cron/automations, proactive sessions, idle compaction and automatic memory summaries; soul/personality files; no dedicated life simulation/diary layer |
+| **Memory** | Profile + DuckDB atoms/scenarios/refs + provenance/tombstones + hybrid semantic recall + transcript + **Life diary/iLog** | Agent-curated memory with nudges, FTS5 session search, Honcho user modeling, SQLite | Knowledge/Active Memory, embeddings, session/Gateway memory and compaction |
+| **Skill evolution** | **DNA Level 2**: staged, tested, diffed, Request changes, human Approve/Reject, generation audit | **Strongest built-in learning loop** — auto-created and self-improving skills, agentskills.io compatible, bundled + 2,900+ plugin catalog entries | Skills, plugins and ClawHub; no equivalent staged proposal/approval loop documented |
+| **Approval / security** | Safe-by-default allowlist; Docker shell sandbox fails closed when Docker is missing; deletion/disk/format/shutdown and DNA adoption need a human; scoped `dna_token`; HttpOnly SameSite cookie + strict CSP on web | Command approval, authorization, container isolation and remote-execution approval; OS is the security boundary | Policy-as-code, sender pairing and roles; sandboxing available but not the default; update/telemetry check on by default (opt-out) |
 | **OSINT** | Built-in domain/IP/email/phone/username, dorking, webcam/CCTV | Browser, web search, MCP/plugins; no dedicated recon suite | Deep Research with cited sources + browser; no dedicated recon suite |
-| **Network recon** | Built-in Nmap, DNS, netstat, TCP/UDP netcat suite | Generic shell/MCP + local/Docker/SSH/cloud terminal backends | Generic tools; no built-in recon suite |
+| **Network recon** | Built-in Nmap, DNS, netstat, TCP/UDP netcat suite | Generic shell/MCP + local/Docker/SSH/Modal/Daytona/Vercel terminal backends | Generic tools; no built-in recon suite |
 | **SDR / HAM radio** | Built-in Radio-Browser, KiwiSDR, RTL-SDR | Plugin/terminal only | Plugin/node only |
 | **Satellite tracking** | Built-in ISS, passes, TLE, catalog | Plugin/terminal only | Plugin/terminal only |
 | **Microcontroller IoT** | Built-in ESP32/Arduino/LoRa serial + TCP | Plugin/MCP only | Nodes/plugins only |
 | **Computer vision** | Built-in OCR, faces, camera validation, video forensics | Browser/computer-use MCP | Camera/screen nodes |
-| **Computer use** | Mouse, keyboard, screen, typing | Yes — Desktop, terminal backends, browser | Yes — native apps, nodes, browser |
-| **SQL / analytics** | DuckDB + Life tables + DNA refs + optional PocketBase mirror | SQLite + FTS5 | SQLite Gateway/session store |
-| **Messaging** | Telegram, email, Moltbook social agent; **no multi-channel gateway** | Telegram, Discord, Slack, WhatsApp, Signal, Email and more | **20+ channels** — WhatsApp, Telegram, Slack, Discord, iMessage, Teams, … |
-| **LLM providers** | Ollama, LM Studio, OpenRouter, OpenAI | 300+ via Nous Portal/OpenRouter/OpenAI/local endpoints | Many providers, local Ollama/LM Studio, Claude/Codex harnesses |
-| **Clients** | Terminal + native Compose Desktop + Android + AG-UI API, with Life and DNA screens | Desktop, CLI/TUI, web, messaging gateway | Native macOS/iOS/Android/Windows/Linux apps + Control UI + 20+ channels |
-| **Deployment** | Python host + Compose clients, local-first on a Windows host with LAN Android | Python/Node gateway, Docker, cloud sandboxes | Node Gateway + native apps, Docker, multiplayer |
-| **Enterprise** | Local-first, single operator; no multi-tenant gateway | Enterprise/teams deployments and cloud sandboxes | OpenClaw Foundation, security presets, multiplayer claws |
+| **Computer use** | Mouse, keyboard, screen, typing | Desktop/Webapp, computer-use, remote execution with approval, browser, terminal backends | Native apps, nodes, browser |
+| **Voice** | Local host TTS (SAPI/say/espeak) + browser speech synthesis in web; **no microphone/STT** | Voice calls, dictation, live mic words/waveforms, TTS | Voice/audio nodes, voice notes, TTS/STT across channels |
+| **SQL / analytics** | DuckDB + Life tables + DNA refs + optional PocketBase mirror | SQLite + FTS5 | SQLite Gateway/session store (PostgreSQL option) |
+| **Messaging** | Telegram, email, Moltbook social agent; **no multi-channel gateway** | Telegram, Discord, Slack, WhatsApp, Signal, Email, Home Assistant and more; OpenClaw import | **20+ channels** — WhatsApp, Telegram, Slack, Discord, Google Chat, Signal, iMessage, Teams, … |
+| **LLM providers** | Ollama, LM Studio, OpenRouter, OpenAI, with provider/base URL/key/model selection in desktop, Android, TUI and web | 300+ via Nous Portal/OpenRouter/OpenAI/custom endpoints and plugins | Many hosted and local providers (Ollama, LM Studio, llama.cpp, vLLM, SGLang) + Claude/Codex harnesses |
+| **Clients** | Classic CLI + TUI + native Compose Desktop + Android + **Web Command Deck** (animated avatar, Life/DNA workspaces, provider modal) + AG-UI API | Redesigned Desktop + Webapp, CLI/TUI, messaging gateway, Hermes Cloud machines | Native macOS/iOS/Android/Windows/Linux apps + Control UI + TUI + channels/nodes |
+| **Deployment** | Python host, local-first Windows + LAN Android + same-origin web; portable bundle; no standalone installer/auto-update yet | Installers/self-updating desktop, MSIX/Microsoft Store, Docker, Hermes Cloud, Termux, Python/Node gateway | Node Gateway + native apps + Docker/Nix + Cloudflare/multiplayer deployments |
+| **Enterprise** | Local-first, single operator; no multi-tenant gateway | Enterprise/teams deployments and cloud sandboxes | OpenClaw Foundation governance, security presets, multiplayer claws |
 | **REA / passive teardown** | **Built-in authorized passive teardown** with reports and artifacts | Not a built-in workflow | Not a built-in workflow |
 | **Best fit** | One operator who wants a local life agent, field tools and governed evolution | An always-on generalist that learns skills and lives in chat apps | A chat-first personal/team assistant with a broad plugin ecosystem |
 
 ### The honest pitch
 
-- **Hermes** is the strongest **self-improving generalist**. Its closed learning loop, 20+ messaging surfaces, subagents, cloud terminal backends and research tooling make it the reference for an agent that learns procedures and works across coding, knowledge work and messaging.
-- **OpenClaw** is the strongest **messaging-first personal assistant**. Its Gateway, native apps, 20+ channels, plugin SDK, ClawHub ecosystem and multiplayer/security story make it the one to beat when the assistant should live in chat apps and shared spaces.
-- **GRID** is the **local-first life and field-ops specialist**. It is the one with a built-in **Life** layer (identity, goals, commitments, heartbeat, diary and a visible iLog), a purpose-built **OSINT + network + REA + SDR + satellite + microcontroller + vision** stack, native Compose Desktop + Android clients, and **DNA Level 2** — a human-approved skill-evolution loop with staging, tests, diffs, Request changes and generation records. It is not trying to out-skill Hermes or out-message OpenClaw; it is trying to be a local agent that lives, works the field, and grows only with your approval.
+- **Hermes** is the strongest **self-improving generalist**. Hermes v1.0 adds a redesigned Desktop + Webapp, Hermes Cloud machines, remote execution on your computer with approval, start-at-login background operation, live channel changes, self-managing prompt caching and resumable subagents; its closed learning loop, 2,900+ plugin catalog, 40+ tools and many messaging surfaces make it the reference for an agent that learns procedures and works across coding, knowledge work and messaging.
+- **OpenClaw** is the strongest **messaging-first personal assistant**. Its Gateway, native macOS/iOS/Android/Windows/Linux apps, 20+ channels, nodes (voice, Canvas, camera, screen), plugin SDK, ClawHub ecosystem, multiplayer claws and security/update engineering make it the one to beat when the assistant should live in chat apps and shared spaces.
+- **GRID** is the **local-first life and field-ops specialist**. It is the one with a built-in **Life** layer (identity, goals, commitments, heartbeat, diary and a visible iLog), a purpose-built **OSINT + network + REA + SDR + satellite + microcontroller + vision** stack, native Compose Desktop + Android + a same-origin **Web Command Deck** with an animated 3D avatar, provider/model routing and Life/DNA workspaces, and **DNA Level 2** — a human-approved skill-evolution loop with staging, tests, diffs, Request changes and generation records. It is not trying to out-skill Hermes or out-message OpenClaw; it is trying to be a local agent that lives, works the field, and grows only with your approval.
 
 **Bottom line:** Hermes grows with you. OpenClaw lives in your chats. **GRID lives locally, recons the world, and evolves with your approval.**
 
-*Sources: the official Hermes Agent and OpenClaw repositories/docs, plus this README. This is a December 2026 snapshot; all three projects move quickly.*
+### What GRID still needs (honest gaps vs. them)
+
+- **Web polish:** settings, memory browser, Workspace Canvas, attachments/media and microphone/STT.
+- **Platforms & install:** iOS client, native macOS/Linux desktop, standalone signed installer and auto-update.
+- **Reach:** multi-channel gateway (Discord/Slack/WhatsApp/Signal/Teams), generic cron delivery, and a plugin ecosystem like ClawHub or Hermes' plugin catalog.
+- **Cloud & scale:** cloud/remote execution backends, sandbox orchestration and team/multiplayer/multi-tenant deployments.
+- **Voice & learning:** voice input/dictation and calls; optional auto-drafting of DNA proposals from complex tasks (adoption stays human-approved).
+- **Avatar & evals:** lip-sync/blink, stronger state-specific clips, optional static Sample (2) likeness mode, and real-model acceptance evals.
+
+*Sources: official Hermes Agent and OpenClaw repositories/releases/docs and this README, checked December 16, 2026. All three projects move quickly.*
 
 ---
 
@@ -1065,7 +1075,7 @@ Development and packaging:
 
 The API exposes its existing `/api/v1/*` endpoints with either Bearer auth or the web session cookie; state-changing cookie requests check the `Origin` header and reject cross-origin calls.
 
-Next web slices: Life, DNA, settings, memory browser and the full spatial Workspace Canvas.
+Next web slices: settings, memory browser, the full spatial Workspace Canvas and attachments/media. Live provider selection (`Provider // Switch` in the sidebar and the clickable deck brain chip) is implemented; microphone/STT is not included yet.
 
 ### Kotlin clients (desktop + Android)
 
@@ -1565,7 +1575,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **485 tests**, **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
+Current suite: **493 tests**, **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, the Thinking/counter activity line, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, new-thread reset, history replay, model switching, copy buttons, full-chat copy, the token meter and token persistence across an app restart.
 
 ## Documentation
 
