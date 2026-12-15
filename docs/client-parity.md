@@ -7,7 +7,7 @@ GRID has four clients. They should not all become the same app.
 | Compose Desktop | Canonical desktop client | Full feature parity with the TUI |
 | Android | LAN companion | Chat, Life, DNA, approvals and notifications |
 | TUI | Reference implementation and fast testbed | Feature-complete terminal client |
-| Web Command Deck | Local browser client served by `grid_api.py` | Chat, tools, approvals, voice, Life and DNA shipped; settings, memory browser, workspace canvas and media next |
+| Web Command Deck | Local browser client served by `grid_api.py` | Chat, tools, approvals, voice, Life, DNA, memory browser and settings shipped; workspace canvas and media next |
 
 ## Rules
 
@@ -92,7 +92,9 @@ Android explicitly does **not** get:
 - Browser speech synthesis default + host `/voice` mode + gender/voice/rate settings
 - **Life workspace:** Start (optional focus) / Pause / Resume / Stop, 2.5s live activity feed, Status / Goals / Diary views, graceful host-unavailable state, `/life` slash shortcut
 - **DNA workspace:** room create / archive / restore / delete, archived filter, SSE live transcript with polling fallback, Send and Ask GRID, Record gap form, Level 2 Propose skill request, proposal cards with Approve / Reject / Request changes, expandable details (files, SKILL.md preview, test output, errors) and colored diffs, generations history, `/dna` slash shortcut
-- Deliberate next web scope: settings, memory browser, full spatial Workspace Canvas and media are next; microphone/STT is not included yet
+- **Memory workspace:** Profile / Atoms / Scenarios / Refs / Tombstones tabs, stats, hybrid keyword + semantic search with scores and provenance, add profile fact, edit atom, forget with inline confirmation/tombstone, tombstone history
+- **Settings workspace:** Host / Brain / Voice quick cards, Safe/Trusted-local presets (trusted requires confirmation), effective sandbox/Docker status, network allow/deny rule editor with filter and remove, write-only API key status/save/clear, local data privacy summary; `/memory` and `/settings` slash shortcuts
+- Deliberate next web scope: full spatial Workspace Canvas, attachments/media and microphone/STT are next
 
 ## Delivery order
 
@@ -108,7 +110,7 @@ Android explicitly does **not** get:
 10. ✅ Browser automation
 11. ✅ Voice/TTS (local speech output; STT out of scope)
 12. ✅ Web Command Deck first slice (chat, tools, approvals, voice)
-13. Partly shipped: ✅ web Life + DNA; next: web settings/memory/Workspace Canvas + media, iOS, cloud backends
+13. Partly shipped: ✅ web Life, DNA, Memory + Settings; next: web Workspace Canvas + attachments/media, iOS, cloud backends
 14. Last: standalone installer and auto-update
 15. Next: skill/plugin ecosystem and Discord
 

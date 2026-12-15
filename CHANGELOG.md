@@ -2,6 +2,23 @@
 
 ## v3.2 - authorized reverse-engineering (in progress)
 
+- Web Memory browser + Settings workspaces: added two new persisted workspaces
+  (also reachable with `/memory` and `/settings` from the chat composer) and
+  expanded the topbar/sidebar workspace navigation. The Memory workspace shows
+  profile/atoms/scenarios/refs/tombstone counts and filters, hybrid recall
+  search with score bars and provenance chips, add-profile-fact, inline atom
+  editing, inline-confirmed forgetting with tombstones, and tombstone history.
+  The Settings workspace adds Host/Brain/Voice quick cards (opening the existing
+  provider and voice modals), Safe/Trusted-local security presets with
+  confirmation before opening egress/host shell, effective Docker/sandbox
+  status, a network allow/deny rule editor with filtering and remove, write-only
+  API key management with Set/Not-set status, and a local-data privacy summary.
+  New host API endpoints: `GET /api/v1/apikeys` (status only, never values),
+  `POST /api/v1/security/network` (allow/deny/remove), and
+  `POST /api/v1/memory/add` (profile fact via Recaller). Added Playwright tests
+  for the Memory and Settings flows in `tests/test_web_workspaces.py` and API
+  tests in `tests/test_api.py`.
+
 - Web provider selection: added a **Provider // Switch** control in the sidebar
   brain card and made the deck brain chip clickable; both open a **Model &
   provider** modal listing Ollama, LM Studio, OpenRouter and OpenAI with

@@ -1,4 +1,5 @@
 import type {
+  ApiKeyInfo,
   DnaDiffFile,
   DnaGeneration,
   DnaMessage,
@@ -8,10 +9,13 @@ import type {
   LifeAction,
   LifeActionResponse,
   LifeStatus,
+  MemoryInfo,
+  MemorySearchResult,
   ModelInfo,
   ProviderApplyResult,
   ProviderInfo,
   ProviderModelsResult,
+  SecurityStatus,
   ThreadDetail,
   ThreadSummary,
   ToolInfo,
@@ -110,6 +114,88 @@ export function setProvider(
   return request<ProviderApplyResult>("/provider", {
     method: "POST",
     body: JSON.stringify(body),
+  });
+}
+
+export function getSecurity(): Promise<SecurityStatus> {
+  return request<SecurityStatus>("/security");
+}
+
+export function setSecurityPreset(
+  preset: "safe" | "trusted_local",
+): Promise<SecurityStatus> {
+  return request<SecurityStatus>("/security/preset", {
+    method: "POST",
+    body: JSON.stringify({ preset }),
+  });
+}
+
+export function editSecurityNetwork(
+  action: "allow" | "deny" | "remove",
+  value: string,
+): Promise<SecurityStatus> {
+  return request<SecurityStatus>("/security/network", {
+    method: "POST",
+    body: JSON.stringify({ action, value }),
+  });
+}
+
+export function getApiKeys(): Promise<{ ok: boolean; keys: ApiKeyInfo[] }> {
+  return request("/apikeys");
+}
+
+export function setApiKey(
+  key: string,
+  value: string,
+): Promise<{ ok: boolean; key: string; set: boolean; masked?: string; description?: string }> {
+  return request("/apikey", {
+    method: "POST",
+    body: JSON.stringify({ key, value }),
+  });
+}
+
+export function getMemory(): Promise<MemoryInfo> {
+  return request<MemoryInfo>("/memory");
+}
+
+export function searchMemory(
+  query: string,
+  limit = 8,
+): Promise<{ ok: boolean; query: string; results: MemorySearchResult[] }> {
+  const params = new URLSearchParams({
+    q: query,
+    limit: String(Math.max(1, Math.min(limit, 20))),
+  });
+  return request(`/memory/search?${params.toString()}`);
+}
+
+export function addMemoryFact(
+  text: string,
+): Promise<{ ok: boolean; message?: string; text?: string; layer?: string }> {
+  return request("/memory/add", {
+    method: "POST",
+    body: JSON.stringify({ text }),
+  });
+}
+
+export function updateMemoryAtom(
+  itemId: string,
+  text: string,
+): Promise<{ ok: boolean; layer?: string; item_id?: string; text?: string }> {
+  return request("/memory/update", {
+    method: "POST",
+    body: JSON.stringify({ layer: "atom", item_id: itemId, text }),
+  });
+}
+
+export function forgetMemory(payload: {
+  layer: string;
+  item_id?: string;
+  fact?: string;
+}): Promise<{ ok: boolean; message?: string; removed?: unknown; layer?: string }> {
+  return request("/memory/forget", {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }
 

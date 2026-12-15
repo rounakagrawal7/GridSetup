@@ -9,7 +9,7 @@
 [![CI](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml/badge.svg)](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE.md)
-[![Tests](https://img.shields.io/badge/Tests-493%20passing-brightgreen.svg)](#validation)
+[![Tests](https://img.shields.io/badge/Tests-497%20passing-brightgreen.svg)](#validation)
 [![Clients](https://img.shields.io/badge/Clients-TUI%20%7C%20Desktop%20%7C%20Android%20%7C%20Web-7F52FF.svg)](#clients)
 [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00b894.svg)](docs/ADR-0002-kmp-agent-ui.md)
 [![Local-first](https://img.shields.io/badge/Local--First-No%20account%20required-green.svg)](#security-and-privacy)
@@ -67,7 +67,7 @@ One Python host owns the runtime, the database and the tool policy. Every client
 
 | Surface | Launch | Best for |
 |---|---|---|
-| **Web Command Deck** | Host `--api`, open `http://127.0.0.1:8771/` | Visual command deck, animated 3D avatar, Life/DNA workspaces, chat console, phone/tablet browser |
+| **Web Command Deck** | Host `--api`, open `http://127.0.0.1:8771/` | Visual command deck, animated 3D avatar, Life / DNA / Memory / Settings workspaces, chat console, phone/tablet browser |
 | **Terminal workspace (TUI)** | `grid` / `.\grid.cmd` / `./grid.sh` | Full keyboard control, tabs for Chat / Life / DNA / Tools, local or host mode |
 | **Compose Desktop** | `.\gradlew.bat :desktopApp:run` | Native desktop app, approvals, provider setup, threads, Life/DNA screens |
 | **Android companion** | `.\gradlew.bat :androidApp:assembleDebug` | Chat, Life controls and DNA review over your LAN |
@@ -93,7 +93,7 @@ What makes GRID different from a general chat wrapper:
 - **Layered memory with governance** — forget with tombstones, edit with provenance, hybrid recall, and full output search through SQLite FTS5 refs.
 - **DNA Level 2 rooms** — live SSE transcripts, `@grid` / `@opencode` mentions, Level 2 proposals with tests, diffs, Request changes, Approve/Reject and generation records.
 - **Subagents, browser automation, local TTS, Agent Skills, MCP client/server, OpenCode bridge.**
-- **Extensive verification** — 493 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
+- **Extensive verification** — 497 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
 - **Runs offline** — web bundle is prebuilt in `web/dist`; no Node.js needed to use the Web Command Deck.
 
 ---
@@ -327,9 +327,11 @@ Open **http://127.0.0.1:8771/**.
   - lists Ollama, LM Studio, OpenRouter and OpenAI with availability and key status (`ACTIVE`, `READY`, `KEY SAVED`, `KEY MISSING`, `UNAVAILABLE`);
   - edits base URL, accepts a cloud API key in a masked field (stored only on the host), loads and filters models;
   - switches provider via `POST /api/v1/provider`, or model within the current provider via `POST /api/v1/model`.
-- **Workspaces** — topbar/sidebar tabs for **Chat**, **Life** and **DNA** (persisted locally; `/life` and `/dna` in chat jump directly):
+- **Workspaces** — topbar/sidebar tabs for **Chat**, **Life**, **DNA**, **Memory** and **Settings** (persisted locally; `/life`, `/dna`, `/memory` and `/settings` in chat jump directly):
   - **Life:** Start with optional focus, Pause/Resume, Stop, 2.5s live activity feed, Status / Goals / Diary tabs.
   - **DNA:** room create/archive/restore/delete, live SSE transcript with polling fallback, Send / Ask GRID, Record gap form, Propose skill form, proposal cards with Approve / Reject / Request changes, expandable files/preview/test output and colored diffs, generations history.
+  - **Memory browser:** Profile / Atoms / Scenarios / Refs / Tombstones tabs with counts; hybrid keyword + semantic search with score bars and provenance chips; add durable profile facts; edit atoms in place; forget any item with an inline confirmation and tombstone; filter the stored memory.
+  - **Settings:** Host / Brain / Voice quick cards (buttons open the provider and voice modals); Safe mode vs Trusted local security presets with confirmation before opening egress/shell; live Docker/sandbox status; network allow/deny rule editor with pattern filtering and remove buttons; write-only API key management with set/clear status (secrets never echoed back); local data and privacy summary.
 - **Voice controls** — device browser speech synthesis by default with voice/gender/rate/auto-speak settings, plus optional host `/voice` mode.
 - **Responsive** — workspace tabs collapse to icons on mobile; DNA rooms become a slide-over drawer; Life cards stack vertically.
 
@@ -802,11 +804,11 @@ Default bind: `127.0.0.1:8771`. Every authenticated request uses `Authorization:
 | **Threads** | `GET /api/v1/threads`, `GET /api/v1/threads/<id>`, `POST /api/v1/threads/clear` |
 | **Tools & UI** | `GET /api/v1/tools`, `POST /api/v1/tools/run`, `GET /api/v1/ui/catalog`, `POST /api/v1/ui/action` |
 | **Subagents / browser / voice** | `GET /api/v1/subagents`, `GET /api/v1/browser`, `GET /api/v1/voice` |
-| **Memory** | `GET /api/v1/memory`, `GET /api/v1/memory/search?q=...`, `POST /api/v1/memory/update`, `POST /api/v1/memory/forget` |
+| **Memory** | `GET /api/v1/memory`, `GET /api/v1/memory/search?q=...`, `POST /api/v1/memory/add`, `POST /api/v1/memory/update`, `POST /api/v1/memory/forget` |
 | **Life** | `GET /api/v1/life/status`, `POST /api/v1/life/start`, `/pause`, `/resume`, `/stop` |
 | **DNA** | `/api/v1/dna/rooms` (list/create), `/rooms/<id>` (+ `/events` SSE, `/messages`, `/ask`, `/gap`, `/propose`, `/stop`, `/archive`, `/unarchive`, `/delete`), `/proposals/<id>/diff`, `/proposals/<id>/approve|reject|request-changes`, `/api/v1/dna/generations` |
 | **Pairing & web session** | `POST /api/v1/pair` (redeem code), `GET /api/v1/pair/code`, `POST /api/v1/pair/rotate`, `POST /api/v1/web/session`, `POST /api/v1/web/logout`, `GET /` + `/assets/*` (web client), `GET /models/grid_avatar.glb` |
-| **Security & reports** | `GET /api/v1/security`, `POST /api/v1/security/preset`, `GET /api/v1/rea/reports`, `/reports/<id>`, `/reports/<id>/screenshot` |
+| **Security & reports** | `GET /api/v1/security`, `POST /api/v1/security/preset`, `POST /api/v1/security/network` (allow/deny/remove), `GET /api/v1/apikeys`, `POST /api/v1/apikey`, `GET /api/v1/rea/reports`, `/reports/<id>`, `/reports/<id>/screenshot` |
 | **Host** | `POST /api/v1/shutdown` |
 
 The AG-UI 1.0 stream follows `RUN_STARTED`, `STEP_STARTED`, `TEXT_MESSAGE_*`, `TOOL_CALL_*`, `ACTIVITY_*`, `CUSTOM`, `STEP_FINISHED`, `RUN_FINISHED`. Dangerous tools emit `CUSTOM grid.approval_required` and wait for the approval endpoint; REA results emit `CUSTOM grid.artifact`; tool surfaces emit `CUSTOM grid.ui` component trees (never HTML/JS) with a plain-text fallback.
@@ -844,7 +846,7 @@ Last checked: **December 16, 2026**. Hermes Agent is at [v1.0.4](https://github.
 | **Computer use & voice** | Mouse/keyboard/screenshot; local host TTS + browser TTS; **no microphone/STT** | Desktop/Webapp, computer use, remote execution with approval; voice calls, dictation, live mic words/waveforms | Native apps, nodes (voice, Canvas, camera, screen), browser; voice notes TTS/STT |
 | **Messaging** | Telegram, email, Moltbook social agent; **no multi-channel gateway** | Telegram, Discord, Slack, WhatsApp, Signal, Email, Home Assistant and more; OpenClaw import | **20+ channels** — WhatsApp, Telegram, Slack, Discord, Google Chat, Signal, iMessage, Teams, … |
 | **LLM providers** | Ollama, LM Studio, OpenRouter, OpenAI with provider/base URL/key/model selection in every client | 300+ via Nous Portal/OpenRouter/OpenAI/custom endpoints and plugins | Many hosted and local providers (Ollama, LM Studio, llama.cpp, vLLM, SGLang) + Claude/Codex harnesses |
-| **Clients** | Classic CLI + TUI + Compose Desktop + Android + **Web Command Deck** (animated avatar, Life/DNA workspaces, provider modal) + AG-UI API | Redesigned Desktop + Webapp, CLI/TUI, messaging gateway, Hermes Cloud machines | Native macOS/iOS/Android/Windows/Linux apps + Control UI + TUI + channels/nodes |
+| **Clients** | Classic CLI + TUI + Compose Desktop + Android + **Web Command Deck** (animated avatar, Life/DNA/Memory/Settings workspaces, provider modal) + AG-UI API | Redesigned Desktop + Webapp, CLI/TUI, messaging gateway, Hermes Cloud machines | Native macOS/iOS/Android/Windows/Linux apps + Control UI + TUI + channels/nodes |
 | **Deployment** | Python host, local-first Windows + LAN Android + same-origin web; portable bundle; no standalone installer/auto-update yet | Self-updating desktop installers, MSIX/Microsoft Store, Docker, Hermes Cloud, Termux, Python/Node gateway | Node Gateway + native apps + Docker/Nix + Cloudflare/multiplayer deployments |
 | **Best fit** | One operator who wants a local life agent, field tools and governed evolution | An always-on generalist that learns skills and lives in chat apps | A chat-first personal/team assistant with a broad plugin ecosystem |
 
@@ -856,7 +858,7 @@ Last checked: **December 16, 2026**. Hermes Agent is at [v1.0.4](https://github.
 
 ### What GRID still needs
 
-- **Web polish:** settings, memory browser, Workspace Canvas, attachments/media and microphone/STT.
+- **Web polish:** Workspace Canvas, attachments/media and microphone/STT.
 - **Platforms and install:** iOS client, native macOS/Linux desktop, standalone signed installer and auto-update.
 - **Reach:** multi-channel gateway (Discord/Slack/WhatsApp/Signal/Teams), generic cron delivery and a public plugin/skill ecosystem.
 - **Cloud and scale:** cloud/remote execution backends, sandbox orchestration and team/multiplayer deployments.
@@ -889,7 +891,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **493 tests** (including 4 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
+Current suite: **497 tests** (including 6 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
 
 CI runs on every push and pull request: a Windows job (web build, syntax checks, secret scan, Python tests, routing evals, wheel with bundled web/skills, portable bundle) and an Ubuntu job (shared Kotlin tests, desktop compile, Android unit tests and debug APK).
 

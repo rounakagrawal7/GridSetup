@@ -1,4 +1,4 @@
-export type Workspace = "chat" | "life" | "dna";
+export type Workspace = "chat" | "life" | "dna" | "memory" | "settings";
 
 export type OrbState =
   | "idle"
@@ -267,6 +267,103 @@ export interface DnaDiffFile {
   path: string;
   new?: boolean;
   diff: string;
+}
+
+export interface SecurityNetworkPolicy {
+  mode: string;
+  allow: string[];
+  deny: string[];
+  allow_loopback?: boolean;
+  allow_private?: boolean;
+}
+
+export interface SecuritySandboxPolicy {
+  mode: string;
+  backend?: string;
+  image?: string;
+  network?: string;
+  memory?: string;
+  cpus?: string;
+  pids_limit?: number;
+  pull?: boolean;
+  user?: string;
+}
+
+export interface SecurityStatus {
+  ok?: boolean;
+  network: SecurityNetworkPolicy;
+  sandbox: SecuritySandboxPolicy;
+  docker_available: boolean;
+  effective_sandbox: string;
+  trusted_local: boolean;
+  preset?: string;
+}
+
+export interface ApiKeyInfo {
+  key: string;
+  description: string;
+  set: boolean;
+}
+
+export interface MemoryProvenance {
+  source_kind?: string;
+  source_session?: string;
+  turn_start?: number;
+  turn_end?: number;
+  evidence_ref?: string;
+  origin_model?: string;
+  confidence?: number;
+  status?: string;
+  [key: string]: unknown;
+}
+
+export interface MemoryItem {
+  layer: string;
+  item_id: string;
+  text: string;
+  title?: string;
+  body?: string;
+  keywords?: string;
+  session_id?: string;
+  turn?: number;
+  turn_start?: number;
+  turn_end?: number;
+  created_at?: string;
+  provenance?: MemoryProvenance;
+  tool_name?: string;
+  target?: string;
+  ref_path?: string;
+}
+
+export interface MemoryCounts {
+  atoms?: number;
+  scenarios?: number;
+  refs?: number;
+  tombstones?: number;
+  embeddings?: number;
+  [key: string]: number | undefined;
+}
+
+export interface MemoryTombstone {
+  layer: string;
+  content_hash: string;
+  preview: string;
+  reason: string;
+  created_at?: string;
+}
+
+export interface MemoryInfo {
+  ok: boolean;
+  items: MemoryItem[];
+  counts: MemoryCounts;
+  tombstones: MemoryTombstone[];
+  error?: string;
+}
+
+export interface MemorySearchResult extends MemoryItem {
+  keyword_score?: number;
+  semantic_score?: number;
+  score?: number;
 }
 
 export interface VoiceStatus {

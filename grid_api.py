@@ -2579,6 +2579,20 @@ class GridAPIServer:
         cfg = loader() if callable(loader) else {}
         return {"ok": True, **security_status(cfg)}
 
+    def _apikey_status(self) -> Dict[str, Any]:
+        loader = getattr(self.runtime, "load_config", None)
+        cfg = loader() if callable(loader) else {}
+        cfg = cfg if isinstance(cfg, dict) else {}
+        rows = [
+            {
+                "key": key,
+                "description": description,
+                "set": bool(str(cfg.get(key) or "").strip()),
+            }
+            for key, description in API_KEY_FIELDS.items()
+        ]
+        return {"ok": True, "keys": rows}
+
     def _subagents_info(self) -> Dict[str, Any]:
         from grid_core.subagents import ROLES, subagent_policy
 
@@ -2630,6 +2644,27 @@ class GridAPIServer:
         return {
             "ok": True,
             **voice_status_dict(cfg, get_voice_manager()),
+        }
+
+    def _memory_add(self, body: Dict[str, Any]):
+        text = str(body.get("text") or body.get("fact") or "").strip()
+        if not text:
+            return 400, {"ok": False, "error": "text is required"}
+        if len(text) > 1200:
+            return 400, {"ok": False, "error": "fact is too large"}
+        tools = getattr(self.runtime, "Tools", None)
+        recaller = getattr(tools, "recaller", None) if tools is not None else None
+        if recaller is None:
+            return 500, {"ok": False, "error": "profile memory is unavailable"}
+        try:
+            message = recaller.remember(text)
+        except Exception as exc:
+            return 500, {"ok": False, "error": f"could not save fact: {exc}"}
+        return 200, {
+            "ok": True,
+            "layer": "profile",
+            "text": text,
+            "message": str(message or "Saved to your profile."),
         }
 
     def _memory_info(self) -> Dict[str, Any]:
@@ -2711,6 +2746,45 @@ class GridAPIServer:
         if not db.update_memory_atom(int(item_id), text):
             return 404, {"ok": False, "error": "atom not found or blocked by a tombstone"}
         return 200, {"ok": True, "layer": "atom", "item_id": item_id, "text": text}
+
+    def _security_network_edit(self, body: Dict[str, Any]):
+        from grid_core.security import security_status
+
+        action = str(body.get("action") or "").strip().lower()
+        value = str(body.get("value") or body.get("host") or "").strip()
+        if action not in ("allow", "deny", "remove"):
+            return 400, {"ok": False, "error": "action must be allow, deny or remove"}
+        if not value or len(value) > 253:
+            return 400, {"ok": False, "error": "host pattern is required"}
+        loader = getattr(self.runtime, "load_config", None)
+        saver = getattr(self.runtime, "save_config", None)
+        if not callable(loader) or not callable(saver):
+            return 500, {"ok": False, "error": "config store is unavailable"}
+        try:
+            cfg = loader() or {}
+            security = dict(cfg.get("security") or {})
+            network = dict(security.get("network") or {})
+            allow = list(network.get("allow") or [])
+            deny = list(network.get("deny") or [])
+            if action == "allow" and value not in allow:
+                allow.append(value)
+            elif action == "deny" and value not in deny:
+                deny.append(value)
+            elif action == "remove":
+                allow = [item for item in allow if item != value]
+                deny = [item for item in deny if item != value]
+            network["allow"] = allow
+            network["deny"] = deny
+            security["network"] = network
+            saver({"security": security})
+        except Exception as exc:
+            return 500, {"ok": False, "error": f"could not save network policy: {exc}"}
+        return 200, {
+            "ok": True,
+            "action": action,
+            "value": value,
+            **security_status({"security": security}),
+        }
 
     def _set_security_preset(self, body: Dict[str, Any]):
         from grid_core.security import apply_preset, security_status
@@ -4035,6 +4109,8 @@ class GridAPIServer:
                     server._json(self, 200, server._tools_info())
                 elif path == "/api/v1/security":
                     server._json(self, 200, server._security_info())
+                elif path == "/api/v1/apikeys":
+                    server._json(self, 200, server._apikey_status())
                 elif path == "/api/v1/subagents":
                     server._json(self, 200, server._subagents_info())
                 elif path == "/api/v1/browser":
@@ -4250,6 +4326,14 @@ class GridAPIServer:
                     return
                 if path == "/api/v1/security/preset":
                     code, payload = server._set_security_preset(self._read_json())
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/security/network":
+                    code, payload = server._security_network_edit(self._read_json())
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/memory/add":
+                    code, payload = server._memory_add(self._read_json())
                     server._json(self, code, payload)
                     return
                 if path == "/api/v1/memory/forget":

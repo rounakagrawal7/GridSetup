@@ -7,11 +7,13 @@ import {
   ChevronDown,
   Cloud,
   Cpu,
+  Database,
   GitBranch,
   LogOut,
   MessageSquare,
   Plus,
   RefreshCw,
+  Settings,
   Settings2,
   Square,
   X,
@@ -152,6 +154,22 @@ export function Sidebar({
         >
           <GitBranch size={14} />
           <span>DNA</span>
+        </button>
+        <button
+          type="button"
+          className={`sidebar-workspace-btn ${workspace === "memory" ? "active" : ""}`}
+          onClick={() => onWorkspaceChange("memory")}
+        >
+          <Database size={14} />
+          <span>Memory</span>
+        </button>
+        <button
+          type="button"
+          className={`sidebar-workspace-btn ${workspace === "settings" ? "active" : ""}`}
+          onClick={() => onWorkspaceChange("settings")}
+        >
+          <Settings size={14} />
+          <span>Settings</span>
         </button>
       </nav>
 

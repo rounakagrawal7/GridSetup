@@ -9,6 +9,7 @@ import {
 import {
   Activity,
   BrainCircuit,
+  Database,
   GitBranch,
   Maximize2,
   Menu,
@@ -17,6 +18,7 @@ import {
   PanelLeftOpen,
   Play,
   Send,
+  Settings,
   Square,
   Volume2,
 } from "lucide-react";
@@ -62,9 +64,11 @@ import { CoreFocus } from "./components/CoreFocus";
 import { DnaWorkspace } from "./components/DnaWorkspace";
 import { LifeWorkspace } from "./components/LifeWorkspace";
 import { LoginScreen } from "./components/LoginScreen";
+import { MemoryWorkspace } from "./components/MemoryWorkspace";
 import { OrbDeck } from "./components/OrbDeck";
 import { ProviderModal } from "./components/ProviderModal";
 import { RightRail } from "./components/RightRail";
+import { SettingsWorkspace } from "./components/SettingsWorkspace";
 import { Sidebar } from "./components/Sidebar";
 import { SlashPalette } from "./components/SlashPalette";
 import { ToolDock } from "./components/ToolDock";
@@ -120,7 +124,15 @@ function storeChromeHidden(hidden: boolean): void {
 function readStoredWorkspace(): Workspace {
   try {
     const value = localStorage.getItem(WORKSPACE_STORAGE_KEY);
-    if (value === "life" || value === "dna" || value === "chat") return value;
+    if (
+      value === "life" ||
+      value === "dna" ||
+      value === "memory" ||
+      value === "settings" ||
+      value === "chat"
+    ) {
+      return value;
+    }
   } catch {
     // ignore storage failures
   }
@@ -460,11 +472,16 @@ export default function App() {
     if (!text || session.running) return;
     setPreviewState(null);
     const direct = text.toLowerCase();
-    if (direct === "/life" || direct === "/dna") {
+    if (
+      direct === "/life" ||
+      direct === "/dna" ||
+      direct === "/memory" ||
+      direct === "/settings"
+    ) {
       setInput("");
       setSlashDismissed(false);
       setSlashSelected(0);
-      switchWorkspace(direct === "/life" ? "life" : "dna");
+      switchWorkspace(direct.slice(1) as Workspace);
       return;
     }
     setInput("");
@@ -603,6 +620,19 @@ export default function App() {
   function handleComposerKeyDown(
     event: React.KeyboardEvent<HTMLTextAreaElement>,
   ) {
+    const directInput = input.trim().toLowerCase();
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      (directInput === "/life" ||
+        directInput === "/dna" ||
+        directInput === "/memory" ||
+        directInput === "/settings")
+    ) {
+      event.preventDefault();
+      void submitRaw(input);
+      return;
+    }
     if (palette && palette.entries.length) {
       if (event.key === "ArrowDown") {
         event.preventDefault();
@@ -731,16 +761,18 @@ export default function App() {
               <span className="eyebrow">
                 {workspace === "chat"
                   ? "THREAD // ACTIVE"
-                  : workspace === "life"
-                    ? "WORKSPACE // LIFE"
-                    : "WORKSPACE // DNA"}
+                  : `WORKSPACE // ${workspace.toUpperCase()}`}
               </span>
               <strong>
                 {workspace === "chat"
                   ? activeThreadTitle
                   : workspace === "life"
                     ? "Autonomous life loop"
-                    : "DNA evolution bus"}
+                    : workspace === "dna"
+                      ? "DNA evolution bus"
+                      : workspace === "memory"
+                        ? "Layered memory"
+                        : "Host settings"}
               </strong>
             </div>
             <nav className="workspace-nav" aria-label="Workspaces">
@@ -773,6 +805,26 @@ export default function App() {
               >
                 <GitBranch size={13} />
                 <span>DNA</span>
+              </button>
+              <button
+                type="button"
+                className={`workspace-tab ${workspace === "memory" ? "active" : ""}`}
+                aria-current={workspace === "memory" ? "page" : undefined}
+                onClick={() => switchWorkspace("memory")}
+                title="Memory browser"
+              >
+                <Database size={13} />
+                <span>Memory</span>
+              </button>
+              <button
+                type="button"
+                className={`workspace-tab ${workspace === "settings" ? "active" : ""}`}
+                aria-current={workspace === "settings" ? "page" : undefined}
+                onClick={() => switchWorkspace("settings")}
+                title="Host settings"
+              >
+                <Settings size={13} />
+                <span>Settings</span>
               </button>
             </nav>
             <div className="topbar-right">
@@ -897,8 +949,20 @@ export default function App() {
             </>
           ) : workspace === "life" ? (
             <LifeWorkspace onAuthLost={handleAuthLost} />
-          ) : (
+          ) : workspace === "dna" ? (
             <DnaWorkspace onAuthLost={handleAuthLost} />
+          ) : workspace === "memory" ? (
+            <MemoryWorkspace onAuthLost={handleAuthLost} />
+          ) : (
+            <SettingsWorkspace
+              health={health}
+              modelInfo={modelInfo}
+              providerInfo={providerInfo}
+              speech={speech}
+              onOpenProvider={() => setProviderOpen(true)}
+              onOpenVoice={() => setVoiceOpen(true)}
+              onAuthLost={handleAuthLost}
+            />
           )}
         </main>
 

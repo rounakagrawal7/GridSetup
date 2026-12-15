@@ -1,10 +1,14 @@
+import hashlib
 import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import grid_agent
 import grid_dna_skills
 from grid_api import GridAPIServer, ThreadStore
+from grid_db import GridDB
 from grid_dna import DnaStore
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -222,6 +226,308 @@ class WebWorkspaceBrowserTests(unittest.TestCase):
                         ["pause", "resume", "stop", "start"],
                     )
                     self.assertEqual(actions[-1][1].get("focus"), "Audit memory provenance")
+                    self.assertEqual(errors, [])
+                finally:
+                    browser.close()
+        finally:
+            server.stop()
+            tmp.cleanup()
+
+    def test_memory_workspace_browse_add_search_edit_forget(self):
+        sync_playwright, executable = self._require_browser()
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        dna_store = DnaStore(root / "dna")
+        server = start_server(root, dna_store)
+        db = GridDB(str(root / "memory_ui.duckdb"))
+        db.add_memory_atom(
+            "Raxaul airport commissioning target 2029",
+            "raxaul airport 2029",
+            2,
+            source_kind="user",
+        )
+
+        class FakeRecaller:
+            def __init__(self):
+                self.facts = ["Prefers concise answers"]
+
+            def profile_entries(self):
+                return [
+                    {
+                        "layer": "profile",
+                        "item_id": hashlib.sha256(fact.encode()).hexdigest()[:32],
+                        "text": fact,
+                        "provenance": {},
+                    }
+                    for fact in self.facts
+                ]
+
+            def remember(self, fact):
+                if fact in self.facts:
+                    return f"Already in your profile: {fact}"
+                self.facts.append(fact)
+                return f"Saved to your profile: {fact}"
+
+            def forget(self, fact):
+                matched = [
+                    item for item in self.facts if fact.lower() in item.lower()
+                ]
+                self.facts = [
+                    item for item in self.facts if fact.lower() not in item.lower()
+                ]
+                if not matched:
+                    return f"No profile fact matched: {fact}"
+                for item in matched:
+                    db.add_memory_tombstone("profile", item, "forgotten by user")
+                return f"Removed {len(matched)} profile fact(s) matching: {fact}"
+
+        recaller = FakeRecaller()
+        config = {"memory": {"semantic": {"provider": "hash", "enabled": True}}}
+        try:
+            with mock.patch.object(
+                grid_agent.Tools, "db", db
+            ), mock.patch.object(
+                grid_agent.Tools, "recaller", recaller
+            ), mock.patch.object(
+                grid_agent, "load_config", return_value=config
+            ), sync_playwright() as playwright:
+                browser = playwright.chromium.launch(
+                    executable_path=executable,
+                    headless=True,
+                    args=["--use-gl=angle", "--enable-webgl", "--ignore-gpu-blocklist"],
+                )
+                try:
+                    page = browser.new_context(
+                        viewport={"width": 1440, "height": 920}
+                    ).new_page()
+                    errors: list[str] = []
+                    page.on("pageerror", lambda exc: errors.append(str(exc)))
+                    page.on(
+                        "console",
+                        lambda msg: errors.append(msg.text)
+                        if msg.type == "error" and "401" not in msg.text
+                        else None,
+                    )
+                    self._login(page, server)
+                    page.fill(".composer-input", "/memory")
+                    page.locator(".composer-input").press("Enter")
+                    page.wait_for_selector(".memory-workspace", timeout=5000)
+                    page.wait_for_selector(".memory-card.layer-atom", timeout=8000)
+
+                    self.assertIn(
+                        "Raxaul airport commissioning target 2029",
+                        page.locator(".memory-card.layer-atom").inner_text(),
+                    )
+                    self.assertEqual(page.locator(".memory-card.layer-profile").count(), 1)
+
+                    # Add a durable profile fact.
+                    page.locator("#memory-add-fact").fill("Likes dark mode")
+                    page.locator(".memory-add-form button", has_text="Add fact").click()
+                    page.locator(
+                        ".memory-card.layer-profile", has_text="Likes dark mode"
+                    ).wait_for(timeout=5000)
+                    self.assertIn("Likes dark mode", recaller.facts)
+
+                    # Hybrid recall search.
+                    page.locator("#memory-search-input").fill("Raxaul")
+                    page.locator(".memory-search-form button", has_text="Search").click()
+                    page.wait_for_selector(".memory-search-results", timeout=5000)
+                    page.wait_for_selector(".memory-card.search-result", timeout=5000)
+                    self.assertIn(
+                        "Raxaul airport commissioning target 2029",
+                        page.locator(".memory-card.search-result").first.inner_text(),
+                    )
+                    self.assertIn(
+                        "keyword", page.locator(".memory-score-detail").first.inner_text()
+                    )
+                    page.locator(
+                        ".memory-section-head button", has_text="Clear search"
+                    ).click()
+                    page.wait_for_selector(".memory-search-results", state="detached")
+
+                    # Edit an atom in place.
+                    atom_card = page.locator(
+                        ".memory-card.layer-atom",
+                        has_text="Raxaul airport commissioning target 2029",
+                    )
+                    atom_card.locator("button", has_text="Edit").click()
+                    atom_card.locator("textarea").fill(
+                        "Raxaul airport commissioning target 2029 revised"
+                    )
+                    atom_card.locator("button", has_text="Save atom").click()
+                    page.locator(
+                        ".memory-card.layer-atom",
+                        has_text="Raxaul airport commissioning target 2029 revised",
+                    ).wait_for(timeout=5000)
+
+                    # Forget atom -> tombstone listed.
+                    atom_card = page.locator(
+                        ".memory-card.layer-atom",
+                        has_text="Raxaul airport commissioning target 2029 revised",
+                    )
+                    atom_card.locator("button", has_text="Forget").click()
+                    atom_card.locator("button", has_text="Confirm forget").click()
+                    page.locator(
+                        ".memory-card.layer-atom",
+                        has_text="Raxaul airport commissioning target 2029 revised",
+                    ).wait_for(state="detached", timeout=5000)
+                    page.locator(".memory-tab", has_text="Tombstones").click()
+                    tombstone = page.locator(".memory-card.tombstone").first
+                    tombstone.wait_for(timeout=5000)
+                    self.assertIn(
+                        "Raxaul airport commissioning target 2029 revised",
+                        tombstone.inner_text(),
+                    )
+
+                    # Forget a profile fact.
+                    page.locator(".memory-tab", has_text="Profile").click()
+                    profile_card = page.locator(
+                        ".memory-card.layer-profile", has_text="Prefers concise answers"
+                    )
+                    profile_card.locator("button", has_text="Forget").click()
+                    profile_card.locator("button", has_text="Confirm forget").click()
+                    page.locator(
+                        ".memory-card.layer-profile", has_text="Prefers concise answers"
+                    ).wait_for(state="detached", timeout=5000)
+                    self.assertEqual(recaller.facts, ["Likes dark mode"])
+                    self.assertEqual(errors, [])
+                finally:
+                    browser.close()
+        finally:
+            server.stop()
+            db.close()
+            tmp.cleanup()
+
+    def test_settings_workspace_security_network_and_keys(self):
+        sync_playwright, executable = self._require_browser()
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        dna_store = DnaStore(root / "dna")
+        server = start_server(root, dna_store)
+        state = {
+            "security": {},
+            "shodan_api_key": "existing-shodan-secret",
+        }
+
+        def load_config():
+            return dict(state)
+
+        def save_config(update):
+            state.update(update)
+
+        try:
+            with mock.patch.object(
+                grid_agent, "load_config", side_effect=load_config
+            ), mock.patch.object(
+                grid_agent, "save_config", side_effect=save_config
+            ), sync_playwright() as playwright:
+                browser = playwright.chromium.launch(
+                    executable_path=executable,
+                    headless=True,
+                    args=["--use-gl=angle", "--enable-webgl", "--ignore-gpu-blocklist"],
+                )
+                try:
+                    page = browser.new_context(
+                        viewport={"width": 1440, "height": 920}
+                    ).new_page()
+                    errors: list[str] = []
+                    page.on("pageerror", lambda exc: errors.append(str(exc)))
+                    page.on(
+                        "console",
+                        lambda msg: errors.append(msg.text)
+                        if msg.type == "error" and "401" not in msg.text
+                        else None,
+                    )
+                    self._login(page, server)
+                    page.fill(".composer-input", "/settings")
+                    page.locator(".composer-input").press("Enter")
+                    page.wait_for_selector(".settings-workspace", timeout=5000)
+                    page.wait_for_selector(".settings-card", timeout=8000)
+
+                    self.assertEqual(page.locator(".settings-quick-card").count(), 3)
+                    page.locator(
+                        ".settings-card-head .settings-chip", has_text="SAFE MODE"
+                    ).wait_for(timeout=5000)
+                    page.locator(".settings-key-row").first.wait_for(timeout=5000)
+                    self.assertTrue(page.locator("body").inner_text().find("shodan_api_key") >= 0)
+                    self.assertNotIn(
+                        "existing-shodan-secret", page.locator("body").inner_text()
+                    )
+                    set_row = page.locator(
+                        ".settings-key-row", has_text="shodan_api_key"
+                    )
+                    self.assertIn("SET", set_row.locator(".settings-key-badge").inner_text())
+
+                    # Allow / remove / deny network patterns.
+                    form = page.locator(".settings-network-form")
+                    form.locator("input").fill("example.com")
+                    form.locator("button", has_text="Allow pattern").click()
+                    page.locator(".settings-pattern", has_text="example.com").wait_for(
+                        timeout=5000
+                    )
+                    self.assertIn("example.com", state["security"]["network"]["allow"])
+                    page.locator(
+                        "button[aria-label='Remove allow rule example.com']"
+                    ).click()
+                    page.locator(
+                        ".settings-pattern", has_text="example.com"
+                    ).wait_for(state="detached", timeout=5000)
+                    self.assertNotIn("example.com", state["security"]["network"]["allow"])
+
+                    page.locator(".settings-seg button", has_text="Deny").click()
+                    form.locator("input").fill("ads.example")
+                    form.locator("button", has_text="Deny pattern").click()
+                    page.locator(
+                        ".settings-pattern.deny", has_text="ads.example"
+                    ).wait_for(timeout=5000)
+                    self.assertIn("ads.example", state["security"]["network"]["deny"])
+
+                    # Trusted local requires confirmation, then Safe mode restores.
+                    page.locator("button", has_text="Enable trusted local").click()
+                    page.locator(".settings-confirm").wait_for(timeout=5000)
+                    page.locator("button", has_text="Confirm trusted local").click()
+                    page.locator(
+                        ".settings-card-head .settings-chip", has_text="TRUSTED LOCAL"
+                    ).wait_for(timeout=5000)
+                    self.assertEqual(state["security"]["network"]["mode"], "open")
+                    self.assertEqual(state["security"]["sandbox"]["mode"], "host")
+                    page.locator("button", has_text="Use safe mode").click()
+                    page.locator(
+                        ".settings-card-head .settings-chip", has_text="SAFE MODE"
+                    ).wait_for(timeout=5000)
+                    self.assertEqual(state["security"]["network"]["mode"], "allowlist")
+                    self.assertEqual(state["security"]["sandbox"]["mode"], "auto")
+
+                    # Save and clear an API key without echoing it back.
+                    key_row = page.locator(
+                        ".settings-key-row", has_text="openai_api_key"
+                    )
+                    key_input = key_row.locator("input")
+                    key_input.fill("sk-test-ui-key")
+                    key_row.locator("button", has_text="Save").click()
+                    key_row.locator(".settings-key-badge.set").wait_for(timeout=5000)
+                    self.assertEqual(state["openai_api_key"], "sk-test-ui-key")
+                    self.assertEqual(key_input.input_value(), "")
+                    self.assertNotIn("sk-test-ui-key", page.locator("body").inner_text())
+                    key_row.locator("button", has_text="Clear").click()
+                    key_row.locator(".settings-key-badge.set").wait_for(
+                        state="detached", timeout=5000
+                    )
+                    self.assertEqual(state["openai_api_key"], "")
+
+                    # Quick settings open the existing modals.
+                    page.locator(
+                        ".settings-quick-card button", has_text="Provider & model"
+                    ).click()
+                    page.wait_for_selector(".provider-panel", timeout=5000)
+                    page.keyboard.press("Escape")
+                    page.wait_for_selector(".provider-panel", state="detached", timeout=5000)
+                    page.locator(
+                        ".settings-quick-card button", has_text="Voice settings"
+                    ).click()
+                    page.wait_for_selector(".voice-panel", timeout=5000)
+                    page.locator(".voice-panel button[aria-label='Close']").click()
+                    page.wait_for_selector(".voice-panel", state="detached", timeout=5000)
                     self.assertEqual(errors, [])
                 finally:
                     browser.close()

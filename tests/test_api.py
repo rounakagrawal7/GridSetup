@@ -814,6 +814,27 @@ class APITestCase(unittest.TestCase):
         )
         self.assertEqual(unknown.status_code, 400)
 
+    def test_apikeys_endpoint_lists_status_without_secrets(self):
+        with mock.patch.object(
+            grid_agent,
+            "load_config",
+            return_value={
+                "shodan_api_key": "super-secret-shodan",
+                "openai_api_key": "",
+            },
+        ):
+            response = requests.get(
+                f"{self.base}/apikeys", headers=self.headers, timeout=5
+            )
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["ok"])
+        rows = {row["key"]: row for row in payload["keys"]}
+        self.assertTrue(rows["shodan_api_key"]["set"])
+        self.assertFalse(rows["openai_api_key"]["set"])
+        self.assertIn("description", rows["openrouter_api_key"])
+        self.assertNotIn("super-secret-shodan", response.text)
+
     def test_local_command_rejects_unknown_and_plain_text(self):
         unknown = requests.post(
             f"{self.base}/command",
@@ -930,6 +951,7 @@ class APITestCase(unittest.TestCase):
         )
         recaller = mock.Mock()
         recaller.profile_entries.return_value = []
+        recaller.remember.return_value = "Saved to your profile: Raxaul airport 2029"
         config = {"memory": {"semantic": {"provider": "hash", "enabled": True}}}
         try:
             with mock.patch.object(Tools, "db", db), \
@@ -966,6 +988,24 @@ class APITestCase(unittest.TestCase):
                 self.assertEqual(forgotten.status_code, 200)
                 self.assertEqual(db.memory_counts()["atoms"], 0)
                 self.assertEqual(db.memory_counts()["tombstones"], 1)
+
+                added = requests.post(
+                    f"{self.base}/memory/add",
+                    json={"text": "Prefers concise answers"},
+                    headers=self.headers,
+                    timeout=5,
+                )
+                self.assertEqual(added.status_code, 200)
+                self.assertTrue(added.json()["ok"])
+                self.assertEqual(added.json()["layer"], "profile")
+                recaller.remember.assert_called_with("Prefers concise answers")
+                missing = requests.post(
+                    f"{self.base}/memory/add",
+                    json={"text": "   "},
+                    headers=self.headers,
+                    timeout=5,
+                )
+                self.assertEqual(missing.status_code, 400)
         finally:
             db.close()
 
@@ -998,6 +1038,50 @@ class APITestCase(unittest.TestCase):
         self.assertEqual(payload["sandbox"]["mode"], "host")
         save.assert_called_once()
         self.assertEqual(save.call_args.args[0]["security"]["network"]["mode"], "open")
+
+    def test_security_network_allow_deny_remove(self):
+        state = {"security": {}}
+
+        def save(update):
+            state.update(update)
+
+        with mock.patch.object(
+            grid_agent, "load_config", side_effect=lambda: dict(state)
+        ), mock.patch.object(grid_agent, "save_config", side_effect=save):
+            allowed = requests.post(
+                f"{self.base}/security/network",
+                json={"action": "allow", "value": "example.com"},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(allowed.status_code, 200)
+            self.assertIn("example.com", allowed.json()["network"]["allow"])
+
+            denied = requests.post(
+                f"{self.base}/security/network",
+                json={"action": "deny", "value": "*.ads.example"},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(denied.status_code, 200)
+            self.assertIn("*.ads.example", denied.json()["network"]["deny"])
+
+            removed = requests.post(
+                f"{self.base}/security/network",
+                json={"action": "remove", "value": "example.com"},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(removed.status_code, 200)
+            self.assertNotIn("example.com", removed.json()["network"]["allow"])
+
+            bad = requests.post(
+                f"{self.base}/security/network",
+                json={"action": "nope", "value": "example.com"},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(bad.status_code, 400)
 
     def test_security_command(self):
         with mock.patch.object(
