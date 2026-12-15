@@ -23,17 +23,13 @@ class ConsistencyTests(unittest.TestCase):
 
     def test_readme_counts(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("89-tool reconnaissance stack", readme)
-        self.assertIn("89-tool registry", readme)
-        self.assertIn("89 tools", readme)
+        self.assertIn("89 tools in a default checkout", readme)
+        self.assertIn("89 tools across 16 capability groups", readme)
         self.assertIn("16 capability groups", readme)
-        self.assertNotIn("88-tool reconnaissance stack", readme)
-        self.assertNotIn("88-tool registry", readme)
-        self.assertNotIn("87-tool reconnaissance stack", readme)
-        self.assertNotIn("87-tool registry", readme)
-        self.assertNotIn("86-tool reconnaissance stack", readme)
-        self.assertNotIn("86-tool registry", readme)
-        self.assertNotIn("82-tool reconnaissance stack", readme)
+        self.assertNotIn("88 tools", readme)
+        self.assertNotIn("87 tools", readme)
+        self.assertNotIn("86 tools", readme)
+        self.assertNotIn("82 tools", readme)
         self.assertNotIn("80+ built-in tools", readme)
         self.assertNotIn("70+ built-in tools", readme)
 
