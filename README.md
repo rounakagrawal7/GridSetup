@@ -88,7 +88,7 @@ What makes GRID different from a general chat wrapper:
 
 - **Persistent Life loop** — start with an optional focus, pause/resume, stop; live activity feed, status, goals and diary.
 - **Four first-class clients + classic CLI** — TUI, Compose Desktop, Android and a React/Vite Web Command Deck served same-origin by the host.
-- **Animated Web avatar** — rigged 3D character with six state animations (`Idle`, `Thinking`, `Tool`, `Approval`, `Speaking`, `Error`), Meshopt-compressed to 0.85 MB and lazy-loaded.
+- **Animated Web avatar** — rigged 3D character with six looping state animations (`Idle`, `Thinking`, `Tool`, `Approval`, `Speaking`, `Error`) generated with local Kimodo text-to-motion and retargeted to the 23-bone GRID rig, Meshopt-compressed to ~0.92 MB and lazy-loaded.
 - **Provider and model routing everywhere** — provider status, base URL, cloud API key entry, model search and one-click switching, including a dedicated provider modal in the web app.
 - **Workspace Canvas** — a pannable, zoomable, host-persisted spatial board in the Web Command Deck: sticky notes plus pinned threads, current-session artifacts, REA reports, DNA generations, subagent runs and memory refs, with drag-to-move, color cycling, inline editing, Fit/Reset views and keyboard delete.
 - **Attachments and media in web chat** — attach up to 5 files at once via picker, drag-and-drop or paste: text/code files are inlined, while images, video, audio and documents upload to `refs/uploads/` on the host and are referenced by path for GRID's analysis tools. User bubbles show attachment chips.
@@ -324,7 +324,7 @@ Open **http://127.0.0.1:8771/**.
 
 **What is inside**
 
-- **Animated 3D avatar** — rigged 23-bone character, 116 skinned meshes, six looping state clips (`Idle`, `Thinking`, `Tool`, `Approval`, `Speaking`, `Error`), Meshopt-compressed to ~0.85 MB. The deck shows a half-body hero; **Fullscreen Core** (`F`, **Core**, or click the avatar) shows the full body on a reactor dais with live telemetry and an integrated chat console. The plasma orb remains for login/fallback.
+- **Animated 3D avatar** — rigged 23-bone character, 116 skinned meshes, six looping state clips (`Idle`, `Thinking`, `Tool`, `Approval`, `Speaking`, `Error`) generated with local Kimodo text-to-motion, retargeted to the GRID rig and loop-blended, Meshopt-compressed to ~0.92 MB. The deck shows a half-body hero; **Fullscreen Core** (`F`, **Core**, or click the avatar) shows the full body on a reactor dais with live telemetry and an integrated chat console. The plasma orb remains for login/fallback.
 - **Animation preview** — click the **Play** icon in the deck or **Preview anim** in fullscreen to cycle live → Idle → Thinking → Tool → Approval → Speaking → Error without sending a prompt.
 - **Streaming chat** — Markdown, threads/replay, approval cards, `grid.ui` cards, artifacts, tool dock with quick runner, slash command palette, stop-run, token/latency chips.
 - **Model & provider routing** — the sidebar **Provider // Switch** button and clickable deck brain chip open the **Model & provider** modal:

@@ -2,6 +2,19 @@
 
 ## v3.2 - authorized reverse-engineering (in progress)
 
+- Kimodo avatar animation upgrade: regenerated all six looping avatar clips
+  with NVIDIA Kimodo text-to-motion (SOMA RP v1.1 motion GGUF through the
+  CPU `kimodo.cpp` backend with the Q4_K_M Llama-3 LLM2Vec text encoder) and
+  retargeted the 30-joint SOMA motions onto the 23-bone `GRID_Rig` in Blender
+  using world-space delta retargeting, hanging-hair counter-rotation,
+  procedural hair sway and tail crossfade loop closes. New loop lengths:
+  Idle 4.0s, Thinking 3.2s, Tool 2.8s, Approval 2.2s, Speaking 3.2s, Error
+  2.5s. Re-exported all 116 skinned meshes and six actions and re-compressed
+  `web/public/models/grid_avatar.glb` from 3.9 MB to 0.92 MB with
+  glTF-Transform (Meshopt, keeping 20 separate materials and zero embedded
+  textures so the web CSP needs no `blob:` exception); verified the new clips
+  in the deck and fullscreen Core previews.
+
 - Web Workspace Canvas, attachments/media and microphone/STT dictation:
   - Added the **Canvas** workspace (`web/src/components/CanvasWorkspace.tsx`):
     pannable/zoomable/fittable board persisted to `run/canvas.json` through
