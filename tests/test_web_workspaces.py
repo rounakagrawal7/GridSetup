@@ -1,6 +1,9 @@
+import base64
 import hashlib
+import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -55,6 +58,7 @@ def start_server(tmp_root: Path, dna_store: DnaStore) -> GridAPIServer:
         FakeOrchestrator(),
         config={
             "permissions": {"mode": "read_only"},
+            "api": {"canvas_file": str(tmp_root / "canvas.json")},
             "web": {"dist_dir": str(WEB_DIST), "session_ttl_seconds": 600},
             "dna": {
                 "token_file": str(tmp_root / "dna_token"),
@@ -528,6 +532,470 @@ class WebWorkspaceBrowserTests(unittest.TestCase):
                     page.wait_for_selector(".voice-panel", timeout=5000)
                     page.locator(".voice-panel button[aria-label='Close']").click()
                     page.wait_for_selector(".voice-panel", state="detached", timeout=5000)
+                    self.assertEqual(errors, [])
+                finally:
+                    browser.close()
+        finally:
+            server.stop()
+            tmp.cleanup()
+
+    def test_canvas_workspace_notes_pins_drag_and_persistence(self):
+        sync_playwright, executable = self._require_browser()
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        dna_store = DnaStore(root / "dna")
+        server = start_server(root, dna_store)
+        server.threads.put(
+            "thr-canvas-1",
+            [
+                {"role": "user", "content": "Recon Raxaul"},
+                {"role": "assistant", "content": "Recon complete."},
+            ],
+        )
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(
+                    executable_path=executable,
+                    headless=True,
+                    args=["--use-gl=angle", "--enable-webgl", "--ignore-gpu-blocklist"],
+                )
+                try:
+                    page = browser.new_context(
+                        viewport={"width": 1440, "height": 920}
+                    ).new_page()
+                    errors: list[str] = []
+                    page.on("pageerror", lambda exc: errors.append(str(exc)))
+                    page.on(
+                        "console",
+                        lambda msg: errors.append(msg.text)
+                        if msg.type == "error" and "401" not in msg.text
+                        else None,
+                    )
+                    self._login(page, server)
+                    page.fill(".composer-input", "/canvas")
+                    page.locator(".composer-input").press("Enter")
+                    page.wait_for_selector(".canvas-workspace", timeout=5000)
+                    page.wait_for_selector(".canvas-empty", timeout=5000)
+
+                    # Add and edit a note.
+                    page.locator("button", has_text="Add first note").click()
+                    note = page.locator(".canvas-node.node-note")
+                    note.locator("input.text-input").fill("Mission plan")
+                    note.locator("textarea").fill("Recon the perimeter")
+                    note.locator("button", has_text="Save note").click()
+                    page.locator(
+                        ".canvas-node.node-note", has_text="Recon the perimeter"
+                    ).wait_for(timeout=5000)
+                    canvas_file = root / "canvas.json"
+                    for _ in range(50):
+                        if canvas_file.exists():
+                            break
+                        time.sleep(0.1)
+                    self.assertTrue(canvas_file.exists())
+
+                    # Drag the note; position persists to the host canvas file.
+                    box_before = page.locator(".canvas-node.node-note").bounding_box()
+                    self.assertIsNotNone(box_before)
+                    page.mouse.move(
+                        box_before["x"] + 46, box_before["y"] + 13
+                    )
+                    page.mouse.down()
+                    page.mouse.move(
+                        box_before["x"] + 150,
+                        box_before["y"] + 75,
+                        steps=6,
+                    )
+                    page.mouse.up()
+                    page.wait_for_timeout(800)
+                    box_after = page.locator(".canvas-node.node-note").bounding_box()
+                    self.assertGreater(box_after["x"], box_before["x"] + 50)
+                    saved = json.loads(canvas_file.read_text(encoding="utf-8"))
+                    self.assertGreater(saved["nodes"][0]["x"], 50)
+
+                    # Pin a host thread from the palette.
+                    page.locator("button", has_text="Pin from host").click()
+                    page.wait_for_selector(".canvas-palette", timeout=5000)
+                    page.locator(
+                        ".canvas-pin-row", has_text="Recon Raxaul"
+                    ).wait_for(timeout=5000)
+                    page.locator(
+                        ".canvas-pin-row", has_text="Recon Raxaul"
+                    ).click()
+                    page.locator(
+                        ".canvas-node.node-thread", has_text="Recon Raxaul"
+                    ).wait_for(timeout=5000)
+                    self.assertEqual(page.locator(".canvas-node").count(), 2)
+                    self.assertIn(
+                        "FOCUS",
+                        page.locator(
+                            ".canvas-pin-row", has_text="Recon Raxaul"
+                        ).inner_text(),
+                    )
+                    page.locator("button[aria-label='Close pin panel']").click()
+                    page.wait_for_timeout(800)
+                    saved = json.loads(canvas_file.read_text(encoding="utf-8"))
+                    self.assertEqual(len(saved["nodes"]), 2)
+                    self.assertEqual(saved["nodes"][1]["type"], "thread")
+                    self.assertEqual(saved["nodes"][1]["ref"], "thr-canvas-1")
+
+                    # Reload keeps canvas workspace and host-persisted nodes.
+                    page.reload(wait_until="networkidle")
+                    page.wait_for_selector(".canvas-workspace", timeout=15000)
+                    page.locator(
+                        ".canvas-node.node-note", has_text="Recon the perimeter"
+                    ).wait_for(timeout=8000)
+                    self.assertEqual(page.locator(".canvas-node").count(), 2)
+
+                    # Delete the selected thread card with keyboard and verify host save.
+                    page.locator(".canvas-node.node-thread").click(
+                        position={"x": 130, "y": 54}
+                    )
+                    page.keyboard.press("Delete")
+                    page.wait_for_timeout(800)
+                    self.assertEqual(page.locator(".canvas-node").count(), 1)
+                    saved = json.loads(canvas_file.read_text(encoding="utf-8"))
+                    self.assertEqual(len(saved["nodes"]), 1)
+                    self.assertEqual(saved["nodes"][0]["type"], "note")
+                    self.assertEqual(saved["nodes"][0]["text"], "Recon the perimeter")
+                    self.assertEqual(errors, [])
+                finally:
+                    browser.close()
+        finally:
+            server.stop()
+            tmp.cleanup()
+
+    def test_attachments_text_image_upload_and_wire_prompt(self):
+        sync_playwright, executable = self._require_browser()
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        dna_store = DnaStore(root / "dna")
+        server = start_server(root, dna_store)
+        png_bytes = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        )
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(
+                    executable_path=executable,
+                    headless=True,
+                    args=["--use-gl=angle", "--enable-webgl", "--ignore-gpu-blocklist"],
+                )
+                try:
+                    page = browser.new_context(
+                        viewport={"width": 1440, "height": 920}
+                    ).new_page()
+                    errors: list[str] = []
+                    captured: list[dict] = []
+                    page.on("pageerror", lambda exc: errors.append(str(exc)))
+                    page.on(
+                        "console",
+                        lambda msg: errors.append(msg.text)
+                        if msg.type == "error" and "401" not in msg.text
+                        else None,
+                    )
+                    events = [
+                        {"type": "RUN_STARTED", "threadId": "thr-attach", "runId": "run-attach"},
+                        {"type": "TEXT_MESSAGE_START", "messageId": "m1", "role": "assistant"},
+                        {"type": "TEXT_MESSAGE_CONTENT", "messageId": "m1", "delta": "Attachments received."},
+                        {"type": "TEXT_MESSAGE_END", "messageId": "m1"},
+                        {"type": "RUN_FINISHED", "threadId": "thr-attach", "runId": "run-attach"},
+                    ]
+                    sse = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
+
+                    def agent_route(route):
+                        captured.append(route.request.post_data_json or {})
+                        route.fulfill(
+                            status=200,
+                            headers={"Content-Type": "text/event-stream"},
+                            body=sse,
+                        )
+
+                    page.route("**/api/v1/agent", agent_route)
+                    self._login(page, server)
+
+                    file_input = page.locator(".composer-area input[type=file]")
+                    file_input.set_input_files(
+                        {
+                            "name": "notes.txt",
+                            "mimeType": "text/plain",
+                            "buffer": b"alpha beta gamma",
+                        }
+                    )
+                    page.locator(".composer-attachment", has_text="notes.txt").wait_for(
+                        timeout=5000
+                    )
+                    file_input.set_input_files(
+                        {
+                            "name": "diagram.png",
+                            "mimeType": "image/png",
+                            "buffer": png_bytes,
+                        }
+                    )
+                    page.locator(".composer-attachment", has_text="diagram.png").wait_for(
+                        timeout=8000
+                    )
+                    self.assertEqual(page.locator(".composer-attachment-thumb").count(), 1)
+                    uploads = list((root / "uploads").glob("*diagram.png"))
+                    self.assertEqual(len(uploads), 1)
+                    self.assertEqual(uploads[0].read_bytes(), png_bytes)
+                    uploaded_path = str(uploads[0].resolve())
+
+                    page.fill(".composer-input", "Describe both attachments")
+                    page.locator(".composer-input").press("Enter")
+                    page.locator(".user-bubble", has_text="Describe both attachments").wait_for(
+                        timeout=8000
+                    )
+                    self.assertEqual(page.locator(".user-attachment-chip").count(), 2)
+                    self.assertEqual(page.locator(".composer-attachment").count(), 0)
+                    wire = captured[-1]["messages"][0]["content"]
+                    self.assertIn("[Attached file: notes.txt]", wire)
+                    self.assertIn("alpha beta gamma", wire)
+                    self.assertIn(f"[Attached image: {uploaded_path}]", wire)
+                    self.assertIn("Use analyze_image on the attached path if needed.", wire)
+                    self.assertIn("Describe both attachments", wire)
+                    page.locator(".briefing-card", has_text="Attachments received.").wait_for(
+                        timeout=8000
+                    )
+
+                    # Attachment-only send uses a default prompt; remove flow works.
+                    file_input.set_input_files(
+                        {
+                            "name": "remove-me.txt",
+                            "mimeType": "text/plain",
+                            "buffer": b"temporary",
+                        }
+                    )
+                    page.locator(
+                        ".composer-attachment", has_text="remove-me.txt"
+                    ).wait_for(timeout=5000)
+                    page.locator(
+                        "button[aria-label='Remove remove-me.txt']"
+                    ).click()
+                    page.locator(
+                        ".composer-attachment", has_text="remove-me.txt"
+                    ).wait_for(state="detached", timeout=5000)
+                    file_input.set_input_files(
+                        {
+                            "name": "quick.md",
+                            "mimeType": "text/markdown",
+                            "buffer": b"quick facts",
+                        }
+                    )
+                    page.locator(".composer-attachment", has_text="quick.md").wait_for(
+                        timeout=5000
+                    )
+                    page.locator(".send-btn").click()
+                    page.locator(
+                        ".user-bubble", has_text="Summarize the attached file."
+                    ).wait_for(timeout=8000)
+                    wire = captured[-1]["messages"][0]["content"]
+                    self.assertIn("[Attached file: quick.md]", wire)
+                    self.assertIn("quick facts", wire)
+                    self.assertIn("Summarize the attached file.", wire)
+                    self.assertEqual(errors, [])
+                finally:
+                    browser.close()
+        finally:
+            server.stop()
+            tmp.cleanup()
+
+    def test_voice_dictation_browser_and_host_fallback(self):
+        sync_playwright, executable = self._require_browser()
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        dna_store = DnaStore(root / "dna")
+        server = start_server(root, dna_store)
+        try:
+            with sync_playwright() as playwright:
+                # Path 1: browser SpeechRecognition (no host STT installed).
+                browser = playwright.chromium.launch(
+                    executable_path=executable,
+                    headless=True,
+                    args=["--use-gl=angle", "--enable-webgl", "--ignore-gpu-blocklist"],
+                )
+                try:
+                    page = browser.new_context(
+                        viewport={"width": 1440, "height": 920}
+                    ).new_page()
+                    errors: list[str] = []
+                    page.on("pageerror", lambda exc: errors.append(str(exc)))
+                    page.on(
+                        "console",
+                        lambda msg: errors.append(msg.text)
+                        if msg.type == "error" and "401" not in msg.text
+                        else None,
+                    )
+                    page.add_init_script(
+                        """
+                        (() => {
+                          class FakeSpeechRecognition {
+                            constructor() {
+                              this.continuous = false;
+                              this.interimResults = false;
+                              this.lang = "";
+                              this.onresult = null;
+                              this.onerror = null;
+                              this.onend = null;
+                            }
+                            start() {
+                              setTimeout(() => {
+                                if (this.onresult) {
+                                  const alt = { transcript: "hello from browser mic", confidence: 0.9 };
+                                  const result = { isFinal: true, length: 1, 0: alt };
+                                  this.onresult({ resultIndex: 0, results: [result] });
+                                }
+                                if (this.onend) this.onend();
+                              }, 80);
+                            }
+                            stop() { if (this.onend) this.onend(); }
+                            abort() {}
+                          }
+                          window.SpeechRecognition = FakeSpeechRecognition;
+                          window.webkitSpeechRecognition = FakeSpeechRecognition;
+                        })();
+                        """
+                    )
+                    self._login(page, server)
+                    page.locator(".composer-mic-btn").click()
+                    page.wait_for_selector(".dictation-bar", timeout=5000)
+                    for _ in range(40):
+                        if "hello from browser mic" in page.locator(".composer-input").input_value():
+                            break
+                        time.sleep(0.1)
+                    self.assertIn(
+                        "hello from browser mic",
+                        page.locator(".composer-input").input_value(),
+                    )
+                    page.wait_for_timeout(250)
+                    self.assertEqual(page.locator(".dictation-bar").count(), 0)
+                    self.assertEqual(errors, [])
+                finally:
+                    browser.close()
+
+                # Path 2: host STT recording fallback when browser recognition is absent.
+                browser = playwright.chromium.launch(
+                    executable_path=executable,
+                    headless=True,
+                    args=["--use-gl=angle", "--enable-webgl", "--ignore-gpu-blocklist"],
+                )
+                try:
+                    page = browser.new_context(
+                        viewport={"width": 1440, "height": 920}
+                    ).new_page()
+                    errors = []
+                    transcript_requests: list[dict] = []
+                    page.on("pageerror", lambda exc: errors.append(str(exc)))
+                    page.on(
+                        "console",
+                        lambda msg: errors.append(msg.text)
+                        if msg.type == "error" and "401" not in msg.text
+                        else None,
+                    )
+                    page.add_init_script(
+                        """
+                        (() => {
+                          try {
+                            Object.defineProperty(window, "SpeechRecognition", { value: undefined, configurable: true });
+                            Object.defineProperty(window, "webkitSpeechRecognition", { value: undefined, configurable: true });
+                          } catch (_) {
+                            window.SpeechRecognition = undefined;
+                            window.webkitSpeechRecognition = undefined;
+                          }
+                          Object.defineProperty(navigator, "mediaDevices", {
+                            value: {
+                              getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }),
+                            },
+                            configurable: true,
+                          });
+                          class FakeMediaRecorder {
+                            constructor(stream, options) {
+                              this.stream = stream;
+                              this.mimeType = (options && options.mimeType) || "audio/webm";
+                              this.state = "inactive";
+                              this.ondataavailable = null;
+                              this.onstop = null;
+                              this.onerror = null;
+                            }
+                            static isTypeSupported() { return true; }
+                            start() { this.state = "recording"; }
+                            stop() {
+                              this.state = "inactive";
+                              if (this.ondataavailable) {
+                                this.ondataavailable({ data: new Blob(["fake-audio-bytes"], { type: this.mimeType }) });
+                              }
+                              if (this.onstop) this.onstop();
+                            }
+                          }
+                          window.MediaRecorder = FakeMediaRecorder;
+                        })();
+                        """
+                    )
+
+                    def stt_status_route(route):
+                        route.fulfill(
+                            status=200,
+                            content_type="application/json",
+                            body=json.dumps(
+                                {
+                                    "ok": True,
+                                    "enabled": True,
+                                    "engine": "auto",
+                                    "available": True,
+                                    "backend": "faster_whisper",
+                                    "model": "base",
+                                    "language": "",
+                                    "install_hint": "",
+                                }
+                            ),
+                        )
+
+                    def stt_transcribe_route(route):
+                        transcript_requests.append(route.request.post_data_json or {})
+                        route.fulfill(
+                            status=200,
+                            content_type="application/json",
+                            body=json.dumps(
+                                {
+                                    "ok": True,
+                                    "text": "host transcribed words",
+                                    "backend": "faster_whisper",
+                                    "model": "base",
+                                    "language": "en",
+                                }
+                            ),
+                        )
+
+                    page.route("**/api/v1/stt/status", stt_status_route)
+                    page.route("**/api/v1/stt/transcribe", stt_transcribe_route)
+                    self._login(page, server)
+                    for _ in range(40):
+                        title = page.locator(".composer-mic-btn").get_attribute("title") or ""
+                        if "Host Whisper" in title:
+                            break
+                        time.sleep(0.1)
+                    self.assertIn(
+                        "Host Whisper",
+                        page.locator(".composer-mic-btn").get_attribute("title") or "",
+                    )
+                    page.locator(".composer-mic-btn").click()
+                    page.locator(".dictation-bar", has_text="Listening").wait_for(
+                        timeout=5000
+                    )
+                    page.locator(".composer-mic-btn.recording").wait_for(timeout=5000)
+                    page.locator(".composer-mic-btn").click()
+                    for _ in range(50):
+                        if "host transcribed words" in page.locator(".composer-input").input_value():
+                            break
+                        time.sleep(0.1)
+                    self.assertIn(
+                        "host transcribed words",
+                        page.locator(".composer-input").input_value(),
+                    )
+                    self.assertEqual(len(transcript_requests), 1)
+                    self.assertTrue(transcript_requests[0].get("audio_base64"))
+                    self.assertEqual(
+                        transcript_requests[0].get("mime"), "audio/webm;codecs=opus"
+                    )
                     self.assertEqual(errors, [])
                 finally:
                     browser.close()

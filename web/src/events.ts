@@ -10,6 +10,7 @@ import type {
   ThreadDetail,
   ToolItem,
   UiItem,
+  UserAttachment,
   UserItem,
 } from "./types";
 
@@ -38,7 +39,7 @@ export function emptySession(): SessionState {
 export type SessionAction =
   | { type: "reset" }
   | { type: "load"; items: ChatItem[] }
-  | { type: "start_run"; text: string }
+  | { type: "start_run"; text: string; attachments?: UserAttachment[] }
   | { type: "event"; event: GridEvent }
   | { type: "approval_resolved"; approvalId: string; decision: string }
   | { type: "note"; text: string; tone?: NoteItem["tone"] }
@@ -193,6 +194,7 @@ export function sessionReducer(
         kind: "user",
         id: uid("user"),
         text: action.text,
+        attachments: action.attachments?.length ? action.attachments : undefined,
         at: Date.now(),
       };
       const activityId = uid("act");

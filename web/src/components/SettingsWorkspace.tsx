@@ -33,6 +33,7 @@ import type {
   ModelInfo,
   ProviderInfo,
   SecurityStatus,
+  SttStatus,
 } from "../types";
 
 function providerLabel(providerId: string): string {
@@ -47,6 +48,8 @@ export function SettingsWorkspace({
   modelInfo,
   providerInfo,
   speech,
+  sttStatus,
+  browserDictation,
   onOpenProvider,
   onOpenVoice,
   onAuthLost,
@@ -55,6 +58,8 @@ export function SettingsWorkspace({
   modelInfo: ModelInfo | null;
   providerInfo: ProviderInfo | null;
   speech: SpeechController;
+  sttStatus?: SttStatus | null;
+  browserDictation?: boolean;
   onOpenProvider: () => void;
   onOpenVoice: () => void;
   onAuthLost: () => void;
@@ -389,6 +394,14 @@ export function SettingsWorkspace({
           <span className="settings-quick-sub mono">
             auto-speak {speech.settings.autoSpeak ? "on" : "off"} · gender{" "}
             {speech.settings.gender}
+          </span>
+          <span className="settings-quick-sub mono">
+            dictation:{" "}
+            {sttStatus?.available
+              ? `host ${sttStatus.backend || "stt"} (${sttStatus.model || "base"})`
+              : browserDictation
+                ? "browser speech recognition"
+                : "not available"}
           </span>
           <button type="button" className="ghost-btn small" onClick={onOpenVoice}>
             <Volume2 size={13} /> Voice settings

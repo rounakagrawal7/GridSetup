@@ -97,6 +97,15 @@ function UserBubble({ item }: { item: UserItem }) {
           <span>YOU</span>
           <span>{formatTime(item.at)}</span>
         </div>
+        {item.attachments?.length ? (
+          <div className="user-attachments">
+            {item.attachments.map((attachment, index) => (
+              <span key={`${attachment.name}-${index}`} className="user-attachment-chip">
+                <FileText size={11} /> {attachment.name}
+              </span>
+            ))}
+          </div>
+        ) : null}
         <div className="user-text">{item.text}</div>
       </div>
     </div>

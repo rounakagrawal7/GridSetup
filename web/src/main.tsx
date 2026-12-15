@@ -14,6 +14,7 @@ import "./avatar.css";
 import "./workspaces.css";
 import "./provider.css";
 import "./settings-memory.css";
+import "./canvas-media.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

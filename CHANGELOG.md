@@ -2,6 +2,31 @@
 
 ## v3.2 - authorized reverse-engineering (in progress)
 
+- Web Workspace Canvas, attachments/media and microphone/STT dictation:
+  - Added the **Canvas** workspace (`web/src/components/CanvasWorkspace.tsx`):
+    pannable/zoomable/fittable board persisted to `run/canvas.json` through
+    `GET/POST /api/v1/canvas`; draggable colored cards; sticky notes with inline
+    editing; color cycling; save-state indicator; clear-with-confirm and
+    keyboard delete; **Pin from host** panel for threads (Open thread action),
+    current-session artifacts, REA reports, DNA generations, subagent runs and
+    memory refs; `/canvas` shortcut and topbar/sidebar nav entry.
+  - Added chat **attachments/media**: paperclip picker, drag-and-drop and
+    clipboard paste (up to 5 files); text/code inlined client-side, images,
+    video, audio and documents uploaded through `POST /api/v1/uploads` into
+    `refs/uploads/` with sanitized names and base64/15 MB limits; prompts point
+    GRID tools (`analyze_image`, `video_analyze`, `document_read`) at saved
+    paths; attachment chips on pending and sent messages.
+  - Added composer **microphone dictation / STT**: new `grid_core/stt.py` with
+    optional local `faster-whisper` or `whisper` CLI backends, `GET
+    /api/v1/stt/status` and `POST /api/v1/stt/transcribe` (temporary audio
+    deleted after transcription); web `useDictation` hook prefers local host
+    STT with MediaRecorder and falls back to Web Speech API browser dictation
+    with live interim text and inline errors; Settings shows dictation status;
+    `stt` config block added to `config.example.json`.
+  - Added API tests for canvas, uploads and STT, and Playwright tests for
+    canvas notes/pins/drag/persistence, attachments/wire prompts and both
+    browser and host dictation paths (503 tests total, 9 browser tests).
+
 - Web Memory browser + Settings workspaces: added two new persisted workspaces
   (also reachable with `/memory` and `/settings` from the chat composer) and
   expanded the topbar/sidebar workspace navigation. The Memory workspace shows

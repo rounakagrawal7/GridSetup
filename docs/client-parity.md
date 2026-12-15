@@ -7,7 +7,7 @@ GRID has four clients. They should not all become the same app.
 | Compose Desktop | Canonical desktop client | Full feature parity with the TUI |
 | Android | LAN companion | Chat, Life, DNA, approvals and notifications |
 | TUI | Reference implementation and fast testbed | Feature-complete terminal client |
-| Web Command Deck | Local browser client served by `grid_api.py` | Chat, tools, approvals, voice, Life, DNA, memory browser and settings shipped; workspace canvas and media next |
+| Web Command Deck | Local browser client served by `grid_api.py` | Chat, tools, approvals, voice/TTS + dictation/STT, Life, DNA, workspace canvas, attachments/media, memory browser and settings shipped |
 
 ## Rules
 
@@ -92,9 +92,12 @@ Android explicitly does **not** get:
 - Browser speech synthesis default + host `/voice` mode + gender/voice/rate settings
 - **Life workspace:** Start (optional focus) / Pause / Resume / Stop, 2.5s live activity feed, Status / Goals / Diary views, graceful host-unavailable state, `/life` slash shortcut
 - **DNA workspace:** room create / archive / restore / delete, archived filter, SSE live transcript with polling fallback, Send and Ask GRID, Record gap form, Level 2 Propose skill request, proposal cards with Approve / Reject / Request changes, expandable details (files, SKILL.md preview, test output, errors) and colored diffs, generations history, `/dna` slash shortcut
+- **Workspace Canvas:** host-persisted board (`run/canvas.json`) with pan/zoom/fit/reset, draggable colored cards, sticky notes with inline editing, pin-from-host panel (threads, current-session artifacts, REA reports, DNA generations, subagent runs, memory refs), autosave status, keyboard delete/clear confirmation; `/canvas` slash shortcut
+- **Attachments/media:** up to 5 files per message via picker, drag/drop or paste; text/code inlined client-side (60k cap), images/video/audio/documents uploaded to `refs/uploads/` (base64 JSON, sanitized names, 15 MB limit) and referenced by host path for analysis tools; attachment chips on pending and sent user bubbles
+- **Microphone/STT dictation:** composer mic button; prefers local host STT (`faster-whisper` or `whisper` CLI via `GET /api/v1/stt/status` + `POST /api/v1/stt/transcribe`) with MediaRecorder audio and temp-file cleanup, falling back to Web Speech API browser dictation with live interim text; inline status/error bar; Settings shows dictation availability
 - **Memory workspace:** Profile / Atoms / Scenarios / Refs / Tombstones tabs, stats, hybrid keyword + semantic search with scores and provenance, add profile fact, edit atom, forget with inline confirmation/tombstone, tombstone history
 - **Settings workspace:** Host / Brain / Voice quick cards, Safe/Trusted-local presets (trusted requires confirmation), effective sandbox/Docker status, network allow/deny rule editor with filter and remove, write-only API key status/save/clear, local data privacy summary; `/memory` and `/settings` slash shortcuts
-- Deliberate next web scope: full spatial Workspace Canvas, attachments/media and microphone/STT are next
+- Web next scope: advanced canvas interactions (connectors/grouping/export), native multimodal understanding, voice conversations, and continued polish
 
 ## Delivery order
 
@@ -108,9 +111,9 @@ Android explicitly does **not** get:
 8. ✅ Memory provenance, tombstones and hybrid semantic recall
 9. ✅ Subagents
 10. ✅ Browser automation
-11. ✅ Voice/TTS (local speech output; STT out of scope)
+11. ✅ Voice/TTS (local speech output) + web microphone dictation/STT (browser speech recognition or optional local Whisper on the host)
 12. ✅ Web Command Deck first slice (chat, tools, approvals, voice)
-13. Partly shipped: ✅ web Life, DNA, Memory + Settings; next: web Workspace Canvas + attachments/media, iOS, cloud backends
+13. ✅ Web Life, DNA, Workspace Canvas, attachments/media, microphone/STT, Memory + Settings; next: iOS, cloud backends, advanced web canvas/voice polish
 14. Last: standalone installer and auto-update
 15. Next: skill/plugin ecosystem and Discord
 

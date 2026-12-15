@@ -1,3 +1,4 @@
+import base64
 import json
 import socket
 import tempfile
@@ -50,6 +51,7 @@ class APITestCase(unittest.TestCase):
             self.orch,
             config={
                 "permissions": {"mode": "read_only"},
+                "api": {"canvas_file": str(self.root / "canvas.json")},
                 "dna": {
                     "token_file": str(self.root / "dna_token"),
                     "max_turns_per_room": 5,
@@ -1008,6 +1010,181 @@ class APITestCase(unittest.TestCase):
                 self.assertEqual(missing.status_code, 400)
         finally:
             db.close()
+
+    def test_canvas_roundtrip_and_sanitization(self):
+        empty = requests.get(
+            f"{self.base}/canvas", headers=self.headers, timeout=5
+        ).json()
+        self.assertTrue(empty["ok"])
+        self.assertEqual(empty["canvas"]["nodes"], [])
+
+        saved = requests.post(
+            f"{self.base}/canvas",
+            json={
+                "nodes": [
+                    {
+                        "id": "n1",
+                        "type": "note",
+                        "x": 12.5,
+                        "y": "bad",
+                        "title": "Plan",
+                        "text": "Canvas note body",
+                        "color": "amber",
+                        "extra": "dropped",
+                    },
+                    {
+                        "id": "n2",
+                        "type": "thread",
+                        "x": 320,
+                        "y": 80,
+                        "title": "Thread card",
+                        "ref": "thr-1",
+                        "meta": {"messages": 3},
+                    },
+                    {"id": "bad", "type": "unknown"},
+                ],
+                "viewport": {"x": 55, "y": 25, "zoom": 9},
+            },
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(saved.status_code, 200)
+        canvas = saved.json()["canvas"]
+        self.assertEqual(len(canvas["nodes"]), 2)
+        note = canvas["nodes"][0]
+        self.assertEqual(note["id"], "n1")
+        self.assertEqual(note["y"], 0.0)
+        self.assertEqual(note["color"], "amber")
+        self.assertNotIn("extra", note)
+        self.assertEqual(canvas["nodes"][1]["meta"]["messages"], 3)
+        self.assertEqual(canvas["viewport"]["zoom"], 2.5)
+        self.assertTrue((self.root / "canvas.json").is_file())
+
+        loaded = requests.get(
+            f"{self.base}/canvas", headers=self.headers, timeout=5
+        ).json()
+        self.assertEqual(len(loaded["canvas"]["nodes"]), 2)
+        self.assertEqual(loaded["canvas"]["nodes"][1]["ref"], "thr-1")
+        self.assertTrue(loaded["canvas"]["updated_at"])
+
+        too_many = requests.post(
+            f"{self.base}/canvas",
+            json={"nodes": [{"type": "note"} for _ in range(301)]},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(too_many.status_code, 400)
+
+    def test_uploads_sanitize_and_classify_files(self):
+        payload = b"\x89PNG\r\n\x1a\nfake-image-bytes"
+        response = requests.post(
+            f"{self.base}/uploads",
+            json={
+                "name": "../../my photo.png",
+                "mime": "image/png",
+                "data": base64.b64encode(payload).decode(),
+            },
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(response.status_code, 200)
+        info = response.json()["file"]
+        self.assertEqual(info["kind"], "image")
+        self.assertEqual(info["name"], "my photo.png")
+        self.assertIn("my_photo.png", info["stored_name"])
+        saved = Path(info["path"])
+        self.assertTrue(saved.is_file())
+        self.assertEqual(saved.read_bytes(), payload)
+        self.assertEqual(saved.parent.resolve(), (self.root / "uploads").resolve())
+
+        invalid = requests.post(
+            f"{self.base}/uploads",
+            json={"name": "x.txt", "data": "not-base64!!!"},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(invalid.status_code, 400)
+        missing = requests.post(
+            f"{self.base}/uploads",
+            json={"name": "x.txt"},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(missing.status_code, 400)
+
+    def test_stt_status_and_transcribe(self):
+        import grid_core.stt as stt
+
+        status = requests.get(
+            f"{self.base}/stt/status", headers=self.headers, timeout=5
+        ).json()
+        self.assertTrue(status["ok"])
+        self.assertIn("available", status)
+        self.assertIn("install_hint", status)
+
+        seen = {}
+
+        def fake_transcribe(path, config=None, language=None):
+            target = Path(path)
+            seen["path"] = target
+            seen["exists"] = target.exists()
+            seen["bytes"] = target.read_bytes()
+            seen["language"] = language
+            return {
+                "text": "hello from audio",
+                "backend": "faster_whisper",
+                "model": "base",
+                "language": "en",
+            }
+
+        with mock.patch.object(stt, "transcribe_audio", side_effect=fake_transcribe):
+            response = requests.post(
+                f"{self.base}/stt/transcribe",
+                json={
+                    "audio_base64": base64.b64encode(b"RIFF-fake-audio").decode(),
+                    "filename": "dictation.webm",
+                    "mime": "audio/webm",
+                    "language": "en",
+                },
+                headers=self.headers,
+                timeout=5,
+            )
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["text"], "hello from audio")
+        self.assertEqual(payload["backend"], "faster_whisper")
+        self.assertTrue(seen["exists"])
+        self.assertEqual(seen["bytes"], b"RIFF-fake-audio")
+        self.assertEqual(seen["language"], "en")
+        self.assertFalse(Path(seen["path"]).exists())
+
+        with mock.patch.object(
+            stt,
+            "transcribe_audio",
+            side_effect=stt.SttError("No local speech-to-text engine is installed."),
+        ):
+            unavailable = requests.post(
+                f"{self.base}/stt/transcribe",
+                json={"audio_base64": base64.b64encode(b"audio").decode()},
+                headers=self.headers,
+                timeout=5,
+            )
+        self.assertEqual(unavailable.status_code, 503)
+        bad = requests.post(
+            f"{self.base}/stt/transcribe",
+            json={"audio_base64": "not-base64!!!"},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(bad.status_code, 400)
+        empty = requests.post(
+            f"{self.base}/stt/transcribe",
+            json={},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(empty.status_code, 400)
 
     def test_security_status_is_exposed(self):
         response = requests.get(

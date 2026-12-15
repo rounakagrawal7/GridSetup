@@ -10,17 +10,26 @@ import {
   Activity,
   BrainCircuit,
   Database,
+  FileText,
+  Film,
   GitBranch,
+  Image as ImageIcon,
+  Layers,
   Maximize2,
   Menu,
   MessageSquare,
+  Mic,
+  Music,
   PanelLeftClose,
   PanelLeftOpen,
+  Paperclip,
   Play,
+  RefreshCw,
   Send,
   Settings,
   Square,
   Volume2,
+  X,
 } from "lucide-react";
 import {
   ApiError,
@@ -36,10 +45,12 @@ import {
   runCommand,
   setModel,
   streamAgent,
+  uploadAttachment,
   webLogin,
   webLogout,
 } from "./api";
 import { helpText, buildSlashPalette } from "./commands";
+import { useDictation } from "./dictation";
 import {
   deriveOrbState,
   emptySession,
@@ -49,17 +60,21 @@ import {
 } from "./events";
 import { useSpeech } from "./speech";
 import type {
+  AttachmentKind,
   GridEvent,
   HealthInfo,
   ModelInfo,
   OrbState,
+  PendingAttachment,
   ProviderInfo,
   ThreadSummary,
   ToolInfo,
+  UserAttachment,
   Workspace,
 } from "./types";
 import { ChatStream } from "./components/ChatStream";
 import { AmbientBackground } from "./components/AmbientBackground";
+import { CanvasWorkspace } from "./components/CanvasWorkspace";
 import { CoreFocus } from "./components/CoreFocus";
 import { DnaWorkspace } from "./components/DnaWorkspace";
 import { LifeWorkspace } from "./components/LifeWorkspace";
@@ -127,6 +142,7 @@ function readStoredWorkspace(): Workspace {
     if (
       value === "life" ||
       value === "dna" ||
+      value === "canvas" ||
       value === "memory" ||
       value === "settings" ||
       value === "chat"
@@ -137,6 +153,89 @@ function readStoredWorkspace(): Workspace {
     // ignore storage failures
   }
   return "chat";
+}
+
+const TEXT_EXTENSIONS = new Set([
+  "txt", "md", "markdown", "json", "csv", "tsv", "log", "py", "js", "jsx",
+  "ts", "tsx", "css", "html", "htm", "xml", "yaml", "yml", "toml", "ini",
+  "cfg", "sh", "ps1", "bat", "sql", "c", "cpp", "h", "java", "kt", "go",
+  "rs", "rb", "php", "env", "gitignore",
+]);
+
+function isTextFile(file: File): boolean {
+  if (file.type.startsWith("text/")) return true;
+  if (
+    ["application/json", "application/xml", "application/javascript", "application/x-yaml"].includes(
+      file.type,
+    )
+  ) {
+    return true;
+  }
+  const ext = file.name.toLowerCase().split(".").pop() || "";
+  return TEXT_EXTENSIONS.has(ext);
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("Could not read file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function formatBytes(size: number): string {
+  if (!Number.isFinite(size) || size <= 0) return "";
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(0)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function attachmentIcon(kind: AttachmentKind) {
+  if (kind === "image") return <ImageIcon size={14} />;
+  if (kind === "video") return <Film size={14} />;
+  if (kind === "audio") return <Music size={14} />;
+  return <FileText size={14} />;
+}
+
+function defaultAttachmentPrompt(attachments: PendingAttachment[]): string {
+  if (attachments.some((item) => item.kind === "image")) {
+    return "Analyze the attached image.";
+  }
+  if (attachments.some((item) => item.kind === "video")) {
+    return "Analyze the attached video.";
+  }
+  if (attachments.some((item) => item.kind === "text")) {
+    return "Summarize the attached file.";
+  }
+  if (attachments.some((item) => item.kind === "document")) {
+    return "Read and summarize the attached document.";
+  }
+  return "Inspect the attached files.";
+}
+
+function buildWirePrompt(text: string, attachments: PendingAttachment[]): string {
+  const base = text.trim() || defaultAttachmentPrompt(attachments);
+  if (!attachments.length) return base;
+  const blocks = attachments.map((item) => {
+    if (item.kind === "text") {
+      return `[Attached file: ${item.name}]\n---\n${item.text || ""}\n---`;
+    }
+    if (item.kind === "image") {
+      return `[Attached image: ${item.path || item.name}]\nUse analyze_image on the attached path if needed.`;
+    }
+    if (item.kind === "video") {
+      return `[Attached video: ${item.path || item.name}]\nUse video_analyze on the attached path if needed.`;
+    }
+    if (item.kind === "document") {
+      return `[Attached document: ${item.path || item.name}]\nUse document_read on the attached path if needed.`;
+    }
+    if (item.kind === "audio") {
+      return `[Attached audio: ${item.path || item.name}]`;
+    }
+    return `[Attached file: ${item.path || item.name}]`;
+  });
+  return `${blocks.join("\n\n")}\n\n${base}`;
 }
 
 function storeWorkspace(workspace: Workspace): void {
@@ -153,6 +252,10 @@ export default function App() {
   const [modelInfo, setModelInfo] = useState<ModelInfo | null>(null);
   const [providerInfo, setProviderInfo] = useState<ProviderInfo | null>(null);
   const [providerOpen, setProviderOpen] = useState(false);
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const [attachBusy, setAttachBusy] = useState(0);
+  const [attachError, setAttachError] = useState("");
+  const [dragActive, setDragActive] = useState(false);
   const [tools, setTools] = useState<ToolInfo[]>([]);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string>("");
@@ -171,6 +274,10 @@ export default function App() {
   const [reducedMotion, setReducedMotion] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const dragDepthRef = useRef(0);
+  const attachmentsRef = useRef<PendingAttachment[]>([]);
+  attachmentsRef.current = attachments;
   const speech = useSpeech();
 
   useEffect(() => {
@@ -263,6 +370,38 @@ export default function App() {
     setPhase("login");
   }, []);
 
+  const appendDictation = useCallback((text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    setInput((previous) => {
+      const base = previous.trimEnd();
+      return base ? `${base} ${clean}` : clean;
+    });
+    setSlashDismissed(false);
+    setSlashSelected(0);
+  }, []);
+
+  const dictation = useDictation({
+    onFinalTranscript: appendDictation,
+    onAuthLost: handleAuthLost,
+  });
+
+  useEffect(() => {
+    const element = textareaRef.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${Math.min(180, element.scrollHeight)}px`;
+  }, [input]);
+
+  useEffect(
+    () => () => {
+      for (const item of attachmentsRef.current) {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (phase !== "ready") return;
@@ -330,6 +469,9 @@ export default function App() {
       // Clearing local state is still safe if the session already expired.
     }
     speech.stop();
+    dictation.stop();
+    clearAttachments();
+    setInput("");
     dispatch({ type: "reset" });
     setHealth(null);
     setModelInfo(null);
@@ -467,16 +609,118 @@ export default function App() {
     dispatch({ type: "tool_result", name, input: toolInput, result });
   }
 
+  function revokeAttachment(item: PendingAttachment) {
+    if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+  }
+
+  function removeAttachment(id: string) {
+    setAttachments((previous) => {
+      const found = previous.find((item) => item.id === id);
+      if (found) revokeAttachment(found);
+      return previous.filter((item) => item.id !== id);
+    });
+  }
+
+  function clearAttachments() {
+    setAttachments((previous) => {
+      for (const item of previous) revokeAttachment(item);
+      return [];
+    });
+    setAttachError("");
+    setDragActive(false);
+  }
+
+  async function addFiles(fileList: File[]) {
+    if (!fileList.length) return;
+    setAttachError("");
+    let capacity = Math.max(0, 5 - attachments.length - attachBusy);
+    if (capacity <= 0) {
+      setAttachError("You can attach up to 5 files per message.");
+      return;
+    }
+    for (const file of fileList) {
+      if (capacity <= 0) {
+        setAttachError("Only 5 attachments are allowed per message.");
+        break;
+      }
+      if (file.size > 15_000_000) {
+        setAttachError(`${file.name} is too large (max 15 MB).`);
+        continue;
+      }
+      capacity -= 1;
+      if (isTextFile(file)) {
+        try {
+          const rawText = await file.text();
+          const text =
+            rawText.length > 60_000
+              ? `${rawText.slice(0, 60_000)}\n[attachment truncated]`
+              : rawText;
+          setAttachments((previous) => [
+            ...previous,
+            {
+              id: crypto.randomUUID(),
+              name: file.name,
+              kind: "text",
+              mime: file.type || "text/plain",
+              size: file.size,
+              text,
+            },
+          ]);
+        } catch {
+          setAttachError(`Could not read ${file.name}.`);
+        }
+        continue;
+      }
+      setAttachBusy((count) => count + 1);
+      try {
+        const dataUrl = await readFileAsDataUrl(file);
+        const base64 = dataUrl.includes(",") ? dataUrl.split(",", 2)[1] : dataUrl;
+        const response = await uploadAttachment(
+          file.name,
+          file.type || "application/octet-stream",
+          base64,
+        );
+        const uploaded = response.file;
+        const previewUrl =
+          uploaded.kind === "image" ? URL.createObjectURL(file) : undefined;
+        setAttachments((previous) => [
+          ...previous,
+          {
+            id: crypto.randomUUID(),
+            name: uploaded.name,
+            kind: uploaded.kind,
+            mime: uploaded.mime,
+            size: uploaded.size,
+            path: uploaded.path,
+            previewUrl,
+          },
+        ]);
+      } catch (exc) {
+        if (exc instanceof ApiError && exc.status === 401) {
+          setPhase("login");
+          return;
+        }
+        setAttachError(
+          exc instanceof Error ? exc.message : `Could not upload ${file.name}.`,
+        );
+      } finally {
+        setAttachBusy((count) => Math.max(0, count - 1));
+      }
+    }
+  }
+
   async function submitRaw(raw: string) {
     const text = raw.trim();
-    if (!text || session.running) return;
+    const readyAttachments = attachments;
+    if ((!text && !readyAttachments.length) || session.running || attachBusy > 0) return;
     setPreviewState(null);
     const direct = text.toLowerCase();
     if (
       direct === "/life" ||
       direct === "/dna" ||
       direct === "/memory" ||
-      direct === "/settings"
+      direct === "/settings" ||
+      direct === "/canvas"
     ) {
       setInput("");
       setSlashDismissed(false);
@@ -528,9 +772,18 @@ export default function App() {
       return;
     }
 
+    const displayText = text || defaultAttachmentPrompt(readyAttachments);
+    const wireText = buildWirePrompt(displayText, readyAttachments);
+    const userAttachments: UserAttachment[] = readyAttachments.map((item) => ({
+      name: item.name,
+      kind: item.kind,
+      size: item.size,
+    }));
+    if (readyAttachments.length) clearAttachments();
+
     const controller = new AbortController();
     abortRef.current = controller;
-    dispatch({ type: "start_run", text });
+    dispatch({ type: "start_run", text: displayText, attachments: userAttachments });
     let finalText = "";
     let completed = false;
     const onEvent = (event: GridEvent) => {
@@ -542,7 +795,7 @@ export default function App() {
     };
     try {
       await streamAgent(
-        text,
+        wireText,
         activeThreadId,
         newRunId(),
         onEvent,
@@ -626,6 +879,7 @@ export default function App() {
       !event.shiftKey &&
       (directInput === "/life" ||
         directInput === "/dna" ||
+        directInput === "/canvas" ||
         directInput === "/memory" ||
         directInput === "/settings")
     ) {
@@ -770,9 +1024,11 @@ export default function App() {
                     ? "Autonomous life loop"
                     : workspace === "dna"
                       ? "DNA evolution bus"
-                      : workspace === "memory"
-                        ? "Layered memory"
-                        : "Host settings"}
+                      : workspace === "canvas"
+                        ? "Workspace canvas"
+                        : workspace === "memory"
+                          ? "Layered memory"
+                          : "Host settings"}
               </strong>
             </div>
             <nav className="workspace-nav" aria-label="Workspaces">
@@ -805,6 +1061,16 @@ export default function App() {
               >
                 <GitBranch size={13} />
                 <span>DNA</span>
+              </button>
+              <button
+                type="button"
+                className={`workspace-tab ${workspace === "canvas" ? "active" : ""}`}
+                aria-current={workspace === "canvas" ? "page" : undefined}
+                onClick={() => switchWorkspace("canvas")}
+                title="Workspace canvas"
+              >
+                <Layers size={13} />
+                <span>Canvas</span>
               </button>
               <button
                 type="button"
@@ -899,7 +1165,143 @@ export default function App() {
                 onPrompt={(text) => void submitRaw(text)}
               />
 
-              <div className="composer-area">
+              <div
+                className={`composer-area ${dragActive ? "drag-active" : ""}`}
+                onDragEnter={(event) => {
+                  if (!event.dataTransfer.types.includes("Files")) return;
+                  event.preventDefault();
+                  dragDepthRef.current += 1;
+                  setDragActive(true);
+                }}
+                onDragOver={(event) => {
+                  if (!event.dataTransfer.types.includes("Files")) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "copy";
+                }}
+                onDragLeave={(event) => {
+                  if (!event.dataTransfer.types.includes("Files")) return;
+                  dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+                  if (dragDepthRef.current === 0) setDragActive(false);
+                }}
+                onDrop={(event) => {
+                  const files = Array.from(event.dataTransfer.files || []);
+                  if (!files.length) return;
+                  event.preventDefault();
+                  dragDepthRef.current = 0;
+                  setDragActive(false);
+                  void addFiles(files);
+                }}
+              >
+                {dragActive ? (
+                  <div className="composer-drop-overlay">
+                    <Paperclip size={16} /> Drop files, images or media to attach
+                  </div>
+                ) : null}
+
+                {attachments.length || attachBusy > 0 ? (
+                  <div className="composer-attachments">
+                    {attachments.map((item) => (
+                      <span
+                        key={item.id}
+                        className={`composer-attachment kind-${item.kind}`}
+                      >
+                        {item.previewUrl ? (
+                          <img
+                            src={item.previewUrl}
+                            alt=""
+                            className="composer-attachment-thumb"
+                          />
+                        ) : (
+                          <span className="composer-attachment-icon">
+                            {attachmentIcon(item.kind)}
+                          </span>
+                        )}
+                        <span
+                          className="composer-attachment-name"
+                          title={item.path || item.name}
+                        >
+                          {item.name}
+                        </span>
+                        <span className="composer-attachment-size mono">
+                          {formatBytes(item.size)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => removeAttachment(item.id)}
+                          aria-label={`Remove ${item.name}`}
+                          title="Remove attachment"
+                        >
+                          <X size={11} />
+                        </button>
+                      </span>
+                    ))}
+                    {attachBusy > 0 ? (
+                      <span className="composer-attachment uploading">
+                        <RefreshCw size={11} className="spin" /> Uploading {attachBusy}…
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {attachError ? (
+                  <div className="composer-attach-error" role="alert">
+                    <span>{attachError}</span>
+                    <button
+                      type="button"
+                      className="icon-btn small"
+                      onClick={() => setAttachError("")}
+                      aria-label="Dismiss attachment error"
+                    >
+                      <X size={11} />
+                    </button>
+                  </div>
+                ) : null}
+
+                {dictation.listening ||
+                dictation.transcribing ||
+                dictation.interim ||
+                dictation.error ? (
+                  <div
+                    className={`dictation-bar ${
+                      dictation.listening ? "listening" : ""
+                    } ${dictation.error ? "error" : ""}`}
+                  >
+                    <span
+                      className={`dictation-dot ${dictation.listening ? "on" : ""}`}
+                    />
+                    {dictation.transcribing ? (
+                      <span>Transcribing audio on the host…</span>
+                    ) : dictation.listening ? (
+                      <span>Listening · {dictation.engineLabel}</span>
+                    ) : null}
+                    {dictation.interim ? (
+                      <span className="dictation-interim">“{dictation.interim}”</span>
+                    ) : null}
+                    {dictation.error ? (
+                      <span className="dictation-error-text">{dictation.error}</span>
+                    ) : null}
+                    {dictation.listening ? (
+                      <button
+                        type="button"
+                        className="ghost-btn tiny danger"
+                        onClick={dictation.stop}
+                      >
+                        Stop
+                      </button>
+                    ) : null}
+                    {!dictation.listening && dictation.error ? (
+                      <button
+                        type="button"
+                        className="icon-btn small"
+                        onClick={dictation.clearError}
+                        aria-label="Dismiss dictation error"
+                      >
+                        <X size={11} />
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+
                 {palette ? (
                   <SlashPalette
                     palette={palette}
@@ -909,6 +1311,27 @@ export default function App() {
                   />
                 ) : null}
                 <div className="composer-shell">
+                  <button
+                    type="button"
+                    className="composer-tool-btn composer-attach-btn"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={session.running || attachBusy > 0}
+                    title="Attach files, images or media"
+                    aria-label="Attach files or media"
+                  >
+                    <Paperclip size={16} />
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    hidden
+                    onChange={(event) => {
+                      const files = Array.from(event.target.files || []);
+                      event.target.value = "";
+                      void addFiles(files);
+                    }}
+                  />
                   <div className="composer-prompt-glyph">▸</div>
                   <textarea
                     ref={textareaRef}
@@ -924,7 +1347,43 @@ export default function App() {
                       updateComposerInput(event.target.value, event.currentTarget)
                     }
                     onKeyDown={handleComposerKeyDown}
+                    onPaste={(event) => {
+                      const files = Array.from(event.clipboardData.files || []);
+                      if (files.length) {
+                        event.preventDefault();
+                        void addFiles(files);
+                      }
+                    }}
                   />
+                  <button
+                    type="button"
+                    className={`composer-tool-btn composer-mic-btn ${
+                      dictation.listening ? "recording" : ""
+                    } ${dictation.transcribing ? "busy" : ""}`}
+                    onClick={() =>
+                      dictation.listening
+                        ? dictation.stop()
+                        : void dictation.start()
+                    }
+                    disabled={session.running || dictation.transcribing}
+                    title={
+                      dictation.listening
+                        ? "Stop dictation"
+                        : `Voice dictation — ${dictation.engineLabel}`
+                    }
+                    aria-label={
+                      dictation.listening
+                        ? "Stop voice dictation"
+                        : "Start voice dictation"
+                    }
+                    aria-pressed={dictation.listening}
+                  >
+                    {dictation.transcribing ? (
+                      <RefreshCw size={15} className="spin" />
+                    ) : (
+                      <Mic size={16} />
+                    )}
+                  </button>
                   <button
                     type="button"
                     className={`send-btn ${session.running ? "stop" : ""}`}
@@ -938,7 +1397,7 @@ export default function App() {
                 <div className="composer-meta">
                   <span>
                     <kbd>/</kbd> commands · <kbd>Shift</kbd>+<kbd>Enter</kbd> newline ·{" "}
-                    <kbd>⌘K</kbd> new thread · <kbd>F</kbd> core
+                    attach / mic · <kbd>F</kbd> core
                   </span>
                   <span className="composer-voice-hint">
                     <Volume2 size={12} /> {speech.effectiveLabel}
@@ -951,6 +1410,13 @@ export default function App() {
             <LifeWorkspace onAuthLost={handleAuthLost} />
           ) : workspace === "dna" ? (
             <DnaWorkspace onAuthLost={handleAuthLost} />
+          ) : workspace === "canvas" ? (
+            <CanvasWorkspace
+              session={session}
+              threads={threads}
+              onOpenThread={(id) => void openThread(id)}
+              onAuthLost={handleAuthLost}
+            />
           ) : workspace === "memory" ? (
             <MemoryWorkspace onAuthLost={handleAuthLost} />
           ) : (
@@ -959,6 +1425,8 @@ export default function App() {
               modelInfo={modelInfo}
               providerInfo={providerInfo}
               speech={speech}
+              sttStatus={dictation.hostStatus}
+              browserDictation={dictation.browserSupported}
               onOpenProvider={() => setProviderOpen(true)}
               onOpenVoice={() => setVoiceOpen(true)}
               onAuthLost={handleAuthLost}

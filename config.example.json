@@ -145,7 +145,8 @@
     "host": "127.0.0.1",
     "port": 8771,
     "token_file": "run/api_token",
-    "threads_file": "run/api_threads.json"
+    "threads_file": "run/api_threads.json",
+    "canvas_file": "run/canvas.json"
   },
   "mcp_servers": {},
   "email": {
@@ -204,6 +205,13 @@
     "timeout_seconds": 60,
     "output_dir": "refs/voice",
     "auto_speak": false
+  },
+  "stt": {
+    "enabled": true,
+    "engine": "auto",
+    "model": "base",
+    "language": "",
+    "timeout_seconds": 300
   },
   "web": {
     "session_ttl_seconds": 43200,

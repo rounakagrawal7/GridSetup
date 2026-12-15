@@ -9,7 +9,7 @@
 [![CI](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml/badge.svg)](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE.md)
-[![Tests](https://img.shields.io/badge/Tests-497%20passing-brightgreen.svg)](#validation)
+[![Tests](https://img.shields.io/badge/Tests-503%20passing-brightgreen.svg)](#validation)
 [![Clients](https://img.shields.io/badge/Clients-TUI%20%7C%20Desktop%20%7C%20Android%20%7C%20Web-7F52FF.svg)](#clients)
 [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00b894.svg)](docs/ADR-0002-kmp-agent-ui.md)
 [![Local-first](https://img.shields.io/badge/Local--First-No%20account%20required-green.svg)](#security-and-privacy)
@@ -67,7 +67,7 @@ One Python host owns the runtime, the database and the tool policy. Every client
 
 | Surface | Launch | Best for |
 |---|---|---|
-| **Web Command Deck** | Host `--api`, open `http://127.0.0.1:8771/` | Visual command deck, animated 3D avatar, Life / DNA / Memory / Settings workspaces, chat console, phone/tablet browser |
+| **Web Command Deck** | Host `--api`, open `http://127.0.0.1:8771/` | Visual command deck, animated 3D avatar, Life / DNA / Canvas / Memory / Settings workspaces, attachments, voice dictation, chat console, phone/tablet browser |
 | **Terminal workspace (TUI)** | `grid` / `.\grid.cmd` / `./grid.sh` | Full keyboard control, tabs for Chat / Life / DNA / Tools, local or host mode |
 | **Compose Desktop** | `.\gradlew.bat :desktopApp:run` | Native desktop app, approvals, provider setup, threads, Life/DNA screens |
 | **Android companion** | `.\gradlew.bat :androidApp:assembleDebug` | Chat, Life controls and DNA review over your LAN |
@@ -90,10 +90,13 @@ What makes GRID different from a general chat wrapper:
 - **Four first-class clients + classic CLI** — TUI, Compose Desktop, Android and a React/Vite Web Command Deck served same-origin by the host.
 - **Animated Web avatar** — rigged 3D character with six state animations (`Idle`, `Thinking`, `Tool`, `Approval`, `Speaking`, `Error`), Meshopt-compressed to 0.85 MB and lazy-loaded.
 - **Provider and model routing everywhere** — provider status, base URL, cloud API key entry, model search and one-click switching, including a dedicated provider modal in the web app.
+- **Workspace Canvas** — a pannable, zoomable, host-persisted spatial board in the Web Command Deck: sticky notes plus pinned threads, current-session artifacts, REA reports, DNA generations, subagent runs and memory refs, with drag-to-move, color cycling, inline editing, Fit/Reset views and keyboard delete.
+- **Attachments and media in web chat** — attach up to 5 files at once via picker, drag-and-drop or paste: text/code files are inlined, while images, video, audio and documents upload to `refs/uploads/` on the host and are referenced by path for GRID's analysis tools. User bubbles show attachment chips.
+- **Microphone / STT dictation** — click the mic in the web composer for live browser speech recognition, or use optional local host STT (`faster-whisper` or `whisper` CLI) which records audio and transcribes it locally through `/api/v1/stt/transcribe` with no cloud fallback.
 - **Layered memory with governance** — forget with tombstones, edit with provenance, hybrid recall, and full output search through SQLite FTS5 refs.
 - **DNA Level 2 rooms** — live SSE transcripts, `@grid` / `@opencode` mentions, Level 2 proposals with tests, diffs, Request changes, Approve/Reject and generation records.
 - **Subagents, browser automation, local TTS, Agent Skills, MCP client/server, OpenCode bridge.**
-- **Extensive verification** — 497 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
+- **Extensive verification** — 503 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
 - **Runs offline** — web bundle is prebuilt in `web/dist`; no Node.js needed to use the Web Command Deck.
 
 ---
@@ -140,6 +143,7 @@ Only **one GRID process can own `grid_data.duckdb` at a time**. Run the host wit
 | **Java 21** | Building/running Compose Desktop and Android clients |
 | **Android SDK** | Building the Android companion |
 | **Playwright** or system Chrome/Edge *(optional)* | Browser automation tool |
+| **faster-whisper** or **whisper** CLI *(optional)* | Local host speech-to-text for web microphone dictation; without it, Chrome/Edge use built-in browser dictation |
 | **Tesseract OCR** *(optional)* | Image text extraction (`winget install UB-Mannheim.TesseractOCR`) |
 | **Node 22.23.4+ and Chrome-family browser** *(optional)* | Full REA backend (`rea-agents`); a native fallback works without it |
 | **pystray** *(optional)* | System tray launcher |
@@ -327,13 +331,19 @@ Open **http://127.0.0.1:8771/**.
   - lists Ollama, LM Studio, OpenRouter and OpenAI with availability and key status (`ACTIVE`, `READY`, `KEY SAVED`, `KEY MISSING`, `UNAVAILABLE`);
   - edits base URL, accepts a cloud API key in a masked field (stored only on the host), loads and filters models;
   - switches provider via `POST /api/v1/provider`, or model within the current provider via `POST /api/v1/model`.
-- **Workspaces** — topbar/sidebar tabs for **Chat**, **Life**, **DNA**, **Memory** and **Settings** (persisted locally; `/life`, `/dna`, `/memory` and `/settings` in chat jump directly):
+- **Workspaces** — topbar/sidebar tabs for **Chat**, **Life**, **DNA**, **Canvas**, **Memory** and **Settings** (persisted locally; `/life`, `/dna`, `/canvas`, `/memory` and `/settings` in chat jump directly):
   - **Life:** Start with optional focus, Pause/Resume, Stop, 2.5s live activity feed, Status / Goals / Diary tabs.
   - **DNA:** room create/archive/restore/delete, live SSE transcript with polling fallback, Send / Ask GRID, Record gap form, Propose skill form, proposal cards with Approve / Reject / Request changes, expandable files/preview/test output and colored diffs, generations history.
+  - **Canvas:** host-persisted board (`run/canvas.json`) with pan/zoom/fit/reset, draggable colored cards, sticky notes with inline editing, and a **Pin from host** panel for threads (with **Open thread**), current-session artifacts, REA reports, DNA generations, subagent runs and memory refs; autosaves with a save indicator, supports deletion with confirmation and keyboard remove.
   - **Memory browser:** Profile / Atoms / Scenarios / Refs / Tombstones tabs with counts; hybrid keyword + semantic search with score bars and provenance chips; add durable profile facts; edit atoms in place; forget any item with an inline confirmation and tombstone; filter the stored memory.
-  - **Settings:** Host / Brain / Voice quick cards (buttons open the provider and voice modals); Safe mode vs Trusted local security presets with confirmation before opening egress/shell; live Docker/sandbox status; network allow/deny rule editor with pattern filtering and remove buttons; write-only API key management with set/clear status (secrets never echoed back); local data and privacy summary.
+  - **Settings:** Host / Brain / Voice quick cards (buttons open the provider and voice modals; includes dictation availability); Safe mode vs Trusted local security presets with confirmation before opening egress/shell; live Docker/sandbox status; network allow/deny rule editor with pattern filtering and remove buttons; write-only API key management with set/clear status (secrets never echoed back); local data and privacy summary.
+- **Attachments and media in chat** — attach up to 5 files via the paperclip, drag-and-drop onto the composer or paste. Text/code files are read in-browser and inlined into the prompt; images, video, audio and documents upload to `refs/uploads/` on the host and the prompt points GRID's tools (`analyze_image`, `video_analyze`, `document_read`) at the saved path. Chips show thumbnails/icons with remove buttons, and sent messages display attachment chips on the user bubble.
+- **Microphone dictation / STT** — the composer mic button starts voice input:
+  - **Host STT (preferred when installed):** records with `MediaRecorder`, sends audio to `POST /api/v1/stt/transcribe` on your host, and transcribes locally with `faster-whisper` or the `whisper` CLI. Temp audio is deleted after transcription; nothing goes to a cloud STT service.
+  - **Browser dictation fallback:** Chrome/Edge `SpeechRecognition` streams live interim words into a dictation bar and appends final text to the composer.
+  - Dictation status, engine label, errors and install hints appear inline above the composer; Settings shows current dictation availability.
 - **Voice controls** — device browser speech synthesis by default with voice/gender/rate/auto-speak settings, plus optional host `/voice` mode.
-- **Responsive** — workspace tabs collapse to icons on mobile; DNA rooms become a slide-over drawer; Life cards stack vertically.
+- **Responsive** — workspace tabs collapse to icons on mobile; DNA rooms become a slide-over drawer; Canvas palette becomes a bottom sheet; Life cards stack vertically.
 
 **Web development**
 
@@ -696,7 +706,8 @@ GRID is built to be safe by default for a local-first agent.
 - **REA authorization** — targets must be explicit `rea authorized <url>`, added via `/rea authorize`, or private/lab hosts (`localhost`, `*.local`, `*.test`, RFC1918); everything else is refused before any request. REA is passive only.
 - **Cloud context boundaries** — local context packs (profile, recent chat, tool logs) are omitted for cloud backends unless `life.allow_cloud_context: true`.
 - **Social write guard** — Moltbook posts/replies are scanned for credentials and blocked if they look like secrets; agent API keys live in gitignored `moltbook_agents.json`.
-- **No microphone capture** — voice is TTS-only; there is no STT or microphone recording.
+- **Explicit microphone use only** — the mic records only after you click it. Host STT keeps audio local, writes a temporary file, and deletes it after transcription; browser dictation uses the browser's speech recognition (which may use the browser vendor's speech service). Uploaded attachments are sanitized (`refs/uploads/`, max 15 MB) and never executed.
+- **Canvas and uploads are authenticated** — `/api/v1/canvas`, `/api/v1/uploads` and `/api/v1/stt/*` require the same session cookie or bearer token and Origin checks as every other host route.
 - **Secrets stay out of git** — `config.json`, `run/`, `logs/`, `refs/`, `opencode.jsonc`, `clients/local.properties`, `memory.md`, `grid_persona.md` and DuckDB files are gitignored. `python tools/check_secrets.py` scans tracked files and runs in CI.
 
 If a real key was ever pasted into a tracked file, **rotate it first** — removing it from the current tree is not enough to remove it from git history.
@@ -731,7 +742,29 @@ Optional Playwright-backed tool (`pip install playwright`; system Chrome/Edge is
 | macOS | `say` | Built-in |
 | Linux | `espeak-ng` / `espeak` | Install if missing |
 
-`/voice status|voices|speak <text>|save [path]|stop|auto on|off|gender male|female|any|set <voice>` controls local playback, WAV/AIFF artifacts, voice selection and auto-speak. `voice.auto_speak` defaults to off; browser TTS is used in the Web Command Deck by default with optional host `/voice` mode. **Text-to-speech only — no microphone capture or STT.**
+`/voice status|voices|speak <text>|save [path]|stop|auto on|off|gender male|female|any|set <voice>` controls local playback, WAV/AIFF artifacts, voice selection and auto-speak. `voice.auto_speak` defaults to off; browser TTS is used in the Web Command Deck by default with optional host `/voice` mode.
+
+**Speech-to-text / dictation (web).** Click the mic button in the web composer to dictate into the prompt. GRID checks the host first:
+
+```powershell
+# Optional local host STT (audio never leaves this machine)
+.\.venv\Scripts\pip.exe install faster-whisper
+# or install the OpenAI whisper CLI on PATH
+```
+
+When host STT is available, the web app records a short clip and posts it to `POST /api/v1/stt/transcribe`; the host runs `faster-whisper` (default model `base`, CPU `int8`) or `whisper` and returns the transcript. Otherwise Chrome/Edge use built-in browser speech recognition with live interim results. `GET /api/v1/stt/status` reports availability and backend.
+
+```json
+"stt": {
+  "enabled": true,
+  "engine": "auto",
+  "model": "base",
+  "language": "",
+  "timeout_seconds": 300
+}
+```
+
+Set `engine` to `faster_whisper`, `whisper_cli`, `off`, or `auto`; `GRID_STT_DEVICE` / `GRID_STT_COMPUTE_TYPE` override the faster-whisper device and quantization. There are no voice calls or always-on microphone capture.
 
 ### Agent Skills (`SKILL.md`)
 
@@ -803,7 +836,8 @@ Default bind: `127.0.0.1:8771`. Every authenticated request uses `Authorization:
 | **Chat** | `POST /api/v1/agent` (`RunAgentInput` → SSE stream), `POST /api/v1/approvals/<id>`, `POST /api/v1/command` |
 | **Threads** | `GET /api/v1/threads`, `GET /api/v1/threads/<id>`, `POST /api/v1/threads/clear` |
 | **Tools & UI** | `GET /api/v1/tools`, `POST /api/v1/tools/run`, `GET /api/v1/ui/catalog`, `POST /api/v1/ui/action` |
-| **Subagents / browser / voice** | `GET /api/v1/subagents`, `GET /api/v1/browser`, `GET /api/v1/voice` |
+| **Subagents / browser / voice** | `GET /api/v1/subagents`, `GET /api/v1/browser`, `GET /api/v1/voice`, `GET /api/v1/stt/status`, `POST /api/v1/stt/transcribe` |
+| **Canvas / uploads** | `GET/POST /api/v1/canvas`, `POST /api/v1/uploads` (attachments/media, base64 JSON, max 15 MB) |
 | **Memory** | `GET /api/v1/memory`, `GET /api/v1/memory/search?q=...`, `POST /api/v1/memory/add`, `POST /api/v1/memory/update`, `POST /api/v1/memory/forget` |
 | **Life** | `GET /api/v1/life/status`, `POST /api/v1/life/start`, `/pause`, `/resume`, `/stop` |
 | **DNA** | `/api/v1/dna/rooms` (list/create), `/rooms/<id>` (+ `/events` SSE, `/messages`, `/ask`, `/gap`, `/propose`, `/stop`, `/archive`, `/unarchive`, `/delete`), `/proposals/<id>/diff`, `/proposals/<id>/approve|reject|request-changes`, `/api/v1/dna/generations` |
@@ -843,10 +877,10 @@ Last checked: **December 16, 2026**. Hermes Agent is at [v1.0.4](https://github.
 | **Approval / security** | Safe-by-default allowlist; fail-closed Docker shell sandbox; human approval for dangerous ops and DNA adoption; scoped `dna_token`; HttpOnly cookie + CSP web sessions | Command approval, authorization, container isolation, remote-execution approval; OS is the security boundary | Policy-as-code, sender pairing and roles; sandboxing available but not the default; update/telemetry check on by default (opt-out) |
 | **OSINT / network / REA** | Built-in OSINT, Nmap/DNS/netcat suite, authorized passive REA | Browser, web search, MCP/plugins; no dedicated recon suite | Deep Research with citations + browser; no dedicated recon suite |
 | **SDR / satellite / IoT / vision** | Built-in Radio-Browser/KiwiSDR/RTL-SDR, ISS/passes/TLE, ESP32/Arduino/LoRa, OCR/faces/video forensics | Plugin/terminal/MCP only | Plugins/nodes only |
-| **Computer use & voice** | Mouse/keyboard/screenshot; local host TTS + browser TTS; **no microphone/STT** | Desktop/Webapp, computer use, remote execution with approval; voice calls, dictation, live mic words/waveforms | Native apps, nodes (voice, Canvas, camera, screen), browser; voice notes TTS/STT |
+| **Computer use & voice** | Mouse/keyboard/screenshot; local host TTS + browser TTS; web dictation via local Whisper (`faster-whisper` / `whisper` CLI) or browser speech recognition; no voice calls | Desktop/Webapp, computer use, remote execution with approval; voice calls, dictation, live mic words/waveforms | Native apps, nodes (voice, Canvas, camera, screen), browser; voice notes TTS/STT |
 | **Messaging** | Telegram, email, Moltbook social agent; **no multi-channel gateway** | Telegram, Discord, Slack, WhatsApp, Signal, Email, Home Assistant and more; OpenClaw import | **20+ channels** — WhatsApp, Telegram, Slack, Discord, Google Chat, Signal, iMessage, Teams, … |
 | **LLM providers** | Ollama, LM Studio, OpenRouter, OpenAI with provider/base URL/key/model selection in every client | 300+ via Nous Portal/OpenRouter/OpenAI/custom endpoints and plugins | Many hosted and local providers (Ollama, LM Studio, llama.cpp, vLLM, SGLang) + Claude/Codex harnesses |
-| **Clients** | Classic CLI + TUI + Compose Desktop + Android + **Web Command Deck** (animated avatar, Life/DNA/Memory/Settings workspaces, provider modal) + AG-UI API | Redesigned Desktop + Webapp, CLI/TUI, messaging gateway, Hermes Cloud machines | Native macOS/iOS/Android/Windows/Linux apps + Control UI + TUI + channels/nodes |
+| **Clients** | Classic CLI + TUI + Compose Desktop + Android + **Web Command Deck** (animated avatar, Life/DNA/Canvas/Memory/Settings workspaces, attachments, dictation, provider modal) + AG-UI API | Redesigned Desktop + Webapp, CLI/TUI, messaging gateway, Hermes Cloud machines | Native macOS/iOS/Android/Windows/Linux apps + Control UI + TUI + channels/nodes |
 | **Deployment** | Python host, local-first Windows + LAN Android + same-origin web; portable bundle; no standalone installer/auto-update yet | Self-updating desktop installers, MSIX/Microsoft Store, Docker, Hermes Cloud, Termux, Python/Node gateway | Node Gateway + native apps + Docker/Nix + Cloudflare/multiplayer deployments |
 | **Best fit** | One operator who wants a local life agent, field tools and governed evolution | An always-on generalist that learns skills and lives in chat apps | A chat-first personal/team assistant with a broad plugin ecosystem |
 
@@ -858,11 +892,11 @@ Last checked: **December 16, 2026**. Hermes Agent is at [v1.0.4](https://github.
 
 ### What GRID still needs
 
-- **Web polish:** Workspace Canvas, attachments/media and microphone/STT.
+- **Web polish:** richer Workspace Canvas interactions (connectors, grouping, export), native multimodal image/audio understanding beyond host tool paths, and real-time voice conversations.
 - **Platforms and install:** iOS client, native macOS/Linux desktop, standalone signed installer and auto-update.
 - **Reach:** multi-channel gateway (Discord/Slack/WhatsApp/Signal/Teams), generic cron delivery and a public plugin/skill ecosystem.
 - **Cloud and scale:** cloud/remote execution backends, sandbox orchestration and team/multiplayer deployments.
-- **Voice and learning:** voice input/dictation and calls; optional auto-drafting of DNA proposals from complex tasks (adoption stays human-approved).
+- **Voice and learning:** voice calls and smarter dictation; optional auto-drafting of DNA proposals from complex tasks (adoption stays human-approved).
 - **Avatar and evals:** lip-sync/blink, stronger state-specific clips, optional static Sample (2) likeness mode, and real-model acceptance evals.
 
 *Sources: official Hermes Agent and OpenClaw repositories, releases and docs, checked December 16, 2026.*
@@ -891,7 +925,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **497 tests** (including 6 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
+Current suite: **503 tests** (including 9 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
 
 CI runs on every push and pull request: a Windows job (web build, syntax checks, secret scan, Python tests, routing evals, wheel with bundled web/skills, portable bundle) and an Ubuntu job (shared Kotlin tests, desktop compile, Android unit tests and debug APK).
 
@@ -906,7 +940,7 @@ CI runs on every push and pull request: a Windows job (web build, syntax checks,
 | `grid_orchestrator.py` | Prompt construction, intent routing and multi-turn tool execution |
 | `grid_tools.py` | Tool registry, registrations, dependencies and tool implementations |
 | `grid_api.py` | AG-UI HTTP/SSE host, web session server, pairing and static server |
-| `grid_core/` | Shared runtime: memory/search, planner, refs FTS5, audit, security, sandbox, subagents, browser, voice, paths, config |
+| `grid_core/` | Shared runtime: memory/search, planner, refs FTS5, audit, security, sandbox, subagents, browser, voice, STT, paths, config |
 | `grid_life.py`, `grid_awake.py`, `grid_resident.py` | Persistent Life, autopilot and always-on resident |
 | `grid_dna.py`, `grid_dna_skills.py`, `dna_cli.py` | DNA rooms, Level 2 staging/validation/apply, generations and CLI |
 | `grid_db.py`, `grid_pb.py` | DuckDB primary store and optional PocketBase mirror |

@@ -1,4 +1,120 @@
-export type Workspace = "chat" | "life" | "dna" | "memory" | "settings";
+export type Workspace =
+  | "chat"
+  | "life"
+  | "dna"
+  | "canvas"
+  | "memory"
+  | "settings";
+
+export type CanvasNodeType =
+  | "note"
+  | "thread"
+  | "artifact"
+  | "rea"
+  | "dna"
+  | "subagent"
+  | "ref";
+
+export type CanvasColor = "green" | "cyan" | "amber" | "violet" | "rose";
+
+export interface CanvasNode {
+  id: string;
+  type: CanvasNodeType;
+  x: number;
+  y: number;
+  w?: number;
+  h?: number;
+  title: string;
+  text: string;
+  color: CanvasColor;
+  ref: string;
+  meta: Record<string, unknown>;
+  created_at?: number;
+  order?: number;
+}
+
+export interface CanvasViewport {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export interface CanvasDocument {
+  version?: number;
+  nodes: CanvasNode[];
+  viewport: CanvasViewport;
+  updated_at?: string;
+}
+
+export type AttachmentKind =
+  | "text"
+  | "image"
+  | "video"
+  | "audio"
+  | "document"
+  | "file";
+
+export interface PendingAttachment {
+  id: string;
+  name: string;
+  kind: AttachmentKind;
+  mime: string;
+  size: number;
+  path?: string;
+  text?: string;
+  previewUrl?: string;
+}
+
+export interface UserAttachment {
+  name: string;
+  kind: AttachmentKind;
+  size?: number;
+}
+
+export interface UploadedFile {
+  name: string;
+  stored_name: string;
+  path: string;
+  relative_path: string;
+  size: number;
+  mime: string;
+  kind: AttachmentKind;
+}
+
+export interface SttStatus {
+  ok?: boolean;
+  enabled?: boolean;
+  engine?: string;
+  available: boolean;
+  backend?: string;
+  model?: string;
+  language?: string;
+  install_hint?: string;
+}
+
+export interface SubagentRun {
+  id: string;
+  role: string;
+  task: string;
+  status: string;
+  tool_calls?: unknown[];
+  result: string;
+  duration_ms: number;
+  depth?: number;
+  created_at: string;
+}
+
+export interface ReaReportSummary {
+  id: string;
+  target: string;
+  host: string;
+  generated_at: string;
+  backend: string;
+  authorization: string;
+  counts: Record<string, unknown>;
+  report_path: string;
+  screenshot_path?: string;
+}
 
 export type OrbState =
   | "idle"
@@ -21,6 +137,7 @@ export interface UserItem {
   kind: "user";
   id: string;
   text: string;
+  attachments?: UserAttachment[];
   at: number;
 }
 

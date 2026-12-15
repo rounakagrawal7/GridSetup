@@ -1,5 +1,6 @@
 import type {
   ApiKeyInfo,
+  CanvasDocument,
   DnaDiffFile,
   DnaGeneration,
   DnaMessage,
@@ -15,10 +16,14 @@ import type {
   ProviderApplyResult,
   ProviderInfo,
   ProviderModelsResult,
+  ReaReportSummary,
   SecurityStatus,
+  SttStatus,
+  SubagentRun,
   ThreadDetail,
   ThreadSummary,
   ToolInfo,
+  UploadedFile,
   VoiceStatus,
 } from "./types";
 
@@ -197,6 +202,73 @@ export function forgetMemory(payload: {
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export function getCanvas(): Promise<{ ok: boolean; canvas: CanvasDocument }> {
+  return request("/canvas");
+}
+
+export function saveCanvas(
+  canvas: CanvasDocument,
+): Promise<{ ok: boolean; canvas: CanvasDocument }> {
+  return request("/canvas", {
+    method: "POST",
+    body: JSON.stringify({ canvas }),
+  });
+}
+
+export function uploadAttachment(
+  name: string,
+  mime: string,
+  base64Data: string,
+): Promise<{ ok: boolean; file: UploadedFile }> {
+  return request("/uploads", {
+    method: "POST",
+    body: JSON.stringify({ name, mime, data: base64Data }),
+  });
+}
+
+export function getSttStatus(): Promise<SttStatus> {
+  return request<SttStatus>("/stt/status");
+}
+
+export function transcribeAudio(payload: {
+  audioBase64: string;
+  filename?: string;
+  mime?: string;
+  language?: string;
+}): Promise<{
+  ok: boolean;
+  text: string;
+  backend?: string;
+  model?: string;
+  language?: string;
+}> {
+  return request("/stt/transcribe", {
+    method: "POST",
+    body: JSON.stringify({
+      audio_base64: payload.audioBase64,
+      filename: payload.filename || "dictation.webm",
+      mime: payload.mime || "audio/webm",
+      language: payload.language || "",
+    }),
+  });
+}
+
+export function getSubagents(): Promise<{
+  ok: boolean;
+  enabled?: boolean;
+  counts?: { total: number; completed: number; failed: number };
+  runs: SubagentRun[];
+}> {
+  return request("/subagents");
+}
+
+export function getReaReports(): Promise<{
+  ok: boolean;
+  reports: ReaReportSummary[];
+}> {
+  return request("/rea/reports");
 }
 
 export function getTools(): Promise<{ ok: boolean; count: number; tools: ToolInfo[] }> {

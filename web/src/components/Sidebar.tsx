@@ -9,6 +9,7 @@ import {
   Cpu,
   Database,
   GitBranch,
+  Layers,
   LogOut,
   MessageSquare,
   Plus,
@@ -154,6 +155,14 @@ export function Sidebar({
         >
           <GitBranch size={14} />
           <span>DNA</span>
+        </button>
+        <button
+          type="button"
+          className={`sidebar-workspace-btn ${workspace === "canvas" ? "active" : ""}`}
+          onClick={() => onWorkspaceChange("canvas")}
+        >
+          <Layers size={14} />
+          <span>Canvas</span>
         </button>
         <button
           type="button"
