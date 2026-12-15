@@ -9,6 +9,9 @@ import type {
   LifeActionResponse,
   LifeStatus,
   ModelInfo,
+  ProviderApplyResult,
+  ProviderInfo,
+  ProviderModelsResult,
   ThreadDetail,
   ThreadSummary,
   ToolInfo,
@@ -74,6 +77,39 @@ export function setModel(model: string): Promise<{ ok: boolean; model: string }>
   return request("/model", {
     method: "POST",
     body: JSON.stringify({ model }),
+  });
+}
+
+export function getProvider(): Promise<ProviderInfo> {
+  return request<ProviderInfo>("/provider");
+}
+
+export function getProviderModels(
+  provider: string,
+  baseUrl = "",
+  apiKey = "",
+): Promise<ProviderModelsResult> {
+  const body: Record<string, string> = { provider };
+  if (baseUrl.trim()) body.base_url = baseUrl.trim();
+  if (apiKey.trim()) body.api_key = apiKey.trim();
+  return request<ProviderModelsResult>("/provider/models", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function setProvider(
+  provider: string,
+  model: string,
+  baseUrl = "",
+  apiKey = "",
+): Promise<ProviderApplyResult> {
+  const body: Record<string, string> = { provider, model };
+  if (baseUrl.trim()) body.base_url = baseUrl.trim();
+  if (apiKey.trim()) body.api_key = apiKey.trim();
+  return request<ProviderApplyResult>("/provider", {
+    method: "POST",
+    body: JSON.stringify(body),
   });
 }
 

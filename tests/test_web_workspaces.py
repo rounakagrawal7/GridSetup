@@ -229,6 +229,316 @@ class WebWorkspaceBrowserTests(unittest.TestCase):
             server.stop()
             tmp.cleanup()
 
+    def test_provider_modal_switches_provider_and_model(self):
+        sync_playwright, executable = self._require_browser()
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        dna_store = DnaStore(root / "dna")
+        server = start_server(root, dna_store)
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(
+                    executable_path=executable,
+                    headless=True,
+                    args=["--use-gl=angle", "--enable-webgl", "--ignore-gpu-blocklist"],
+                )
+                try:
+                    page = browser.new_context(
+                        viewport={"width": 1440, "height": 920}
+                    ).new_page()
+                    errors: list[str] = []
+                    page.on("pageerror", lambda exc: errors.append(str(exc)))
+                    page.on(
+                        "console",
+                        lambda msg: errors.append(msg.text)
+                        if msg.type == "error" and "401" not in msg.text
+                        else None,
+                    )
+
+                    import json as _json
+
+                    model_lists = {
+                        "ollama": ["gemma4:e4b", "gemma4:12b-it-qat"],
+                        "lm_studio": ["qwen2.5-7b-instruct"],
+                        "openrouter": [
+                            "openai/gpt-4o-mini",
+                            "openai/gpt-4o",
+                            "anthropic/claude-3.5-sonnet",
+                            "anthropic/claude-3.7-sonnet",
+                            "google/gemini-2.0-flash",
+                            "google/gemini-2.5-pro",
+                            "meta-llama/llama-3.3-70b",
+                            "deepseek/deepseek-chat",
+                            "mistralai/mistral-large",
+                        ],
+                        "openai": ["gpt-4o-mini", "gpt-4o"],
+                    }
+                    provider_names = {
+                        "ollama": "Ollama",
+                        "lm_studio": "LM Studio",
+                        "openrouter": "OpenRouter",
+                        "openai": "OpenAI",
+                    }
+                    state = {
+                        "ok": True,
+                        "provider": "ollama",
+                        "model": "gemma4:e4b",
+                        "base_url": "http://localhost:11434",
+                        "providers": [
+                            {
+                                "id": "ollama",
+                                "name": "Ollama",
+                                "description": "Local models on this machine",
+                                "default_url": "http://localhost:11434",
+                                "needs_key": False,
+                                "available": True,
+                                "key_set": True,
+                            },
+                            {
+                                "id": "lm_studio",
+                                "name": "LM Studio",
+                                "description": "Local OpenAI-compatible server",
+                                "default_url": "http://localhost:1234/v1",
+                                "needs_key": False,
+                                "available": True,
+                                "key_set": True,
+                            },
+                            {
+                                "id": "openrouter",
+                                "name": "OpenRouter",
+                                "description": "Cloud models via openrouter.ai",
+                                "default_url": "https://openrouter.ai/api/v1",
+                                "needs_key": True,
+                                "available": True,
+                                "key_set": False,
+                            },
+                            {
+                                "id": "openai",
+                                "name": "OpenAI",
+                                "description": "OpenAI or OpenAI-compatible API",
+                                "default_url": "https://api.openai.com/v1",
+                                "needs_key": True,
+                                "available": True,
+                                "key_set": False,
+                            },
+                        ],
+                    }
+                    model_posts: list[dict] = []
+                    provider_posts: list[dict] = []
+                    provider_model_posts: list[dict] = []
+
+                    def provider_route(route):
+                        req = route.request
+                        body = (req.post_data_json or {}) if req.method == "POST" else {}
+                        if req.url.rstrip("/").endswith("/provider/models"):
+                            provider_model_posts.append(body)
+                            provider = body.get("provider", "")
+                            option = next(
+                                (p for p in state["providers"] if p["id"] == provider),
+                                None,
+                            )
+                            if (
+                                option
+                                and option["needs_key"]
+                                and not option["key_set"]
+                                and not body.get("api_key")
+                            ):
+                                route.fulfill(
+                                    status=400,
+                                    content_type="application/json",
+                                    body=_json.dumps(
+                                        {
+                                            "ok": False,
+                                            "error": f"{option['name']} API key is required",
+                                        }
+                                    ),
+                                )
+                                return
+                            if option and body.get("api_key"):
+                                option["key_set"] = True
+                            route.fulfill(
+                                status=200,
+                                content_type="application/json",
+                                body=_json.dumps(
+                                    {
+                                        "ok": True,
+                                        "provider": provider,
+                                        "base_url": body.get("base_url", ""),
+                                        "models": model_lists.get(provider, []),
+                                    }
+                                ),
+                            )
+                            return
+                        if req.method == "POST":
+                            provider_posts.append(body)
+                            provider = body.get("provider", "")
+                            state["provider"] = provider
+                            state["model"] = body.get("model", "")
+                            state["base_url"] = body.get("base_url", "")
+                            for option in state["providers"]:
+                                if option["id"] == provider and body.get("api_key"):
+                                    option["key_set"] = True
+                            route.fulfill(
+                                status=200,
+                                content_type="application/json",
+                                body=_json.dumps(
+                                    {
+                                        "ok": True,
+                                        "provider": provider,
+                                        "model": state["model"],
+                                        "base_url": state["base_url"],
+                                        "message": f"Switched to {provider_names.get(provider, provider)} · {state['model']}",
+                                    }
+                                ),
+                            )
+                            return
+                        route.fulfill(
+                            status=200,
+                            content_type="application/json",
+                            body=_json.dumps(state),
+                        )
+
+                    def model_route(route):
+                        req = route.request
+                        if req.method == "POST":
+                            body = req.post_data_json or {}
+                            model_posts.append(body)
+                            state["model"] = body.get("model", "")
+                            route.fulfill(
+                                status=200,
+                                content_type="application/json",
+                                body=_json.dumps(
+                                    {
+                                        "ok": True,
+                                        "model": state["model"],
+                                        "backend": state["provider"],
+                                    }
+                                ),
+                            )
+                            return
+                        route.fulfill(
+                            status=200,
+                            content_type="application/json",
+                            body=_json.dumps(
+                                {
+                                    "ok": True,
+                                    "model": state["model"],
+                                    "backend": state["provider"],
+                                    "models": model_lists.get(state["provider"], []),
+                                }
+                            ),
+                        )
+
+                    page.route("**/api/v1/provider**", provider_route)
+                    page.route("**/api/v1/model", model_route)
+                    self._login(page, server)
+                    page.wait_for_selector(".sidebar .provider-select-btn", timeout=10000)
+                    self.assertIn(
+                        "Ollama", page.locator(".sidebar .provider-select-btn").inner_text()
+                    )
+                    self.assertIn(
+                        "OLLAMA // LOCAL",
+                        page.locator(".orb-side .brain-chip").inner_text(),
+                    )
+
+                    # Open modal from the sidebar provider control.
+                    page.locator(".sidebar .provider-select-btn").click()
+                    modal = page.locator(".provider-panel")
+                    modal.wait_for(timeout=5000)
+                    self.assertEqual(modal.locator(".provider-option").count(), 4)
+                    self.assertIn(
+                        "ACTIVE",
+                        modal.locator(".provider-option", has_text="Ollama").inner_text(),
+                    )
+                    self.assertIn(
+                        "KEY MISSING",
+                        modal.locator(
+                            ".provider-option", has_text="OpenRouter"
+                        ).inner_text(),
+                    )
+                    self.assertIn(
+                        "ACTIVE",
+                        modal.locator(".provider-model-row.current").inner_text(),
+                    )
+
+                    # Quick model switch within the current provider uses /model.
+                    modal.locator(
+                        ".provider-model-row", has_text="gemma4:12b-it-qat"
+                    ).click()
+                    modal.locator(".primary-btn", has_text="Use model").click()
+                    page.wait_for_selector(".provider-panel", state="detached", timeout=5000)
+                    self.assertEqual(model_posts[-1].get("model"), "gemma4:12b-it-qat")
+                    self.assertIn(
+                        "gemma4:12b-it-qat",
+                        page.locator(".sidebar .model-name").inner_text(),
+                    )
+
+                    # Open again from the OrbDeck brain chip and switch provider.
+                    page.locator(".orb-side .brain-chip").click()
+                    modal = page.locator(".provider-panel")
+                    modal.wait_for(timeout=5000)
+                    modal.locator(".provider-option", has_text="OpenRouter").click()
+                    self.assertEqual(modal.locator(".provider-model-row").count(), 0)
+                    self.assertIn(
+                        "Enter the OpenRouter API key",
+                        modal.locator(".provider-model-list").inner_text(),
+                    )
+                    modal.locator("#provider-api-key").fill("sk-or-test-12345")
+                    modal.locator("button", has_text="Load").click()
+                    modal.locator(".provider-model-row").first.wait_for(timeout=5000)
+                    self.assertEqual(provider_model_posts[-1].get("provider"), "openrouter")
+                    self.assertEqual(
+                        provider_model_posts[-1].get("api_key"), "sk-or-test-12345"
+                    )
+                    # Filter narrows the model list.
+                    modal.locator(".provider-filter").fill("claude")
+                    modal.locator(
+                        ".provider-model-row", has_text="anthropic/claude-3.5-sonnet"
+                    ).click()
+                    self.assertEqual(modal.locator(".provider-model-row").count(), 2)
+                    modal.locator(".primary-btn", has_text="Switch to OpenRouter").click()
+                    page.wait_for_selector(".provider-panel", state="detached", timeout=5000)
+                    self.assertEqual(provider_posts[-1].get("provider"), "openrouter")
+                    self.assertEqual(
+                        provider_posts[-1].get("model"),
+                        "anthropic/claude-3.5-sonnet",
+                    )
+                    self.assertEqual(
+                        provider_posts[-1].get("base_url"),
+                        "https://openrouter.ai/api/v1",
+                    )
+                    self.assertEqual(
+                        provider_posts[-1].get("api_key"), "sk-or-test-12345"
+                    )
+                    self.assertIn(
+                        "OpenRouter",
+                        page.locator(".sidebar .provider-select-btn").inner_text(),
+                    )
+                    self.assertIn(
+                        "REMOTE",
+                        page.locator(".sidebar .local-badge").inner_text(),
+                    )
+                    self.assertEqual(
+                        "anthropic/claude-3.5-sonnet",
+                        page.locator(".sidebar .model-name").inner_text(),
+                    )
+                    self.assertIn(
+                        "OPENROUTER // CLOUD",
+                        page.locator(".orb-side .brain-chip").inner_text(),
+                    )
+
+                    # Escape closes the modal.
+                    page.locator(".orb-side .brain-chip").click()
+                    page.locator(".provider-panel").wait_for(timeout=5000)
+                    page.keyboard.press("Escape")
+                    page.wait_for_selector(".provider-panel", state="detached", timeout=5000)
+                    self.assertEqual(errors, [])
+                finally:
+                    browser.close()
+        finally:
+            server.stop()
+            tmp.cleanup()
+
     def test_dna_workspace_room_flow_and_proposal_review(self):
         sync_playwright, executable = self._require_browser()
         tmp = tempfile.TemporaryDirectory()

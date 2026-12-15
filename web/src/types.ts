@@ -140,6 +140,39 @@ export interface ModelInfo {
   models: string[];
 }
 
+export interface ProviderOption {
+  id: string;
+  name: string;
+  description: string;
+  default_url: string;
+  needs_key: boolean;
+  available: boolean;
+  key_set: boolean;
+}
+
+export interface ProviderInfo {
+  ok: boolean;
+  provider: string;
+  model: string;
+  base_url: string;
+  providers: ProviderOption[];
+}
+
+export interface ProviderModelsResult {
+  ok: boolean;
+  provider: string;
+  base_url: string;
+  models: string[];
+}
+
+export interface ProviderApplyResult {
+  ok: boolean;
+  provider: string;
+  model: string;
+  base_url: string;
+  message?: string;
+}
+
 export interface ToolInfo {
   name: string;
   description: string;

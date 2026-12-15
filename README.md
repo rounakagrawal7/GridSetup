@@ -1048,7 +1048,10 @@ Features:
 - **Streaming chat** with GRID briefings, markdown rendering, token/latency chips and copy/speak controls.
 - **Threads / replay**, approval cards, tool cards, `grid.ui` cards and artifact cards.
 - **Tool dock + quick runner** with all tools grouped (Files, Research, Voice, Memory, System, Skills, Auto, Comms) and approve-on-demand for protected tools.
-- **Brain card** showing local vs cloud provider and switching models.
+- **Model & provider routing** — the sidebar brain card has a **Provider // Switch** control (and the deck's brain chip is clickable) opening a **Model & provider** modal:
+  - lists every provider reported by the host (Ollama, LM Studio, OpenRouter, OpenAI) with availability and key status (`ACTIVE`, `READY`, `KEY SAVED`, `KEY MISSING`, `UNAVAILABLE`)
+  - edits the provider base URL (with reset-to-default), accepts an API key for cloud providers via a password field (stored only on the host; never in browser storage), and loads/filters models for the chosen provider
+  - switching provider calls `POST /api/v1/provider` and reinitializes GRID's active brain; changing model within the current provider calls `POST /api/v1/model`; the sidebar provider/model readout, local/cloud badge and deck brain chip update immediately
 - **Slash command palette** with subcommands and host commands (`/memory`, `/security`, `/browser`, `/voice`, `/life`, `/subagents`, etc.).
 - **Voice controls**: device browser speech synthesis by default with voice/gender/rate/auto-speak settings; optional host `/voice` mode.
 - **Responsive layout**: full command deck on desktop; on phone/tablet the workspace tabs collapse to icons, DNA rooms become a slide-over drawer with a Rooms button, and Life cards stack vertically.

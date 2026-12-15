@@ -2,6 +2,20 @@
 
 ## v3.2 - authorized reverse-engineering (in progress)
 
+- Web provider selection: added a **Provider // Switch** control in the sidebar
+  brain card and made the deck brain chip clickable; both open a **Model &
+  provider** modal listing Ollama, LM Studio, OpenRouter and OpenAI with
+  availability/key status. The modal supports editing the provider base URL,
+  pasting a cloud API key (stored only on the host config, masked password
+  input), loading/filtering models for the selected provider, switching
+  providers via `POST /api/v1/provider`, and switching models within the
+  current provider via `POST /api/v1/model`. The sidebar provider name,
+  local/cloud badge, model readout and deck brain chip refresh immediately
+  after applying. Added `ProviderModal.tsx`, `provider.css`, `getProvider` /
+  `getProviderModels` / `setProvider` API helpers, and a Playwright test in
+  `tests/test_web_workspaces.py` covering quick model switch, OpenRouter API key
+  flow, model filtering, provider switch and Escape-to-close.
+
 - Web Life + DNA workspaces: added Chat / Life / DNA workspace switching in the
   command-deck topbar and sidebar (persisted; `/life` and `/dna` jump directly).
   The Life workspace controls Start/Pause/Resume/Stop with optional focus, shows

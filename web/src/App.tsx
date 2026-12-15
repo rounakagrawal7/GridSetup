@@ -24,6 +24,7 @@ import {
   ApiError,
   getHealth,
   getModel,
+  getProvider,
   getThread,
   getThreads,
   getTools,
@@ -50,6 +51,7 @@ import type {
   HealthInfo,
   ModelInfo,
   OrbState,
+  ProviderInfo,
   ThreadSummary,
   ToolInfo,
   Workspace,
@@ -61,6 +63,7 @@ import { DnaWorkspace } from "./components/DnaWorkspace";
 import { LifeWorkspace } from "./components/LifeWorkspace";
 import { LoginScreen } from "./components/LoginScreen";
 import { OrbDeck } from "./components/OrbDeck";
+import { ProviderModal } from "./components/ProviderModal";
 import { RightRail } from "./components/RightRail";
 import { Sidebar } from "./components/Sidebar";
 import { SlashPalette } from "./components/SlashPalette";
@@ -136,6 +139,8 @@ export default function App() {
   const [phase, setPhase] = useState<Phase>("loading");
   const [health, setHealth] = useState<HealthInfo | null>(null);
   const [modelInfo, setModelInfo] = useState<ModelInfo | null>(null);
+  const [providerInfo, setProviderInfo] = useState<ProviderInfo | null>(null);
+  const [providerOpen, setProviderOpen] = useState(false);
   const [tools, setTools] = useState<ToolInfo[]>([]);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string>("");
@@ -191,12 +196,14 @@ export default function App() {
     try {
       const healthInfo = await getHealth();
       setHealth(healthInfo);
-      const [modelRes, toolsRes, threadsRes] = await Promise.all([
+      const [modelRes, providerRes, toolsRes, threadsRes] = await Promise.all([
         getModel().catch(() => null),
+        getProvider().catch(() => null),
         getTools().catch(() => null),
         getThreads().catch(() => null),
       ]);
       if (modelRes) setModelInfo(modelRes);
+      if (providerRes) setProviderInfo(providerRes);
       if (toolsRes) setTools(toolsRes.tools || []);
       const threadList = threadsRes?.threads || [];
       setThreads(threadList);
@@ -248,7 +255,7 @@ export default function App() {
     const handler = (event: KeyboardEvent) => {
       if (phase !== "ready") return;
       if (event.defaultPrevented) return;
-      if (event.key === "Escape" && coreFocus && !voiceOpen) {
+      if (event.key === "Escape" && coreFocus && !voiceOpen && !providerOpen) {
         event.preventDefault();
         setCoreFocus(false);
         return;
@@ -288,7 +295,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [phase, coreFocus, voiceOpen, workspace]);
+  }, [phase, coreFocus, voiceOpen, workspace, providerOpen]);
 
   async function handleLogin(code: string) {
     setLoginBusy(true);
@@ -314,9 +321,11 @@ export default function App() {
     dispatch({ type: "reset" });
     setHealth(null);
     setModelInfo(null);
+    setProviderInfo(null);
     setTools([]);
     setThreads([]);
     setVoiceOpen(false);
+    setProviderOpen(false);
     setCoreFocus(false);
     setSidebarOpen(false);
     setPhase("login");
@@ -384,6 +393,9 @@ export default function App() {
       await setModel(model);
       const info = await getModel();
       setModelInfo(info);
+      setProviderInfo((previous) =>
+        previous ? { ...previous, model: info.model } : previous,
+      );
       setHealth((previous) =>
         previous ? { ...previous, model: info.model, backend: info.backend } : previous,
       );
@@ -399,6 +411,24 @@ export default function App() {
         tone: "error",
       });
     }
+  }
+
+  async function handleProviderApplied(message: string) {
+    setProviderOpen(false);
+    const [modelRes, providerRes] = await Promise.all([
+      getModel().catch(() => null),
+      getProvider().catch(() => null),
+    ]);
+    if (modelRes) {
+      setModelInfo(modelRes);
+      setHealth((previous) =>
+        previous
+          ? { ...previous, model: modelRes.model, backend: modelRes.backend }
+          : previous,
+      );
+    }
+    if (providerRes) setProviderInfo(providerRes);
+    dispatch({ type: "note", text: message || "Brain updated.", tone: "success" });
   }
 
   async function handleApproval(
@@ -670,12 +700,14 @@ export default function App() {
         <Sidebar
           health={health}
           modelInfo={modelInfo}
+          providerInfo={providerInfo}
           threads={threads}
           activeThreadId={activeThreadId}
           onNewThread={newThread}
           onOpenThread={(id) => void openThread(id)}
           onRefreshThreads={() => void refreshThreads()}
           onModelChange={(model) => void handleModelChange(model)}
+          onOpenProvider={() => setProviderOpen(true)}
           onLogout={() => void handleLogout()}
           speech={speech}
           onOpenVoice={() => setVoiceOpen(true)}
@@ -792,8 +824,10 @@ export default function App() {
                 status={session.status}
                 health={health}
                 modelInfo={modelInfo}
+                providerInfo={providerInfo}
                 speech={speech}
                 onOpenVoice={() => setVoiceOpen(true)}
+                onOpenProvider={() => setProviderOpen(true)}
                 onExpand={openCoreFocus}
                 reducedMotion={reducedMotion}
                 toolCount={tools.length}
@@ -912,6 +946,15 @@ export default function App() {
         />
       ) : null}
       <VoiceModal open={voiceOpen} onClose={() => setVoiceOpen(false)} speech={speech} />
+      {providerOpen ? (
+        <ProviderModal
+          info={providerInfo}
+          currentModels={modelInfo?.models || []}
+          onClose={() => setProviderOpen(false)}
+          onApplied={handleProviderApplied}
+          onAuthLost={handleAuthLost}
+        />
+      ) : null}
     </div>
   );
 }

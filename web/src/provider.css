@@ -1,0 +1,522 @@
+/* ──────────────────────────────────────────────────────────────────
+   Provider selection: sidebar brain card + model/provider modal
+   ────────────────────────────────────────────────────────────────── */
+
+.provider-select-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 7px 0 5px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid rgba(110, 255, 200, 0.14);
+  background: rgba(4, 14, 11, 0.55);
+  color: var(--text-soft);
+  text-align: left;
+  transition: 140ms ease;
+}
+
+.provider-select-btn:hover {
+  border-color: rgba(72, 255, 165, 0.42);
+  background: rgba(72, 255, 165, 0.07);
+  color: var(--green-bright);
+}
+
+.provider-select-btn > svg:first-child {
+  flex-shrink: 0;
+  color: var(--green);
+}
+
+.provider-select-btn.cloud {
+  border-color: rgba(255, 190, 89, 0.24);
+}
+
+.provider-select-btn.cloud:hover {
+  border-color: rgba(255, 190, 89, 0.48);
+  background: rgba(255, 190, 89, 0.07);
+}
+
+.provider-select-btn.cloud > svg:first-child {
+  color: var(--amber);
+}
+
+.provider-select-btn > span {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.provider-select-btn small {
+  font-family: var(--font-mono);
+  font-size: 7px;
+  letter-spacing: 0.13em;
+  color: var(--muted);
+}
+
+.provider-select-btn strong {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.provider-select-caret {
+  flex-shrink: 0;
+  opacity: 0.65;
+}
+
+/* Make the OrbDeck brain chip a clickable provider control */
+button.brain-chip {
+  width: 100%;
+  appearance: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: 140ms ease;
+}
+
+button.brain-chip:hover {
+  border-color: rgba(72, 255, 165, 0.48);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.25);
+}
+
+button.brain-chip.cloud:hover {
+  border-color: rgba(169, 149, 255, 0.52);
+}
+
+button.brain-chip:focus-visible,
+.provider-option:focus-visible,
+.provider-model-row:focus-visible,
+.provider-select-btn:focus-visible {
+  outline: 2px solid rgba(72, 255, 165, 0.6);
+  outline-offset: 2px;
+}
+
+/* ── Modal ───────────────────────────────────────────────────────── */
+
+.provider-panel {
+  width: min(620px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.provider-current-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(110, 255, 200, 0.12);
+  background: rgba(4, 14, 11, 0.5);
+  font-size: 11px;
+  color: var(--text-soft);
+}
+
+.provider-current-line code {
+  color: var(--green-bright);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.provider-current-line small {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  color: var(--dim);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.provider-current-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 9px rgba(72, 255, 165, 0.8);
+  flex-shrink: 0;
+}
+
+.provider-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.provider-section .field-label {
+  margin-bottom: 0;
+}
+
+.provider-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.provider-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 9px;
+  border-radius: 12px;
+  border: 1px solid rgba(110, 255, 200, 0.12);
+  background: rgba(4, 14, 11, 0.55);
+  color: var(--text);
+  text-align: left;
+  transition: 140ms ease;
+}
+
+.provider-option:hover:not(:disabled) {
+  border-color: rgba(110, 255, 200, 0.3);
+  background: rgba(8, 24, 19, 0.66);
+}
+
+.provider-option.selected {
+  border-color: rgba(72, 255, 165, 0.45);
+  background: linear-gradient(
+    135deg,
+    rgba(72, 255, 165, 0.13),
+    rgba(71, 230, 255, 0.04)
+  );
+  box-shadow: inset 0 0 20px rgba(72, 255, 165, 0.06);
+}
+
+.provider-option.cloud.selected {
+  border-color: rgba(255, 190, 89, 0.48);
+  background: linear-gradient(
+    135deg,
+    rgba(255, 190, 89, 0.12),
+    rgba(169, 149, 255, 0.05)
+  );
+  box-shadow: inset 0 0 20px rgba(255, 190, 89, 0.05);
+}
+
+.provider-option:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.provider-option-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border: 1px solid rgba(110, 255, 200, 0.14);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--green);
+}
+
+.provider-option.cloud .provider-option-icon {
+  color: var(--amber);
+  border-color: rgba(255, 190, 89, 0.2);
+}
+
+.provider-option-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.provider-option-copy strong {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.provider-option-copy small {
+  font-size: 9px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.provider-status {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 7px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 2px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(110, 255, 200, 0.14);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.provider-status.active {
+  color: var(--green-bright);
+  border-color: rgba(72, 255, 165, 0.35);
+  background: rgba(72, 255, 165, 0.08);
+}
+
+.provider-status.warn {
+  color: var(--amber);
+  border-color: rgba(255, 190, 89, 0.32);
+  background: rgba(255, 190, 89, 0.07);
+}
+
+.provider-config {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+
+.provider-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.provider-field > label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.provider-key-state {
+  font-size: 7px;
+  letter-spacing: 0.08em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(72, 255, 165, 0.28);
+  color: var(--green-bright);
+  background: rgba(72, 255, 165, 0.07);
+}
+
+.provider-key-state.missing {
+  color: var(--amber);
+  border-color: rgba(255, 190, 89, 0.32);
+  background: rgba(255, 190, 89, 0.07);
+}
+
+.provider-inline-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.provider-inline-field .text-input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 8px 10px;
+}
+
+.provider-inline-field .ghost-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.provider-key-input {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.provider-key-input svg {
+  position: absolute;
+  left: 9px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.provider-key-input .text-input {
+  padding-left: 29px;
+}
+
+.provider-field .field-help {
+  margin: 1px 0 0;
+}
+
+.provider-model-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.provider-model-count {
+  margin-left: 4px;
+  color: var(--dim);
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+
+.provider-model-tools {
+  display: flex;
+  gap: 5px;
+}
+
+.provider-filter {
+  padding: 7px 10px;
+  font-size: 11px;
+}
+
+.provider-model-list {
+  min-height: 96px;
+  max-height: 226px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid rgba(110, 255, 200, 0.12);
+  background: rgba(2, 9, 7, 0.55);
+}
+
+.provider-model-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.provider-model-empty strong {
+  color: var(--green-bright);
+  font-weight: 500;
+}
+
+.provider-model-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-soft);
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  transition: 120ms ease;
+}
+
+.provider-model-row:hover:not(:disabled) {
+  background: rgba(72, 255, 165, 0.06);
+  color: var(--text);
+}
+
+.provider-model-row.selected {
+  border-color: rgba(72, 255, 165, 0.35);
+  background: rgba(72, 255, 165, 0.1);
+  color: var(--green-bright);
+}
+
+.provider-model-row.current:not(.selected) {
+  color: #d9f8ec;
+}
+
+.provider-model-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.provider-model-badge {
+  flex-shrink: 0;
+  font-size: 7px;
+  letter-spacing: 0.08em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(72, 255, 165, 0.28);
+  color: var(--green-bright);
+}
+
+.provider-model-check {
+  flex-shrink: 0;
+  color: var(--green-bright);
+}
+
+.provider-model-more {
+  padding: 6px 9px 4px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--dim);
+  text-align: center;
+}
+
+.provider-error {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 98, 123, 0.32);
+  background: rgba(255, 98, 123, 0.08);
+  color: #ffd0d8;
+  font-size: 11px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.provider-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.provider-foot-note {
+  flex: 1;
+  min-width: 140px;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  line-height: 1.5;
+  color: var(--dim);
+}
+
+.provider-note {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+@media (max-width: 560px) {
+  .provider-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .provider-panel {
+    padding: 13px;
+  }
+  .provider-current-line small {
+    margin-left: 0;
+    width: 100%;
+  }
+  .provider-actions .ghost-btn,
+  .provider-actions .primary-btn {
+    flex: 1;
+  }
+  .provider-foot-note {
+    flex-basis: 100%;
+  }
+  .provider-model-list {
+    max-height: 190px;
+  }
+}

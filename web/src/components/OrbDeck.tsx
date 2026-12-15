@@ -10,7 +10,12 @@ import {
   Square,
   Volume2,
 } from "lucide-react";
-import type { HealthInfo, ModelInfo, OrbState } from "../types";
+import type {
+  HealthInfo,
+  ModelInfo,
+  OrbState,
+  ProviderInfo,
+} from "../types";
 import type { SpeechController } from "../speech";
 import { STATE_COPY } from "../orbCopy";
 import { AvatarCore } from "./AvatarCore";
@@ -20,8 +25,10 @@ export function OrbDeck({
   status,
   health,
   modelInfo,
+  providerInfo,
   speech,
   onOpenVoice,
+  onOpenProvider,
   onExpand,
   reducedMotion,
   toolCount,
@@ -32,8 +39,10 @@ export function OrbDeck({
   status: string;
   health: HealthInfo | null;
   modelInfo: ModelInfo | null;
+  providerInfo: ProviderInfo | null;
   speech: SpeechController;
   onOpenVoice: () => void;
+  onOpenProvider: () => void;
   onExpand: () => void;
   reducedMotion: boolean;
   toolCount?: number;
@@ -41,9 +50,15 @@ export function OrbDeck({
   onCyclePreview: () => void;
 }) {
   const copy = STATE_COPY[orbState];
-  const backend = modelInfo?.backend || health?.backend || "";
+  const backend =
+    providerInfo?.provider || modelInfo?.backend || health?.backend || "";
   const isLocal = ["ollama", "lm_studio"].includes(backend);
-  const model = modelInfo?.model || health?.model || "unknown";
+  const providerName =
+    providerInfo?.providers?.find((item) => item.id === backend)?.name ||
+    (backend
+      ? backend.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+      : "Unknown");
+  const model = modelInfo?.model || providerInfo?.model || health?.model || "unknown";
 
   return (
     <section className={`orb-deck state-${orbState}`}>
@@ -92,13 +107,20 @@ export function OrbDeck({
         </div>
       </motion.div>
       <div className="orb-side">
-        <div className={`brain-chip ${isLocal ? "local" : "cloud"}`}>
+        <button
+          type="button"
+          className={`brain-chip ${isLocal ? "local" : "cloud"}`}
+          onClick={onOpenProvider}
+          title="Change provider and model"
+        >
           <BrainCircuit size={15} />
           <div>
-            <span>{isLocal ? "LOCAL BRAIN" : "CLOUD BRAIN"}</span>
+            <span>
+              {providerName.toUpperCase()} // {isLocal ? "LOCAL" : "CLOUD"}
+            </span>
             <strong>{model}</strong>
           </div>
-        </div>
+        </button>
         <div className="orb-side-row">
           <button
             type="button"

@@ -4,6 +4,9 @@ import {
   AudioLines,
   BrainCircuit,
   Check,
+  ChevronDown,
+  Cloud,
+  Cpu,
   GitBranch,
   LogOut,
   MessageSquare,
@@ -13,7 +16,13 @@ import {
   Square,
   X,
 } from "lucide-react";
-import type { HealthInfo, ModelInfo, ThreadSummary, Workspace } from "../types";
+import type {
+  HealthInfo,
+  ModelInfo,
+  ProviderInfo,
+  ThreadSummary,
+  Workspace,
+} from "../types";
 import type { SpeechController } from "../speech";
 
 function formatTime(value: string): string {
@@ -37,6 +46,8 @@ export function Sidebar({
   onOpenThread,
   onRefreshThreads,
   onModelChange,
+  onOpenProvider,
+  providerInfo,
   onLogout,
   speech,
   onOpenVoice,
@@ -47,12 +58,14 @@ export function Sidebar({
 }: {
   health: HealthInfo | null;
   modelInfo: ModelInfo | null;
+  providerInfo: ProviderInfo | null;
   threads: ThreadSummary[];
   activeThreadId: string;
   onNewThread: () => void;
   onOpenThread: (id: string) => void;
   onRefreshThreads: () => void;
   onModelChange: (model: string) => void;
+  onOpenProvider: () => void;
   onLogout: () => void;
   speech: SpeechController;
   onOpenVoice: () => void;
@@ -62,14 +75,20 @@ export function Sidebar({
   onClose: () => void;
 }) {
   const [switching, setSwitching] = useState(false);
-  const backend = modelInfo?.backend || health?.backend || "";
+  const backend =
+    providerInfo?.provider || modelInfo?.backend || health?.backend || "";
   const isLocal = ["ollama", "lm_studio"].includes(backend);
+  const providerName =
+    providerInfo?.providers?.find((item) => item.id === backend)?.name ||
+    (backend
+      ? backend.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+      : "Unknown");
   const models = modelInfo?.models?.length
     ? modelInfo.models
     : modelInfo?.model
       ? [modelInfo.model]
       : [];
-  const model = modelInfo?.model || health?.model || "unknown";
+  const model = modelInfo?.model || providerInfo?.model || health?.model || "unknown";
 
   async function changeModel(next: string) {
     if (!next || next === model) return;
@@ -195,6 +214,20 @@ export function Sidebar({
               {isLocal ? "ON-DEVICE" : "REMOTE"}
             </span>
           </div>
+          <button
+            type="button"
+            className={`provider-select-btn ${isLocal ? "local" : "cloud"}`}
+            onClick={onOpenProvider}
+            title="Change provider and model"
+            aria-label="Change provider and model"
+          >
+            {isLocal ? <Cpu size={14} /> : <Cloud size={14} />}
+            <span>
+              <small>PROVIDER // SWITCH</small>
+              <strong>{providerName}</strong>
+            </span>
+            <ChevronDown size={13} className="provider-select-caret" />
+          </button>
           <div className="model-name">{model}</div>
           <div className="model-switch-row">
             <select
