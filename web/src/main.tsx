@@ -10,6 +10,7 @@ import App from "./App";
 import "./styles.css";
 import "./deck.css";
 import "./focus.css";
+import "./avatar.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

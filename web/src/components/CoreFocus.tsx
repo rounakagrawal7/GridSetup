@@ -5,8 +5,8 @@ import type { PaletteState } from "../commands";
 import type { HealthInfo, ModelInfo, OrbState, ChatItem } from "../types";
 import type { SpeechController } from "../speech";
 import { STATE_COPY } from "../orbCopy";
+import { AvatarCore } from "./AvatarCore";
 import { FocusConsole } from "./FocusConsole";
-import { OrbCore } from "./OrbCore";
 
 export function CoreFocus({
   open,
@@ -85,7 +85,7 @@ export function CoreFocus({
       </div>
 
       <div className="focus-stage">
-        <OrbCore state={orbState} reducedMotion={reducedMotion} fullscreen />
+        <AvatarCore state={orbState} reducedMotion={reducedMotion} variant="full" />
       </div>
 
       <div className="focus-vignette" aria-hidden="true" />
@@ -101,7 +101,7 @@ export function CoreFocus({
           <img src="/grid-mark.svg" alt="" />
           <div>
             <strong>GRID</strong>
-            <span>REACTOR CORE // IMMERSIVE</span>
+            <span>GRID AVATAR // IMMERSIVE</span>
           </div>
         </div>
         <div className="focus-top-right">
@@ -122,7 +122,7 @@ export function CoreFocus({
       </header>
 
       <div className="focus-hint" aria-hidden="true">
-        MOVE POINTER TO STEER CORE <b>//</b> CHAT BELOW <b>//</b> ESC TO EXIT
+        MOVE POINTER TO STEER AVATAR <b>//</b> CHAT BELOW <b>//</b> ESC TO EXIT
       </div>
 
       <aside className="focus-telemetry" aria-hidden="true">

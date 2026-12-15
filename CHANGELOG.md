@@ -2,6 +2,17 @@
 
 ## v3.2 - authorized reverse-engineering (in progress)
 
+- Animated GRID avatar: built the rigged full-body character in Blender
+  (23-bone armature, 116 skinned meshes, hair sway bones) with six looping
+  actions (`Idle`, `Thinking`, `Tool`, `Approval`, `Speaking`, `Error`), exported
+  to `web/public/models/grid_avatar.glb` (3.8 MB), and wired it into the web
+  Command Deck via `AvatarCore.tsx`. The deck shows the half-body avatar; the
+  fullscreen stage shows the full body on a Three.js reactor dais with
+  state-driven `AnimationMixer` crossfades, pointer steering and mobile camera
+  fitting. The plasma orb remains for login/boot and as load-failure fallback.
+  AI image-to-3D samples from the reference image were evaluated as a likeness
+  source; deformation tests tore the fragmented mesh, so the rigged sculpt is
+  the primary animated character.
 - Web Command Deck: added `web/` (React + TypeScript + Vite) with a custom
   cinematic Command Deck design system: animated particle/constellation
   backdrop, aurora blooms, perspective horizon grid, HUD-panel glass, hero

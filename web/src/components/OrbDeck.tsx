@@ -12,7 +12,7 @@ import {
 import type { HealthInfo, ModelInfo, OrbState } from "../types";
 import type { SpeechController } from "../speech";
 import { STATE_COPY } from "../orbCopy";
-import { OrbCore } from "./OrbCore";
+import { AvatarCore } from "./AvatarCore";
 
 export function OrbDeck({
   orbState,
@@ -50,7 +50,7 @@ export function OrbDeck({
         title="Open fullscreen core (F)"
         aria-label="Open fullscreen GRID core"
       >
-        <OrbCore state={orbState} reducedMotion={reducedMotion} />
+        <AvatarCore state={orbState} reducedMotion={reducedMotion} variant="deck" />
         <span className="orb-hud-tag tag-a">
           <Cpu size={10} /> {isLocal ? "LOCAL CORE" : "CLOUD CORE"}
         </span>
@@ -61,7 +61,7 @@ export function OrbDeck({
         </span>
         <div className="orb-readout">
           <span className="orb-readout-dot" />
-          CORE {orbState.toUpperCase()}
+          AVATAR {orbState.toUpperCase()}
         </div>
       </button>
       <motion.div
