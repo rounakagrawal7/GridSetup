@@ -20,9 +20,11 @@
 
 ---
 
-| TUI workspace | Radio & SDR |
+| Web Command Deck | Compose Desktop |
 |---|---|
-| ![GRID session](screenshots/grid_session.png) | ![Radio & SDR](screenshots/radio_sdr.png) |
+| ![Web Command Deck](screenshots/web_command_deck.png) | ![Compose Desktop](screenshots/desktop_app.png) |
+| **Terminal workspace (TUI)** | **Radio & SDR** |
+| ![Terminal workspace (TUI)](screenshots/tui_workspace.png) | ![Radio & SDR](screenshots/radio_sdr.png) |
 | **Satellite tracking** | **Microcontroller IoT** |
 | ![Satellite tracking](screenshots/satellite.png) | ![Microcontroller](screenshots/microcontroller.png) |
 
