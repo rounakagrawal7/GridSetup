@@ -6843,20 +6843,44 @@ private fun httpGet(url: String, apiKey: String?): String {
 }
 
 private fun findProjectRoot(): File? {
-    var directory: File? = File(System.getProperty("user.dir")).absoluteFile
-    repeat(5) {
-        val current = directory ?: return null
-        if (File(current, "grid_agent.py").isFile) return current
-        directory = current.parentFile
+    val starts = mutableListOf<File>()
+    starts.add(File(System.getProperty("user.dir")).absoluteFile)
+    try {
+        val appPath = System.getProperty("jpackage.app-path")
+        if (!appPath.isNullOrBlank()) {
+            File(appPath).absoluteFile.parentFile?.let { starts.add(it) }
+        }
+    } catch (_: Exception) {
+    }
+    for (start in starts) {
+        var directory: File? = start
+        repeat(6) {
+            val current = directory
+            if (current != null) {
+                if (File(current, "grid_agent.py").isFile) return current
+                directory = current.parentFile
+            }
+        }
     }
     return null
 }
 
 private fun pythonExecutable(root: File): String {
-    val windows = File(root, ".venv/Scripts/python.exe")
-    if (windows.isFile) return windows.absolutePath
-    val unix = File(root, ".venv/bin/python")
-    if (unix.isFile) return unix.absolutePath
+    val override = System.getenv("GRID_PYTHON")?.trim().orEmpty()
+    if (override.isNotBlank() && File(override).isFile) return override
+    val candidates = listOf(
+        // Standalone installer layout: private embeddable Python runtime.
+        File(root, "runtime/python/pythonw.exe"),
+        File(root, "runtime/python/python.exe"),
+        File(root, "runtime/python/bin/python3"),
+        File(root, "runtime/python/bin/python"),
+        // Source checkout layout.
+        File(root, ".venv/Scripts/python.exe"),
+        File(root, ".venv/bin/python"),
+    )
+    for (candidate in candidates) {
+        if (candidate.isFile) return candidate.absolutePath
+    }
     return if (System.getProperty("os.name").lowercase().contains("win")) "python" else "python3"
 }
 

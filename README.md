@@ -9,7 +9,7 @@
 [![CI](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml/badge.svg)](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE.md)
-[![Tests](https://img.shields.io/badge/Tests-504%20passing-brightgreen.svg)](#validation)
+[![Tests](https://img.shields.io/badge/Tests-558%20passing-brightgreen.svg)](#validation)
 [![Clients](https://img.shields.io/badge/Clients-TUI%20%7C%20Desktop%20%7C%20Android%20%7C%20Web-7F52FF.svg)](#clients)
 [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00b894.svg)](docs/ADR-0002-kmp-agent-ui.md)
 [![Local-first](https://img.shields.io/badge/Local--First-No%20account%20required-green.svg)](#security-and-privacy)
@@ -89,6 +89,11 @@ What makes GRID different from a general chat wrapper:
 ## Highlights
 
 - **Launch-on-demand by default** — GRID adds no Windows Startup shortcuts and no tray icon during setup; it starts only when you open Desktop, TUI or Web. Closing Desktop stops the local host if Desktop started it, and the optional background Life resident + tray are opt-in via `install_autostart.ps1` (undo with `uninstall_autostart.ps1`).
+- **Standalone Windows installer + auto-update** ? `tools/build_installer.py` builds a self-extracting `GRID-Setup-<version>.exe` (bundled private Python runtime, Compose Desktop `GRID.exe`, web Command Deck, skills, uninstaller, per-user install to `%LOCALAPPDATA%\GRID\app`). Optional tray/Life autostart checkboxes are unchecked by default. `.github/workflows/release.yml` builds and publishes the installer on `v*` tags; Settings ? **GRID updates** checks GitHub Releases, downloads with SHA-256 digest verification and starts the installer; CLI: `--check-update`, `--update`, `--version`.
+- **Messaging gateway + scheduled delivery** ? optional Telegram long polling, Slack and Discord webhooks, and a generic JSON webhook with fail-closed callback auth and sender/channel allowlists. Scheduled prompts run on host timers with friendly times (`in 10m`, `daily 09:00`, `weekly monday 09:00`, `every 2h`) and deliver replies through a configured channel or stay local; manage from Settings or `/schedule ...` / `/gateway ...`.
+- **Voice mode + wake word** ? optional continuous conversation in the Web Command Deck (and its Desktop/Unreal embedded panels): live transcript, waveform and avatar energy, auto-send, auto-speak, configurable wake phrase (`Hey GRID`), browser speech recognition with a local host-STT chunk fallback. Voice mode is off by default.
+- **Game-like polish + cinematic demo mode** ? optional WebAudio sound cues (send/reply/wake/cinematic, muteable), smooth transitions, a richer fullscreen Core scene (reactor rings, energy particles, light beams, drifting camera), speaking/lip-sync energy reactions and a cinematic overlay (`Cinematic` button or `C` in chat, `Esc` to exit).
+- **Optional Unreal Core prototype** ? `clients/GridCore` is a small Unreal Engine 5.9 companion: procedural reactor room + animated GRID avatar + native Slate command panel (SSE chat, slash commands, host-voice toggle) + embedded Web Command Deck/voice panel with auto-login, all against the same local GRID host API. It is optional and does not replace Compose Desktop; see `clients/GridCore/README.md`.
 - **Persistent Life loop** — start with an optional focus, pause/resume, stop; live activity feed, status, goals and diary.
 - **Four first-class clients + classic CLI** — TUI, Compose Desktop, Android and a React/Vite Web Command Deck served same-origin by the host.
 - **Animated Web avatar** — rigged 3D character with six looping state animations (`Idle`, `Thinking`, `Tool`, `Approval`, `Speaking`, `Error`) generated with local Kimodo text-to-motion and retargeted to the 23-bone GRID rig, Meshopt-compressed to ~0.92 MB and lazy-loaded.
@@ -99,7 +104,7 @@ What makes GRID different from a general chat wrapper:
 - **Layered memory with governance** — forget with tombstones, edit with provenance, hybrid recall, and full output search through SQLite FTS5 refs.
 - **DNA Level 2 rooms** — live SSE transcripts, `@grid` / `@opencode` mentions, Level 2 proposals with tests, diffs, Request changes, Approve/Reject and generation records.
 - **Subagents, browser automation, local TTS, Agent Skills, MCP client/server, OpenCode bridge.**
-- **Extensive verification** — 504 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
+- **Extensive verification** — 558 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
 - **Runs offline** — web bundle is prebuilt in `web/dist`; no Node.js needed to use the Web Command Deck.
 
 ---
@@ -150,6 +155,7 @@ Only **one GRID process can own `grid_data.duckdb` at a time**. Run the host wit
 | **Tesseract OCR** *(optional)* | Image text extraction (`winget install UB-Mannheim.TesseractOCR`) |
 | **Node 22.23.4+ and Chrome-family browser** *(optional)* | Full REA backend (`rea-agents`); a native fallback works without it |
 | **pystray** *(optional)* | System tray launcher |
+| **Unreal Engine 5.9 + Visual Studio 2022 C++** *(optional)* | Building/running the optional `clients/GridCore` companion prototype |
 
 > Users do **not** need Node.js to run the Web Command Deck — the built bundle ships in `web/dist/`.
 
@@ -187,6 +193,23 @@ cd GridSetup
 ```
 
 The installer creates `.venv`, installs dependencies, creates `config.json`, and installs a per-user `grid` command plus shortcuts. Add `-NoLaunch` / `--no-launch` if you only want setup.
+
+### 2b. Standalone Windows installer (no Python required)
+
+Download the latest `GRID-Setup-<version>.exe` from [GitHub Releases](https://github.com/rounakagrawal7/GridSetup/releases), run it and open **GRID** from the Start Menu/Desktop shortcut. The installer is per-user (no admin) into `%LOCALAPPDATA%\GRID\app`, bundles a private Python runtime, the Compose Desktop `GRID.exe`, `web/dist`, skills and an uninstaller, and preserves local config/memory on update. Optional tray-at-sign-in and background-Life checkboxes are **off by default**.
+
+```powershell
+# Build locally (downloads embeddable Python + pip wheels, compiles bootstrapper with csc.exe)
+python tools\build_installer.py --build-desktop
+# Fast smoke build / installer self-extract check
+python tools\build_installer.py --skip-runtime --skip-desktop --output dist\GRID-Setup-smoke.exe
+dist\GRID-Setup-smoke.exe --extract-only $env:TEMP\grid-smoke
+# Check / install updates from the CLI
+.\grid_agent.py --check-update
+.\grid_agent.py --update
+```
+
+`--version`, `--check-update` and `--update` flags are supported by `grid_agent.py`; the updater only trusts GitHub release hosts (or the configured `updates.api_url`) and verifies the release asset's SHA-256 digest when GitHub publishes one.
 
 ### 3. Launch
 
@@ -234,6 +257,9 @@ On Linux/macOS use `.venv/bin/python` and `.venv/bin/pip`.
 | `--resident` | Run always-on GRID Life resident |
 | `--autopilot [goal]` | Classic foreground autopilot |
 | `--connect [url]` | TUI attaches to a running host instead of opening DuckDB |
+| `--version` | Print the GRID version and exit |
+| `--check-update` | Check GitHub Releases for a newer GRID installer and exit |
+| `--update` | Check, download and start the latest GRID installer |
 
 **Troubleshooting**
 
@@ -348,6 +374,11 @@ Open **http://127.0.0.1:8771/**.
 - **Voice controls** — device browser speech synthesis by default with voice/gender/rate/auto-speak settings, plus optional host `/voice` mode.
 - **Responsive** — workspace tabs collapse to icons on mobile; DNA rooms become a slide-over drawer; Canvas palette becomes a bottom sheet; Life cards stack vertically.
 
+- **Voice mode + wake word** ? two pill toggles above the composer: **Voice mode** listens continuously, auto-sends what you say and speaks GRID's reply even when auto-speak is off; **Wake word** waits for a configurable phrase (default `Hey GRID`) before listening for one command. While active, a live panel shows the phase (wake/listening/thinking/speaking), transcript, waveform and wake-phrase field and pauses capture while GRID speaks. Uses browser `SpeechRecognition` when available and falls back to chunked host STT (`/api/v1/stt/status|transcribe`) when not. Settings ? Voice contains the same toggles and interface sound toggle.
+- **GRID updates + messaging gateway + schedules** ? Settings cards for checking/downloading/installing GitHub Releases updates; configuring Telegram/Slack/Discord/webhook channels (write-only secrets, allowlists, enable toggles, test send); and creating/running/pausing/resuming/removing scheduled prompts with delivery channel/recipient selection. `/schedule` and `/gateway` are also slash commands.
+- **Cinematic mode + sound effects** ? `Cinematic` topbar button (`C` in chat) opens a full-screen demo scene around the 3D avatar with live captions, waveform, telemetry and `Esc` exit. Optional WebAudio cues (muteable in Voice settings) cover send/reply/wake/cinematic/toggle; interface controls use smooth transitions and the avatar reacts to voice energy while speaking.
+- **Live voice waveform + avatar reactions** ? composer voice panel and cinematic overlay render a live 32/54-bar waveform; avatar aura/animation speed/scale react to microphone or speaking energy; fullscreen Core adds particle/beam/ring energy.
+
 **Web development**
 
 ```powershell
@@ -451,6 +482,20 @@ Useful modes:
 ```
 
 `grid_agent.py` remains the classic terminal and host; the TUI and clients are front-ends over the same runtime.
+
+---
+
+### Optional Unreal Core companion (UE 5.9 prototype)
+
+`clients/GridCore` is an optional, time-boxed Unreal Engine 5.9 game-style companion. It connects to the same local GRID host API (`grid_agent.py --api`) and shows a procedural reactor room + animated GRID avatar whose mood (Idle/Thinking/Speaking/Error) tracks the host, a native Slate command panel (SSE chat, `/` commands, host-voice toggle) and an embedded Web Command Deck/voice panel with automatic pairing-code login. It is not a replacement for Compose Desktop and needs no extra runtime.
+
+```powershell
+# Terminal 1: host
+.\grid_agent.py --api --no-input --no-banner
+# Open clients\GridCore\GridCore.uproject in UE 5.9 and press Play
+```
+
+The prototype was built and verified through Unreal MCP (Python scripting, editor/PIE screenshots, Slate WidgetFinder/WidgetExecutor). See [`clients/GridCore/README.md`](clients/GridCore/README.md) for controls, layout, limitations and MCP notes.
 
 ---
 
@@ -774,7 +819,7 @@ When host STT is available, the web app records a short clip and posts it to `PO
 }
 ```
 
-Set `engine` to `faster_whisper`, `whisper_cli`, `off`, or `auto`; `GRID_STT_DEVICE` / `GRID_STT_COMPUTE_TYPE` override the faster-whisper device and quantization. There are no voice calls or always-on microphone capture.
+Set `engine` to `faster_whisper`, `whisper_cli`, `off`, or `auto`; `GRID_STT_DEVICE` / `GRID_STT_COMPUTE_TYPE` override the faster-whisper device and quantization. Voice mode and wake word are opt-in (off by default); while enabled they use browser speech recognition or local host-STT chunked fallback. PSTN voice calls are not supported.
 
 ### Agent Skills (`SKILL.md`)
 
@@ -853,6 +898,9 @@ Default bind: `127.0.0.1:8771`. Every authenticated request uses `Authorization:
 | **DNA** | `/api/v1/dna/rooms` (list/create), `/rooms/<id>` (+ `/events` SSE, `/messages`, `/ask`, `/gap`, `/propose`, `/stop`, `/archive`, `/unarchive`, `/delete`), `/proposals/<id>/diff`, `/proposals/<id>/approve|reject|request-changes`, `/api/v1/dna/generations` |
 | **Pairing & web session** | `POST /api/v1/pair` (redeem code), `GET /api/v1/pair/code`, `POST /api/v1/pair/rotate`, `POST /api/v1/web/session`, `POST /api/v1/web/logout`, `GET /` + `/assets/*` (web client), `GET /models/grid_avatar.glb` |
 | **Security & reports** | `GET /api/v1/security`, `POST /api/v1/security/preset`, `POST /api/v1/security/network` (allow/deny/remove), `GET /api/v1/apikeys`, `POST /api/v1/apikey`, `GET /api/v1/rea/reports`, `/reports/<id>`, `/reports/<id>/screenshot` |
+| **Messaging gateway** | `GET /api/v1/gateway`, `POST /api/v1/gateway/send`, `POST /api/v1/gateway/channel` (write-only secrets), `POST /api/v1/gateway/inbound/<channel>` (callback auth via `X-Grid-Gateway-Secret` or Slack verification token, no bearer required) |
+| **Scheduled delivery** | `GET/POST /api/v1/schedules`, `POST /api/v1/schedules/<id>/run|pause|resume|remove` |
+| **Updates** | `GET /api/v1/update/status`, `POST /api/v1/update/check`, `POST /api/v1/update/download`, `POST /api/v1/update/install` |
 | **Host** | `POST /api/v1/shutdown` |
 
 The AG-UI 1.0 stream follows `RUN_STARTED`, `STEP_STARTED`, `TEXT_MESSAGE_*`, `TOOL_CALL_*`, `ACTIVITY_*`, `CUSTOM`, `STEP_FINISHED`, `RUN_FINISHED`. Dangerous tools emit `CUSTOM grid.approval_required` and wait for the approval endpoint; REA results emit `CUSTOM grid.artifact`; tool surfaces emit `CUSTOM grid.ui` component trees (never HTML/JS) with a plain-text fallback.
@@ -887,11 +935,11 @@ Last checked: **December 16, 2026**. Hermes Agent is at [v1.0.4](https://github.
 | **Approval / security** | Safe-by-default allowlist; fail-closed Docker shell sandbox; human approval for dangerous ops and DNA adoption; scoped `dna_token`; HttpOnly cookie + CSP web sessions | Command approval, authorization, container isolation, remote-execution approval; OS is the security boundary | Policy-as-code, sender pairing and roles; sandboxing available but not the default; update/telemetry check on by default (opt-out) |
 | **OSINT / network / REA** | Built-in OSINT, Nmap/DNS/netcat suite, authorized passive REA | Browser, web search, MCP/plugins; no dedicated recon suite | Deep Research with citations + browser; no dedicated recon suite |
 | **SDR / satellite / IoT / vision** | Built-in Radio-Browser/KiwiSDR/RTL-SDR, ISS/passes/TLE, ESP32/Arduino/LoRa, OCR/faces/video forensics | Plugin/terminal/MCP only | Plugins/nodes only |
-| **Computer use & voice** | Mouse/keyboard/screenshot; local host TTS + browser TTS; web dictation via local Whisper (`faster-whisper` / `whisper` CLI) or browser speech recognition; no voice calls | Desktop/Webapp, computer use, remote execution with approval; voice calls, dictation, live mic words/waveforms | Native apps, nodes (voice, Canvas, camera, screen), browser; voice notes TTS/STT |
-| **Messaging** | Telegram, email, Moltbook social agent; **no multi-channel gateway** | Telegram, Discord, Slack, WhatsApp, Signal, Email, Home Assistant and more; OpenClaw import | **20+ channels** — WhatsApp, Telegram, Slack, Discord, Google Chat, Signal, iMessage, Teams, … |
+| **Computer use & voice** | Mouse/keyboard/screenshot; local host TTS + browser TTS; web dictation via local Whisper (`faster-whisper` / `whisper` CLI) or browser speech recognition; continuous voice mode + wake word, live waveform and cinematic Core; no PSTN voice calls | Desktop/Webapp, computer use, remote execution with approval; voice calls, dictation, live mic words/waveforms | Native apps, nodes (voice, Canvas, camera, screen), browser; voice notes TTS/STT |
+| **Messaging** | Telegram, Slack, Discord + generic webhook gateway with scheduled delivery; email; Moltbook social agent | Telegram, Discord, Slack, WhatsApp, Signal, Email, Home Assistant and more; OpenClaw import | **20+ channels** — WhatsApp, Telegram, Slack, Discord, Google Chat, Signal, iMessage, Teams, … |
 | **LLM providers** | Ollama, LM Studio, OpenRouter, OpenAI with provider/base URL/key/model selection in every client | 300+ via Nous Portal/OpenRouter/OpenAI/custom endpoints and plugins | Many hosted and local providers (Ollama, LM Studio, llama.cpp, vLLM, SGLang) + Claude/Codex harnesses |
-| **Clients** | Classic CLI + TUI + Compose Desktop + Android + **Web Command Deck** (animated avatar, Life/DNA/Canvas/Memory/Settings workspaces, attachments, dictation, provider modal) + AG-UI API | Redesigned Desktop + Webapp, CLI/TUI, messaging gateway, Hermes Cloud machines | Native macOS/iOS/Android/Windows/Linux apps + Control UI + TUI + channels/nodes |
-| **Deployment** | Python host, local-first Windows + LAN Android + same-origin web; portable bundle; no standalone installer/auto-update yet | Self-updating desktop installers, MSIX/Microsoft Store, Docker, Hermes Cloud, Termux, Python/Node gateway | Node Gateway + native apps + Docker/Nix + Cloudflare/multiplayer deployments |
+| **Clients** | Classic CLI + TUI + Compose Desktop + Android + **Web Command Deck** (animated avatar, Life/DNA/Canvas/Memory/Settings workspaces, attachments, dictation, voice mode/wake word, updates, gateway/schedules, cinematic mode, provider modal) + AG-UI API + optional Unreal 5.9 GRID Core prototype | Redesigned Desktop + Webapp, CLI/TUI, messaging gateway, Hermes Cloud machines | Native macOS/iOS/Android/Windows/Linux apps + Control UI + TUI + channels/nodes |
+| **Deployment** | Python host, local-first Windows + LAN Android + same-origin web; standalone Windows installer (`GRID-Setup.exe`) + GitHub Releases auto-update; portable bundle | Self-updating desktop installers, MSIX/Microsoft Store, Docker, Hermes Cloud, Termux, Python/Node gateway | Node Gateway + native apps + Docker/Nix + Cloudflare/multiplayer deployments |
 | **Best fit** | One operator who wants a local life agent, field tools and governed evolution | An always-on generalist that learns skills and lives in chat apps | A chat-first personal/team assistant with a broad plugin ecosystem |
 
 ### Where GRID fits
@@ -902,11 +950,11 @@ Last checked: **December 16, 2026**. Hermes Agent is at [v1.0.4](https://github.
 
 ### What GRID still needs
 
-- **Web polish:** richer Workspace Canvas interactions (connectors, grouping, export), native multimodal image/audio understanding beyond host tool paths, and real-time voice conversations.
-- **Platforms and install:** iOS client, native macOS/Linux desktop, standalone signed installer and auto-update.
-- **Reach:** multi-channel gateway (Discord/Slack/WhatsApp/Signal/Teams), generic cron delivery and a public plugin/skill ecosystem.
+- **Web polish:** richer Workspace Canvas interactions (connectors, grouping, export), native multimodal image/audio understanding beyond host tool paths, and continued cinematic/voice polish.
+- **Platforms and install:** iOS client, native macOS/Linux desktop, and code-signed installer/notarization (unsigned per-user Windows installer + auto-update now ship).
+- **Reach:** additional gateway channels beyond Telegram/Slack/Discord/webhook (WhatsApp, Signal, Teams) and a public plugin/skill ecosystem.
 - **Cloud and scale:** cloud/remote execution backends, sandbox orchestration and team/multiplayer deployments.
-- **Voice and learning:** voice calls and smarter dictation; optional auto-drafting of DNA proposals from complex tasks (adoption stays human-approved).
+- **Voice and learning:** PSTN voice calls and smarter dictation; optional auto-drafting of DNA proposals from complex tasks (adoption stays human-approved).
 - **Avatar and evals:** lip-sync/blink, stronger state-specific clips, optional static Sample (2) likeness mode, and real-model acceptance evals.
 
 *Sources: official Hermes Agent and OpenClaw repositories, releases and docs, checked December 16, 2026.*
@@ -935,7 +983,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **504 tests** (including 9 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
+Current suite: **558 tests** (including 15 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
 
 CI runs on every push and pull request: a Windows job (web build, syntax checks, secret scan, Python tests, routing evals, wheel with bundled web/skills, portable bundle) and an Ubuntu job (shared Kotlin tests, desktop compile, Android unit tests and debug APK).
 
@@ -950,7 +998,7 @@ CI runs on every push and pull request: a Windows job (web build, syntax checks,
 | `grid_orchestrator.py` | Prompt construction, intent routing and multi-turn tool execution |
 | `grid_tools.py` | Tool registry, registrations, dependencies and tool implementations |
 | `grid_api.py` | AG-UI HTTP/SSE host, web session server, pairing and static server |
-| `grid_core/` | Shared runtime: memory/search, planner, refs FTS5, audit, security, sandbox, subagents, browser, voice, STT, paths, config |
+| `grid_core/` | Shared runtime: memory/search, planner, refs FTS5, audit, security, sandbox, subagents, browser, voice, STT, gateway, scheduler, updater, paths, config |
 | `grid_life.py`, `grid_awake.py`, `grid_resident.py` | Persistent Life, autopilot and always-on resident |
 | `grid_dna.py`, `grid_dna_skills.py`, `dna_cli.py` | DNA rooms, Level 2 staging/validation/apply, generations and CLI |
 | `grid_db.py`, `grid_pb.py` | DuckDB primary store and optional PocketBase mirror |
@@ -960,10 +1008,10 @@ CI runs on every push and pull request: a Windows job (web build, syntax checks,
 | `grid_mcp.py`, `grid_mcp_server.py`, `install_opencode_mcp.ps1` | MCP client/server and OpenCode bridge |
 | `grid_docs.py`, `grid_google.py`, `grid_sheets.py`, `grid_telegram.py`, `grid_agent_social.py` | Documents, Google, Telegram and Moltbook integrations |
 | `grid_ctf.py`, `grid_game.py` | Local CTF range and GRADDR / MiniGrid game worlds |
-| `clients/` | KMP shared client + Compose Desktop + Android companion |
+| `clients/` | KMP shared client + Compose Desktop + Android companion + optional `GridCore` Unreal Engine 5.9 prototype |
 | `web/` | React + TypeScript + Vite Web Command Deck; built bundle in `web/dist/` |
 | `tests/`, `evals/` | Python/API/browser tests and routing evals |
-| `tools/` | `build_bundle.py`, `check_secrets.py`, profile backfill, pilot/monitor helpers |
+| `tools/` | `build_bundle.py`, `build_installer.py` + `installer/` (Windows setup stub/uninstaller), `check_secrets.py`, profile backfill, pilot/monitor helpers |
 | `docs/` | ADRs and client parity contract |
 | `install_grid.ps1` / `.sh`, `install_launchers.*`, `install_autostart.ps1`, `uninstall_autostart.ps1` | Setup, launchers and optional opt-in login autostart |
 | `config.example.json` | Full example configuration (copy to `config.json`) |

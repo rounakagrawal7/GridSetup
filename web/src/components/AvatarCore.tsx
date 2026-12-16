@@ -1,4 +1,10 @@
-import { Component, Suspense, lazy, type ReactNode } from "react";
+import {
+  Component,
+  Suspense,
+  lazy,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import type { OrbState } from "../types";
 import { OrbCore } from "./OrbCore";
 
@@ -30,11 +36,14 @@ export function AvatarCore({
   state,
   reducedMotion = false,
   variant = "deck",
+  speakingLevel = 0,
 }: {
   state: OrbState;
   reducedMotion?: boolean;
   variant?: "deck" | "full";
+  speakingLevel?: number;
 }) {
+  const energy = Math.max(0, Math.min(1, speakingLevel));
   const fallback = (
     <OrbCore
       state={state}
@@ -44,8 +53,11 @@ export function AvatarCore({
   );
   return (
     <div
-      className={`avatar-core variant-${variant} state-${state}`}
+      className={`avatar-core variant-${variant} state-${state} ${
+        energy > 0.05 ? "voice-reactive" : ""
+      }`}
       aria-hidden="true"
+      style={{ "--voice-energy": energy.toFixed(3) } as CSSProperties}
     >
       <div className="avatar-aura" />
       {variant === "full" ? <div className="orb-rays" /> : null}
@@ -55,6 +67,7 @@ export function AvatarCore({
             state={state}
             variant={variant}
             reducedMotion={reducedMotion}
+            speakingLevel={energy}
           />
         </Suspense>
       </AvatarBoundary>

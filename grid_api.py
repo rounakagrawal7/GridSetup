@@ -52,6 +52,20 @@ from grid_dna_skills import (
     verify_applied,
     write_genome,
 )
+from grid_core.gateway import GatewayError, GatewayHub
+from grid_core.scheduler import (
+    ScheduleError,
+    ScheduleStore,
+    schedule_slash_command,
+)
+from grid_core.updater import (
+    DEFAULT_REPO as DEFAULT_UPDATE_REPO,
+    UpdateError,
+    check_for_update,
+    current_version,
+    download_update,
+    launch_installer,
+)
 
 HERE = Path(__file__).resolve().parent
 RUN_DIR = HERE / "run"
@@ -524,9 +538,11 @@ class GridAPIServer:
         enable_dna_wake: bool = True,
         refs_dir: Optional[Path] = None,
         run_lock: Optional[threading.Lock] = None,
+        config_path: Optional[Path] = None,
     ):
         self.orchestrator = orchestrator
         self.config = config or {}
+        self.config_path = Path(config_path) if config_path else None
         self.runtime = _runtime()
         try:
             setter = getattr(
@@ -635,6 +651,36 @@ class GridAPIServer:
         self._life_started_at = ""
         self._life_last_error = ""
         self._life_stopping = False
+        self._config_lock = threading.Lock()
+        self._update_lock = threading.Lock()
+        self._update_last_check: Dict[str, Any] = {}
+        self._update_downloaded: Optional[Dict[str, Any]] = None
+        self._update_checked_at = 0.0
+        scheduler_cfg = (
+            (self.config.get("scheduler") or {})
+            if isinstance(self.config, dict)
+            else {}
+        )
+        scheduler_cfg = scheduler_cfg if isinstance(scheduler_cfg, dict) else {}
+        store_file = _path(
+            scheduler_cfg.get("store_file"), RUN_DIR / "schedules.json"
+        )
+        try:
+            poll_interval = float(scheduler_cfg.get("poll_interval_seconds", 5))
+        except (TypeError, ValueError):
+            poll_interval = 5.0
+        self.scheduler_enabled = bool(scheduler_cfg.get("enabled", True))
+        self.schedules = ScheduleStore(
+            store_file,
+            runner=self._run_scheduled_job,
+            poll_interval=max(0.5, min(60.0, poll_interval)),
+        )
+        self.gateway = GatewayHub(
+            self.config,
+            handler=self._gateway_reply,
+            status_provider=self._gateway_status_text,
+            schedule_command=self._gateway_schedule_command,
+        )
         self.shutdown_event = threading.Event()
 
     # ── handlers ─────────────────────────────────────────────
@@ -646,12 +692,491 @@ class GridAPIServer:
             "name": "GRID API",
             "pid": os.getpid(),
             "protocol": PROTOCOL_VERSION,
+            "version": current_version(),
             "model": getattr(backend, "model", ""),
             "backend": getattr(backend, "type", ""),
             "threads": len(self.threads.summaries()),
             "rea_reports": len(self._rea_reports()),
             "runtime": getattr(self.runtime, "__name__", ""),
         }
+
+    # -- config persistence ------------------------------------------------
+
+    def _persist_section(self, name: str, value: Any) -> None:
+        with self._config_lock:
+            if self.config_path is not None:
+                try:
+                    existing = (
+                        json.loads(self.config_path.read_text(encoding="utf-8"))
+                        if self.config_path.exists()
+                        else {}
+                    )
+                except (OSError, json.JSONDecodeError):
+                    existing = {}
+                if not isinstance(existing, dict):
+                    existing = {}
+                existing[name] = value
+                self.config_path.parent.mkdir(parents=True, exist_ok=True)
+                self.config_path.write_text(
+                    json.dumps(existing, indent=2, ensure_ascii=False) + "\n",
+                    encoding="utf-8",
+                )
+            else:
+                loader = getattr(self.runtime, "load_config", None)
+                saver = getattr(self.runtime, "save_config", None)
+                if not callable(loader) or not callable(saver):
+                    raise RuntimeError("config store is unavailable")
+                loader()
+                saver({name: value})
+            if isinstance(self.config, dict):
+                self.config[name] = value
+
+    # -- messaging gateway -------------------------------------------------
+
+    def _gateway_reply(
+        self, prompt: str, channel: str = "", sender: str = ""
+    ) -> str:
+        clean = str(prompt or "").strip()
+        if not clean:
+            return ""
+        try:
+            if self.run_lock is None:
+                reply = self.orchestrator.process(clean, stream=False)
+            else:
+                with self.run_lock:
+                    reply = self.orchestrator.process(clean, stream=False)
+        except Exception as exc:
+            raise RuntimeError(str(exc) or exc.__class__.__name__) from exc
+        text = "" if reply is None else str(reply)
+        cleaner = getattr(self.runtime, "strip_markdown", None)
+        if callable(cleaner):
+            try:
+                text = cleaner(text)
+            except Exception:
+                pass
+        return text.strip() or "GRID finished with no reply."
+
+    def _gateway_status_text(self) -> str:
+        info = self._model_info()
+        scheduler = self.schedules.status()
+        return (
+            f"GRID is online. Model: {info.get('model') or '(unknown)'}. "
+            f"Scheduled prompts: {scheduler.get('enabled', 0)} active."
+        )
+
+    def _gateway_schedule_command(
+        self, args: str, channel: str = "", sender: str = ""
+    ) -> str:
+        return schedule_slash_command(
+            self.schedules, args, channel=channel, sender=sender
+        )
+
+    def _run_scheduled_job(self, job: Dict[str, Any]) -> str:
+        channel = str(job.get("channel") or "local").strip().lower()
+        sender = f"schedule:{job.get('id')}"
+        reply = self._gateway_reply(str(job.get("prompt") or ""), channel, sender)
+        if channel in ("", "local", "none"):
+            return reply
+        recipient = str(job.get("recipient") or "").strip() or None
+        try:
+            self.gateway.send(channel, reply, recipient)
+        except GatewayError as exc:
+            raise ScheduleError(f"delivery failed: {exc}") from exc
+        return reply
+
+    def _gateway_send(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+        channel = str(body.get("channel") or "").strip().lower()
+        text = str(body.get("text") or "").strip()
+        recipient = str(body.get("recipient") or "").strip() or None
+        if not channel:
+            return 400, {"ok": False, "error": "channel is required"}
+        if not text:
+            return 400, {"ok": False, "error": "text is required"}
+        try:
+            result = self.gateway.send(channel, text, recipient)
+        except GatewayError as exc:
+            return 400, {"ok": False, "error": str(exc)}
+        return 200, {**result, "message": f"Sent via {channel}."}
+
+    def _gateway_update_channel(
+        self, body: Dict[str, Any]
+    ) -> Tuple[int, Dict[str, Any]]:
+        name = str(body.get("channel") or "").strip().lower()
+        if name not in self.gateway.channels:
+            return 400, {"ok": False, "error": f"unknown channel: {name or '(empty)'}"}
+        fields = {
+            "telegram": {
+                "token": "str",
+                "allowed_chat_ids": "list",
+                "default_chat_id": "str",
+                "api_base": "str",
+                "poll": "bool",
+                "enabled": "bool",
+            },
+            "slack": {
+                "webhook_url": "str",
+                "inbound_secret": "str",
+                "verification_token": "str",
+                "allowed_channel_ids": "list",
+                "allowed_user_ids": "list",
+                "default_channel_id": "str",
+                "enabled": "bool",
+            },
+            "discord": {
+                "webhook_url": "str",
+                "inbound_secret": "str",
+                "allowed_channel_ids": "list",
+                "allowed_user_ids": "list",
+                "default_channel_id": "str",
+                "enabled": "bool",
+            },
+            "webhook": {
+                "url": "str",
+                "inbound_secret": "str",
+                "secret": "str",
+                "allowed_user_ids": "list",
+                "enabled": "bool",
+            },
+        }[name]
+        raw_existing = self.gateway.channels.get(name) or {}
+        cfg: Dict[str, Any] = {}
+        for field in fields:
+            if field == "secret":
+                continue
+            if field in raw_existing:
+                cfg[field] = raw_existing.get(field)
+        for key, value in body.items():
+            if key == "channel":
+                continue
+            target = "inbound_secret" if name == "webhook" and key == "secret" else key
+            if target not in fields:
+                return 400, {"ok": False, "error": f"unsupported field: {key}"}
+            kind = fields[target]
+            if kind == "bool":
+                if isinstance(value, bool):
+                    cfg[target] = value
+                else:
+                    cfg[target] = str(value).strip().lower() in (
+                        "1",
+                        "true",
+                        "yes",
+                        "on",
+                    )
+            elif kind == "list":
+                if isinstance(value, (list, tuple)):
+                    cfg[target] = [
+                        str(item).strip() for item in value if str(item).strip()
+                    ]
+                else:
+                    cfg[target] = [
+                        part.strip()
+                        for part in str(value or "").split(",")
+                        if part.strip()
+                    ]
+            else:
+                cfg[target] = str(value or "").strip()
+        if name == "webhook":
+            cfg.pop("secret", None)
+        cred_fields = {
+            "telegram": ("token", "allowed_chat_ids"),
+            "slack": ("webhook_url", "inbound_secret"),
+            "discord": ("webhook_url", "inbound_secret"),
+            "webhook": ("url", "inbound_secret"),
+        }[name]
+        if "enabled" not in body:
+            cfg["enabled"] = any(bool(cfg.get(field)) for field in cred_fields)
+        if name == "telegram":
+            cfg["enabled"] = bool(cfg.get("enabled", True))
+        gateway_cfg = self.config.get("gateway") if isinstance(self.config, dict) else {}
+        gateway_cfg = (
+            json.loads(json.dumps(gateway_cfg))
+            if isinstance(gateway_cfg, dict)
+            else {}
+        )
+        channels = gateway_cfg.get("channels")
+        channels = dict(channels) if isinstance(channels, dict) else {}
+        channels[name] = cfg
+        gateway_cfg["channels"] = channels
+        try:
+            self._persist_section("gateway", gateway_cfg)
+        except Exception as exc:
+            return 500, {"ok": False, "error": f"could not save gateway config: {exc}"}
+        self.gateway.reload(self.config)
+        return 200, {
+            "ok": True,
+            "channel": name,
+            "message": f"Saved {name.title()} gateway settings.",
+            **self.gateway.status(),
+        }
+
+    def _gateway_inbound(
+        self, channel: str, body: Dict[str, Any], headers: Any
+    ) -> Tuple[int, Dict[str, Any]]:
+        result = self.gateway.process_inbound(channel, body, headers)
+        try:
+            self._audit(f"gateway inbound {channel} status={result[0]}")
+        except Exception:
+            pass
+        return result
+
+    # -- schedules ---------------------------------------------------------
+
+    def _schedules_list(self) -> Dict[str, Any]:
+        return {
+            "ok": True,
+            "schedules": self.schedules.list(),
+            "status": self.schedules.status(),
+            "send_channels": self.gateway.status().get("send_channels", []),
+        }
+
+    def _schedule_add(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+        prompt = str(body.get("prompt") or "").strip()
+        when = str(body.get("when") or "").strip()
+        channel = str(body.get("channel") or "").strip().lower() or "local"
+        recipient = str(body.get("recipient") or "").strip()
+        if channel in ("none", "-"):
+            channel = "local"
+        if channel != "local":
+            info = self.gateway.status()["channels"].get(channel)
+            if info is None:
+                return 400, {"ok": False, "error": f"unknown channel: {channel}"}
+            if not info.get("can_send"):
+                return 400, {
+                    "ok": False,
+                    "error": (
+                        f"channel '{channel}' cannot send yet; configure it in "
+                        "Settings → Messaging first"
+                    ),
+                }
+        try:
+            job = self.schedules.add(
+                prompt,
+                when,
+                channel=channel,
+                recipient=recipient,
+                source="web",
+            )
+        except ScheduleError as exc:
+            return 400, {"ok": False, "error": str(exc)}
+        return 200, {
+            "ok": True,
+            "schedule": job,
+            "message": f"Scheduled {job['id']}.",
+            "status": self.schedules.status(),
+        }
+
+    def _schedule_action(
+        self, job_id: str, action: str, body: Dict[str, Any]
+    ) -> Tuple[int, Dict[str, Any]]:
+        action = str(action or "").strip().lower()
+        try:
+            if action in ("pause", "resume"):
+                job = self.schedules.update(job_id, action)
+                return 200, {
+                    "ok": True,
+                    "schedule": job,
+                    "status": self.schedules.status(),
+                }
+            if action == "run":
+                self.schedules.get_checked(job_id)
+                if bool(body.get("wait")):
+                    job = self.schedules.execute(job_id)
+                    return 200, {
+                        "ok": not bool(job.get("last_error")),
+                        "schedule": job,
+                        "error": job.get("last_error") or "",
+                        "status": self.schedules.status(),
+                    }
+                self.schedules.run_async(job_id)
+                return 202, {
+                    "ok": True,
+                    "queued": True,
+                    "id": job_id,
+                    "message": f"Running schedule {job_id} now.",
+                }
+            if action in ("remove", "delete"):
+                if not self.schedules.remove(job_id):
+                    return 404, {"ok": False, "error": f"schedule not found: {job_id}"}
+                return 200, {
+                    "ok": True,
+                    "removed": job_id,
+                    "status": self.schedules.status(),
+                }
+        except ScheduleError as exc:
+            message = str(exc)
+            code = 404 if "not found" in message else 400
+            return code, {"ok": False, "error": message}
+        return 404, {"ok": False, "error": "not found"}
+
+    # -- updates -----------------------------------------------------------
+
+    def _updates_config(self) -> Dict[str, Any]:
+        raw = self.config.get("updates") if isinstance(self.config, dict) else None
+        raw = raw if isinstance(raw, dict) else {}
+        try:
+            timeout = max(1.0, min(30.0, float(raw.get("timeout_seconds", 8))))
+        except (TypeError, ValueError):
+            timeout = 8.0
+        return {
+            "enabled": bool(raw.get("enabled", True)),
+            "repo": str(raw.get("repo") or DEFAULT_UPDATE_REPO),
+            "api_url": str(raw.get("api_url") or "").strip(),
+            "timeout": timeout,
+            "download_dir": _path(raw.get("download_dir"), RUN_DIR / "updates"),
+            "check_on_start": bool(raw.get("check_on_start", False)),
+        }
+
+    def _downloaded_public(self) -> Optional[Dict[str, Any]]:
+        with self._update_lock:
+            record = self._update_downloaded
+        if not record:
+            return None
+        return {
+            "name": record.get("name", ""),
+            "size": int(record.get("size") or 0),
+            "sha256": record.get("sha256", ""),
+            "digest_verified": bool(record.get("digest_verified")),
+            "version": record.get("version", ""),
+        }
+
+    def _update_status(self, check: bool = False) -> Tuple[int, Dict[str, Any]]:
+        cfg = self._updates_config()
+        version = current_version()
+        base: Dict[str, Any] = {
+            "ok": True,
+            "enabled": cfg["enabled"],
+            "current": version,
+            "repo": cfg["repo"],
+        }
+        if check:
+            if not cfg["enabled"]:
+                return 200, {
+                    **base,
+                    "ok": False,
+                    "update_available": False,
+                    "latest": "",
+                    "error": "updates are disabled",
+                    "checked_at": 0,
+                    "downloaded": self._downloaded_public(),
+                }
+            try:
+                result = check_for_update(
+                    current=version,
+                    repo=cfg["repo"],
+                    api_url=cfg["api_url"] or None,
+                    timeout=cfg["timeout"],
+                )
+            except Exception as exc:
+                result = {
+                    "ok": False,
+                    "current": version,
+                    "latest": "",
+                    "update_available": False,
+                    "error": str(exc),
+                }
+            now = time.time()
+            with self._update_lock:
+                self._update_last_check = dict(result)
+                self._update_checked_at = now
+        with self._update_lock:
+            cached = dict(self._update_last_check)
+            checked_at = self._update_checked_at
+        payload = dict(base)
+        if cached:
+            payload.update(cached)
+        payload["checked_at"] = checked_at
+        payload["downloaded"] = self._downloaded_public()
+        return 200, payload
+
+    def _update_download(self) -> Tuple[int, Dict[str, Any]]:
+        cfg = self._updates_config()
+        if not cfg["enabled"]:
+            return 403, {"ok": False, "error": "updates are disabled"}
+        version = current_version()
+        try:
+            result = check_for_update(
+                current=version,
+                repo=cfg["repo"],
+                api_url=cfg["api_url"] or None,
+                timeout=cfg["timeout"],
+            )
+        except Exception as exc:
+            return 502, {"ok": False, "error": f"update check failed: {exc}"}
+        now = time.time()
+        with self._update_lock:
+            self._update_last_check = dict(result)
+            self._update_checked_at = now
+        if not result.get("ok"):
+            return 502, {
+                "ok": False,
+                "error": str(result.get("error") or "update check failed"),
+            }
+        if not result.get("update_available"):
+            return 400, {"ok": False, "error": "GRID is already up to date"}
+        asset = result.get("asset")
+        if not isinstance(asset, dict) or not asset.get("url"):
+            return 404, {
+                "ok": False,
+                "error": "latest release has no downloadable installer asset",
+            }
+        try:
+            info = download_update(
+                asset,
+                cfg["download_dir"],
+                timeout=max(30.0, cfg["timeout"] * 4),
+            )
+        except UpdateError as exc:
+            return 502, {"ok": False, "error": str(exc)}
+        except Exception as exc:
+            return 502, {"ok": False, "error": f"update download failed: {exc}"}
+        record = {
+            "name": info.get("name", ""),
+            "size": int(info.get("size") or 0),
+            "sha256": info.get("sha256", ""),
+            "digest_verified": bool(info.get("digest_verified")),
+            "path": info.get("path", ""),
+            "version": str(result.get("latest") or ""),
+        }
+        with self._update_lock:
+            self._update_downloaded = record
+        return 200, {
+            "ok": True,
+            "downloaded": self._downloaded_public(),
+            "message": f"Downloaded {record['name']}.",
+        }
+
+    def _update_install(self) -> Tuple[int, Dict[str, Any]]:
+        cfg = self._updates_config()
+        if not cfg["enabled"]:
+            return 403, {"ok": False, "error": "updates are disabled"}
+        with self._update_lock:
+            record = dict(self._update_downloaded or {})
+        if not record or not record.get("path"):
+            return 400, {"ok": False, "error": "download an update first"}
+        try:
+            target = Path(str(record["path"]))
+            if not target.is_file():
+                return 400, {"ok": False, "error": "downloaded installer is missing"}
+            launch_installer(target)
+        except UpdateError as exc:
+            return 400, {"ok": False, "error": str(exc)}
+        except Exception as exc:
+            return 500, {"ok": False, "error": f"could not start installer: {exc}"}
+        return 200, {
+            "ok": True,
+            "started": True,
+            "name": record.get("name", ""),
+            "message": (
+                f"Started {record.get('name') or 'installer'}. Follow the prompts "
+                "to finish updating GRID."
+            ),
+        }
+
+    def _background_update_check(self) -> None:
+        try:
+            self._update_status(check=True)
+        except Exception:
+            pass
 
     def _lan_ip(self) -> str:
         try:
@@ -3678,6 +4203,46 @@ class GridAPIServer:
             "On the phone: Find GRID -> choose this host -> enter the code."
         )
 
+    def _cmd_gateway(self, args: str) -> str:
+        body = args.strip()
+        sub, _, rest = body.partition(" ")
+        sub = sub.lower()
+        if sub in ("", "status"):
+            status = self.gateway.status()
+            lines = ["Messaging gateway channels:"]
+            for name, info in status["channels"].items():
+                lines.append(
+                    f"  {name.ljust(9)} enabled={'yes' if info.get('enabled') else 'no '} "
+                    f"send={'yes' if info.get('can_send') else 'no '} "
+                    f"receive={'yes' if info.get('can_receive') else 'no '} "
+                    f"configured={'yes' if info.get('configured') else 'no'}"
+                )
+            lines.append(
+                "Send channels: "
+                + (", ".join(status.get("send_channels") or []) or "(none)")
+            )
+            lines.append(
+                "Configure credentials in Settings -> Messaging or config.json "
+                "(gateway.channels)."
+            )
+            return "\n".join(lines)
+        if sub == "send":
+            channel, _, text = rest.partition(" ")
+            if not channel or not text.strip():
+                return "Usage: /gateway send <channel> <text>"
+            try:
+                result = self.gateway.send(channel, text.strip())
+            except GatewayError as exc:
+                return f"Gateway send failed: {exc}"
+            return (
+                f"Sent via {result.get('channel')} "
+                f"({result.get('messages')} message(s))."
+            )
+        return "Usage: /gateway [status|send <channel> <text>]"
+
+    def _cmd_schedule(self, args: str) -> str:
+        return schedule_slash_command(self.schedules, args.strip(), "", "web")
+
     def _cmd_help(self, _args: str) -> str:
         return (
             "Local commands:\n"
@@ -3694,6 +4259,8 @@ class GridAPIServer:
             "  /browser ...       = status, open, text, click, fill, screenshot\n"
       "  /voice ...         = status, voices, speak, save, stop, auto, gender, set\n"
             "  /life ...          = status, goals, commitments, tick\n"
+            "  /schedule ...      = list/add/remove/pause/resume/run scheduled prompts\n"
+            "  /gateway ...       = messaging channel status and test sends\n"
             "  /plan              = toggle planner mode\n"
             "  /ref <id>          = read an offloaded tool output\n"
             "  /jobs ...          = list/show/toggle dynamic skills\n"
@@ -3724,6 +4291,8 @@ class GridAPIServer:
             "/browser": self._cmd_browser,
             "/voice": self._cmd_voice,
             "/life": self._cmd_life,
+            "/schedule": self._cmd_schedule,
+            "/gateway": self._cmd_gateway,
             "/rea": self._cmd_rea,
             "/plan": self._cmd_plan,
             "/ref": self._cmd_ref,
@@ -4294,6 +4863,17 @@ class GridAPIServer:
                 elif path == "/api/v1/life/status":
                     code, payload = server._life_status()
                     server._json(self, code, payload)
+                elif path == "/api/v1/gateway":
+                    server._json(self, 200, server.gateway.status())
+                elif path == "/api/v1/schedules":
+                    server._json(self, 200, server._schedules_list())
+                elif path in ("/api/v1/update", "/api/v1/update/status"):
+                    query = parse_qs(urlparse(self.path).query)
+                    check = str(
+                        (query.get("check") or ["0"])[0]
+                    ).strip().lower() in ("1", "true", "yes")
+                    code, payload = server._update_status(check=check)
+                    server._json(self, code, payload)
                 elif path == "/api/v1/pair/code":
                     server._json(
                         self,
@@ -4491,6 +5071,15 @@ class GridAPIServer:
                         server._web_cookie("", 0),
                     )
                     return
+                if path.startswith("/api/v1/gateway/inbound/"):
+                    channel = unquote(path[len("/api/v1/gateway/inbound/"):])
+                    if not channel or "/" in channel:
+                        server._json(self, 404, {"ok": False, "error": "not found"})
+                        return
+                    body = self._read_json()
+                    code, payload = server._gateway_inbound(channel, body, self.headers)
+                    server._json(self, code, payload)
+                    return
                 if not self._authorized(allow_dna=path.startswith("/api/v1/dna/")):
                     self._read_json()
                     server._json(self, 401, {"ok": False, "error": "unauthorized"})
@@ -4612,6 +5201,44 @@ class GridAPIServer:
                     return
                 if path == "/api/v1/apikey":
                     code, payload = server._set_apikey(self._read_json())
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/gateway/send":
+                    code, payload = server._gateway_send(self._read_json())
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/gateway/channel":
+                    code, payload = server._gateway_update_channel(self._read_json())
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/schedules":
+                    code, payload = server._schedule_add(self._read_json())
+                    server._json(self, code, payload)
+                    return
+                if path.startswith("/api/v1/schedules/"):
+                    rest = unquote(path[len("/api/v1/schedules/"):])
+                    if "/" in rest:
+                        job_id, action = rest.rsplit("/", 1)
+                        code, payload = server._schedule_action(
+                            job_id, action, self._read_json()
+                        )
+                        server._json(self, code, payload)
+                    else:
+                        server._json(self, 404, {"ok": False, "error": "not found"})
+                    return
+                if path == "/api/v1/update/check":
+                    self._read_json()
+                    code, payload = server._update_status(check=True)
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/update/download":
+                    self._read_json()
+                    code, payload = server._update_download()
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/update/install":
+                    self._read_json()
+                    code, payload = server._update_install()
                     server._json(self, code, payload)
                     return
                 if path == "/api/v1/canvas":
@@ -4754,9 +5381,35 @@ class GridAPIServer:
         if self.host not in ("127.0.0.1", "localhost", "::1"):
             self._discovery = DiscoveryResponder(self.port)
             self._discovery.start()
+        if self.scheduler_enabled:
+            try:
+                self.schedules.start()
+            except Exception:
+                pass
+        try:
+            self.gateway.start()
+        except Exception:
+            pass
+        updates_cfg = (
+            self.config.get("updates") if isinstance(self.config, dict) else None
+        )
+        if isinstance(updates_cfg, dict) and updates_cfg.get("check_on_start", False):
+            threading.Thread(
+                target=self._background_update_check,
+                name="grid-update-check",
+                daemon=True,
+            ).start()
         return True
 
     def stop(self) -> None:
+        try:
+            self.gateway.stop()
+        except Exception:
+            pass
+        try:
+            self.schedules.stop()
+        except Exception:
+            pass
         if self._discovery is not None:
             self._discovery.stop()
             self._discovery = None

@@ -54,6 +54,12 @@ compose.desktop {
         mainClass = "ai.grid.desktop.MainKt"
         javaHome = java21Home
         jvmArgs += webViewJvmArgs
+        nativeDistributions {
+            packageName = "GRID"
+            packageVersion = "3.0.0"
+            description = "GRID local-first AI agent"
+            vendor = "GRID"
+        }
     }
 }
 

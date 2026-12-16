@@ -1,0 +1,101 @@
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+import tools.build_installer as builder
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class InstallerBuilderTests(unittest.TestCase):
+    def test_version_resolution(self):
+        self.assertEqual(builder.resolve_version("v3.2.0"), "3.2.0")
+        self.assertRegex(builder.resolve_version(""), r"^\d+\.\d+\.\d+$")
+
+    def test_patch_embeddable_pth_enables_site_and_app_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp)
+            pth = runtime / "python312._pth"
+            pth.write_text(
+                "python312.zip\n.\n# Uncomment to run site.main() automatically\n#import site\n",
+                encoding="utf-8",
+            )
+            builder.patch_embeddable_pth(runtime)
+            lines = pth.read_text(encoding="utf-8").splitlines()
+            self.assertIn("Lib\\site-packages", lines)
+            self.assertIn("..\\..", lines)
+            self.assertIn("import site", lines)
+            self.assertNotIn("#import site", lines)
+
+    def test_create_payload_zip_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage = root / "stage"
+            (stage / "web" / "dist").mkdir(parents=True)
+            (stage / "grid_agent.py").write_text("print('grid')\n", encoding="utf-8")
+            (stage / "web" / "dist" / "index.html").write_text("<html></html>", encoding="utf-8")
+            archive = builder.create_payload_zip(stage, root / "payload.zip")
+            self.assertTrue(archive.is_file())
+            with zipfile.ZipFile(archive) as zf:
+                names = set(zf.namelist())
+            self.assertEqual(
+                names, {"grid_agent.py", "web/dist/index.html"}
+            )
+
+    def test_stage_app_files_includes_runtime_sources_without_local_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            builder.stage_app_files(stage, "3.0.0-test", builder.DEFAULT_REQUIREMENTS)
+            self.assertTrue((stage / "grid_agent.py").is_file())
+            self.assertTrue((stage / "grid_core" / "gateway.py").is_file())
+            self.assertTrue((stage / "grid_core" / "updater.py").is_file())
+            self.assertTrue((stage / "web" / "dist" / "index.html").is_file())
+            self.assertTrue((stage / "uninstall.ps1").is_file())
+            self.assertTrue((stage / "launch_grid.cmd").is_file())
+            self.assertEqual(
+                (stage / "VERSION").read_text(encoding="utf-8").strip(),
+                "3.0.0-test",
+            )
+            self.assertFalse((stage / "config.json").exists())
+            self.assertFalse((stage / "run").exists())
+            self.assertFalse((stage / "skills" / "goal-acceptance-check").exists())
+
+    @unittest.skipUnless(
+        os.name == "nt" and builder.find_csc() is not None,
+        "Windows + .NET Framework csc.exe required for installer bootstrapper",
+    )
+    def test_smoke_installer_compiles_and_self_extracts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            exe = root / "GRID-Setup-smoke.exe"
+            builder.build_installer(
+                output=exe,
+                version="3.0.0-test",
+                skip_runtime=True,
+                skip_desktop=True,
+                verify=False,
+            )
+            self.assertTrue(exe.is_file())
+            self.assertEqual(exe.read_bytes()[:2], b"MZ")
+            extract = root / "extracted"
+            result = subprocess.run(
+                [str(exe), "--extract-only", str(extract)],
+                capture_output=True,
+                timeout=60,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+            self.assertTrue((extract / "grid_agent.py").is_file())
+            self.assertTrue((extract / "web" / "dist" / "index.html").is_file())
+            self.assertEqual(
+                (extract / "VERSION").read_text(encoding="utf-8").strip(),
+                "3.0.0-test",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,4 +1,5 @@
-import { Play, RefreshCw, Square, Volume2, X } from "lucide-react";
+import { AudioLines, Play, Radio, RefreshCw, Square, Volume2, X } from "lucide-react";
+import type { VoiceModeController } from "../voice";
 
 interface SpeechController {
   settings: {
@@ -30,10 +31,28 @@ export function VoiceModal({
   open,
   onClose,
   speech,
+  soundEnabled = true,
+  onToggleSound,
+  voiceMode = false,
+  wakeEnabled = false,
+  wakePhrase = "Hey GRID",
+  onVoiceModeChange,
+  onWakeEnabledChange,
+  onWakePhraseChange,
+  voice,
 }: {
   open: boolean;
   onClose: () => void;
   speech: SpeechController;
+  soundEnabled?: boolean;
+  onToggleSound?: () => void;
+  voiceMode?: boolean;
+  wakeEnabled?: boolean;
+  wakePhrase?: string;
+  onVoiceModeChange?: (enabled: boolean) => void;
+  onWakeEnabledChange?: (enabled: boolean) => void;
+  onWakePhraseChange?: (phrase: string) => void;
+  voice?: VoiceModeController;
 }) {
   if (!open) return null;
   const { settings, updateSettings } = speech;
@@ -170,6 +189,74 @@ export function VoiceModal({
             <small>Speak each finished GRID briefing automatically.</small>
           </span>
         </label>
+
+        <div className="voice-section voice-mode-section">
+          <div className="field-label">Voice conversation &amp; wake word</div>
+          <div className="chip-row">
+            <button
+              type="button"
+              className={`choice-chip ${voiceMode ? "active" : ""}`}
+              onClick={() => onVoiceModeChange?.(!voiceMode)}
+              aria-pressed={voiceMode}
+            >
+              <AudioLines size={13} /> Voice mode {voiceMode ? "ON" : "OFF"}
+            </button>
+            <button
+              type="button"
+              className={`choice-chip ${wakeEnabled ? "active" : ""}`}
+              onClick={() => onWakeEnabledChange?.(!wakeEnabled)}
+              aria-pressed={wakeEnabled}
+            >
+              <Radio size={13} /> Wake word {wakeEnabled ? "ON" : "OFF"}
+            </button>
+          </div>
+          <label className="wake-phrase-field modal-wake-phrase">
+            <span>Wake phrase</span>
+            <input
+              className="wake-phrase-input"
+              value={wakePhrase}
+              onChange={(event) =>
+                onWakePhraseChange?.(event.target.value.slice(0, 60))
+              }
+              placeholder="Hey GRID"
+              spellCheck={false}
+              aria-label="Wake phrase"
+            />
+          </label>
+          <p className="field-help">
+            Voice mode listens continuously, sends your words automatically and
+            speaks GRID&apos;s replies. Wake word stays quiet until it hears the
+            phrase, then listens for one command. Open the live panel in the
+            composer to see the transcript and waveform.
+          </p>
+          {voice?.active ? (
+            <div className="voice-modal-status">
+              <strong>{voice.phase.toUpperCase()}</strong>
+              <span>{voice.transcript || voice.engineLabel}</span>
+            </div>
+          ) : null}
+          {voice?.error ? (
+            <div className="inline-error">{voice.error}</div>
+          ) : null}
+        </div>
+
+        <div className="voice-section">
+          <div className="field-label">Interface &amp; cinematic demo</div>
+          <label className="toggle-row">
+            <input
+              type="checkbox"
+              checked={soundEnabled}
+              onChange={() => onToggleSound?.()}
+            />
+            <span>
+              <strong>Interface sound effects</strong>
+              <small>
+                Soft cues for send, reply, wake word and cinematic mode. Press{" "}
+                <kbd>C</kbd> in chat for the cinematic demo scene.
+              </small>
+            </span>
+          </label>
+        </div>
 
         <div className="voice-test-row">
           <button

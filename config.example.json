@@ -23,7 +23,10 @@
   "life": {
     "enabled": true,
     "heartbeat_minutes": 30,
-    "quiet_hours": ["22:00", "08:00"],
+    "quiet_hours": [
+      "22:00",
+      "08:00"
+    ],
     "brief_time": "09:00",
     "max_actions_per_day": 0,
     "max_messages_per_day": 6,
@@ -123,7 +126,12 @@
         "www.googleapis.com",
         "docs.google.com",
         "google.com",
-        "www.google.com"
+        "www.google.com",
+        "hooks.slack.com",
+        "discord.com",
+        "discordapp.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com"
       ],
       "deny": [],
       "allow_loopback": true,
@@ -216,5 +224,53 @@
   "web": {
     "session_ttl_seconds": 43200,
     "cookie_secure": false
+  },
+  "scheduler": {
+    "enabled": true,
+    "store_file": "run/schedules.json",
+    "poll_interval_seconds": 5
+  },
+  "gateway": {
+    "channels": {
+      "telegram": {
+        "enabled": false,
+        "token": "",
+        "allowed_chat_ids": [],
+        "default_chat_id": "",
+        "poll": true
+      },
+      "slack": {
+        "enabled": false,
+        "webhook_url": "",
+        "inbound_secret": "",
+        "verification_token": "",
+        "allowed_channel_ids": [],
+        "allowed_user_ids": [],
+        "default_channel_id": ""
+      },
+      "discord": {
+        "enabled": false,
+        "webhook_url": "",
+        "inbound_secret": "",
+        "allowed_channel_ids": [],
+        "allowed_user_ids": [],
+        "default_channel_id": ""
+      },
+      "webhook": {
+        "enabled": false,
+        "url": "",
+        "inbound_secret": "",
+        "allowed_user_ids": []
+      }
+    }
+  },
+  "updates": {
+    "enabled": true,
+    "repo": "rounakagrawal7/GridSetup",
+    "api_url": "",
+    "check_on_start": true,
+    "check_interval_hours": 24,
+    "check_timeout_seconds": 8,
+    "download_dir": "run/updates"
   }
 }

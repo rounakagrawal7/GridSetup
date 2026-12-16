@@ -1,0 +1,109 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version (without v); defaults to pyproject version"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build web Command Deck
+        run: |
+          cd web
+          npm ci
+          npm run build
+
+      - name: Build standalone installer
+        shell: pwsh
+        run: |
+          $version = "${{ github.event.inputs.version }}"
+          if (-not $version -and "${{ github.ref_name }}" -match "^v(.+)$") {
+            $version = $Matches[1]
+          }
+          if (-not $version) {
+            $version = python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
+          }
+          Write-Host "Building GRID installer $version"
+          python tools/build_installer.py --version $version --build-desktop
+
+      - name: Smoke-test installer extraction
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem dist/GRID-Setup-*.exe | Select-Object -First 1
+          $extract = Join-Path $env:RUNNER_TEMP "grid-installer-smoke"
+          if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
+          Start-Process -FilePath $exe.FullName -ArgumentList @("--extract-only", "`"$extract`"") -Wait -PassThru | ForEach-Object {
+            if ($_.ExitCode -ne 0) { throw "Installer extraction exited $($_.ExitCode)" }
+          }
+          foreach ($required in @("grid_agent.py", "web/dist/index.html", "runtime/python/python.exe", "uninstall.ps1", "VERSION")) {
+            if (-not (Test-Path (Join-Path $extract $required))) { throw "Missing payload file: $required" }
+          }
+          $desktopExe = Get-ChildItem (Join-Path $extract "desktop") -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $desktopExe) { throw "Desktop distributable missing from payload" }
+          & (Join-Path $extract "runtime/python/python.exe") -c "import grid_agent, rich, duckdb; print('standalone runtime import OK')"
+
+      - name: Compute checksum
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem dist/GRID-Setup-*.exe | Select-Object -First 1
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($exe.Name)" | Set-Content dist/checksums.txt
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GRID-Setup
+          path: |
+            dist/GRID-Setup-*.exe
+            dist/checksums.txt
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $exe = Get-ChildItem dist/GRID-Setup-*.exe | Select-Object -First 1
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag $exe.FullName dist/checksums.txt --title "GRID $tag" --generate-notes
+          } else {
+            gh release upload $tag $exe.FullName dist/checksums.txt --clobber
+          }

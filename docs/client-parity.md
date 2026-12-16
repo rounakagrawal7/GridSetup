@@ -1,6 +1,6 @@
 # Client parity contract
 
-GRID has four clients. They should not all become the same app.
+GRID has four first-class clients plus an optional Unreal Engine prototype. They should not all become the same app.
 
 | Client | Role | Target |
 |---|---|---|
@@ -8,6 +8,7 @@ GRID has four clients. They should not all become the same app.
 | Android | LAN companion | Chat, Life, DNA, approvals and notifications |
 | TUI | Reference implementation and fast testbed | Feature-complete terminal client |
 | Web Command Deck | Local browser client served by `grid_api.py` | Chat, tools, approvals, voice/TTS + dictation/STT, Life, DNA, workspace canvas, attachments/media, memory browser and settings shipped |
+| Unreal Core (optional) | UE 5.9 game-style companion prototype (`clients/GridCore`) | Reactor room + animated GRID avatar, native command panel (SSE chat, `/` commands, host voice), embedded Web Command Deck/voice panel with auto-login; optional, not a Desktop replacement |
 
 ## Rules
 
@@ -42,6 +43,9 @@ GRID has four clients. They should not all become the same app.
 | Subagents | Tool + `/subagents` | Tool card + `/subagents` | Tool card + `/subagents` (no dedicated panel) |
 | Browser automation | Tool + `/browser` | Tool/artifact cards + `/browser` | Tool/artifact cards + `/browser` |
 | Voice / TTS | Tool + `/voice` + auto-speak + gender | Tool/artifact cards + `/voice` (host playback) | Tool/artifact cards + `/voice` (host playback) |
+| Voice mode + wake word | Out of scope | Embedded Web Command Deck (`Voice mode`, `Hey GRID` wake toggle, waveform) | Out of scope |
+| Host updates | CLI `--check-update`/`--update` | Embedded deck Settings ? GRID updates | Out of scope |
+| Gateway + scheduled delivery | Slash `/schedule`, `/gateway` | Embedded deck Settings (channels, test send, schedules) + slash commands | Out of scope |
 | Attachments | Partial | Yes | Yes |
 | Notifications | No | Native OS | WorkManager + foreground |
 
@@ -66,7 +70,7 @@ GRID has four clients. They should not all become the same app.
 - Light/dark theme with a shared palette
 - Chat and DNA attachments
 - Settings for API keys, security policy and channels
-- Installer and auto-update
+- Installer and auto-update (standalone Windows installer, GitHub Releases updater in embedded deck Settings; launch-on-demand defaults)
 
 ### Android
 
@@ -98,8 +102,11 @@ Android explicitly does **not** get:
 - **Attachments/media:** up to 5 files per message via picker, drag/drop or paste; text/code inlined client-side (60k cap), images/video/audio/documents uploaded to `refs/uploads/` (base64 JSON, sanitized names, 15 MB limit) and referenced by host path for analysis tools; attachment chips on pending and sent user bubbles
 - **Microphone/STT dictation:** composer mic button; prefers local host STT (`faster-whisper` or `whisper` CLI via `GET /api/v1/stt/status` + `POST /api/v1/stt/transcribe`) with MediaRecorder audio and temp-file cleanup, falling back to Web Speech API browser dictation with live interim text; inline status/error bar; Settings shows dictation availability
 - **Memory workspace:** Profile / Atoms / Scenarios / Refs / Tombstones tabs, stats, hybrid keyword + semantic search with scores and provenance, add profile fact, edit atom, forget with inline confirmation/tombstone, tombstone history
-- **Settings workspace:** Host / Brain / Voice quick cards, Safe/Trusted-local presets (trusted requires confirmation), effective sandbox/Docker status, network allow/deny rule editor with filter and remove, write-only API key status/save/clear, local data privacy summary; `/memory` and `/settings` slash shortcuts
-- Web next scope: advanced canvas interactions (connectors/grouping/export), native multimodal understanding, voice conversations, and continued polish
+- **Settings workspace:** Host / Brain / Voice quick cards, Safe/Trusted-local presets (trusted requires confirmation), effective sandbox/Docker status, network allow/deny rule editor with filter and remove, write-only API key status/save/clear, GRID updates card, messaging gateway + scheduled prompts cards, local data privacy summary; `/memory` and `/settings` slash shortcuts
+- **Voice mode + wake word:** continuous conversation toggle with live transcript/waveform, auto-send + auto-speak, configurable wake phrase (`Hey GRID`), browser SpeechRecognition or host-STT chunk fallback, microphone/speaking avatar energy reactions
+- **Game-like polish:** optional WebAudio sound cues, smooth transitions, richer fullscreen Core energy scene, speaking reactions, cinematic demo mode (`C`/`Esc`)
+- **Updates + Messaging gateway + Scheduled delivery:** Settings cards for GitHub Releases update check/download/install, Telegram/Slack/Discord/webhook configuration + test send (write-only secrets, allowlists), scheduled prompts with channel/recipient and run/pause/resume/remove; `/schedule` and `/gateway` slash commands
+- Web next scope: advanced canvas interactions (connectors/grouping/export), native multimodal understanding, and continued cinematic/voice polish
 
 ## Delivery order
 
@@ -116,8 +123,9 @@ Android explicitly does **not** get:
 11. ✅ Voice/TTS (local speech output) + web microphone dictation/STT (browser speech recognition or optional local Whisper on the host)
 12. ✅ Web Command Deck first slice (chat, tools, approvals, voice)
 13. ✅ Web Life, DNA, Workspace Canvas, attachments/media, microphone/STT, Memory + Settings; next: iOS, cloud backends, advanced web canvas/voice polish
-14. Last: standalone installer and auto-update
-15. Next: skill/plugin ecosystem and Discord
+14. Done: standalone Windows installer + auto-update
+15. Done: Telegram/Slack/Discord/webhook gateway + scheduled delivery, voice mode + wake word, cinematic mode, optional UE 5.9 GRID Core prototype
+16. Next: public skill/plugin ecosystem, additional gateway channels, optional Unreal Core expansion
 
 ## Definition of done
 

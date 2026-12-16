@@ -58,7 +58,15 @@ import {
   sessionReducer,
   threadToItems,
 } from "./events";
+import { loadSoundEnabled, playSound, saveSoundEnabled, type SoundCue } from "./sounds";
 import { useSpeech } from "./speech";
+import {
+  loadVoiceModePrefs,
+  saveVoiceModePrefs,
+  useVoiceEnergy,
+  useVoiceMode,
+  type VoiceModePrefs,
+} from "./voice";
 import type {
   AttachmentKind,
   GridEvent,
@@ -75,6 +83,7 @@ import type {
 import { ChatStream } from "./components/ChatStream";
 import { AmbientBackground } from "./components/AmbientBackground";
 import { CanvasWorkspace } from "./components/CanvasWorkspace";
+import { CinematicMode } from "./components/CinematicMode";
 import { CoreFocus } from "./components/CoreFocus";
 import { DnaWorkspace } from "./components/DnaWorkspace";
 import { LifeWorkspace } from "./components/LifeWorkspace";
@@ -87,6 +96,7 @@ import { SettingsWorkspace } from "./components/SettingsWorkspace";
 import { Sidebar } from "./components/Sidebar";
 import { SlashPalette } from "./components/SlashPalette";
 import { ToolDock } from "./components/ToolDock";
+import { VoiceModeBar } from "./components/VoiceModeBar";
 import { VoiceModal } from "./components/VoiceModal";
 
 type Phase = "loading" | "login" | "ready" | "offline";
@@ -272,6 +282,9 @@ export default function App() {
   const [loginError, setLoginError] = useState("");
   const [loginBusy, setLoginBusy] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [voicePrefs, setVoicePrefs] = useState<VoiceModePrefs>(loadVoiceModePrefs);
+  const [soundEnabled, setSoundEnabled] = useState(loadSoundEnabled);
+  const [cinematic, setCinematic] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -279,6 +292,16 @@ export default function App() {
   const attachmentsRef = useRef<PendingAttachment[]>([]);
   attachmentsRef.current = attachments;
   const speech = useSpeech();
+  const soundRef = useRef(soundEnabled);
+  soundRef.current = soundEnabled;
+  const playCue = useCallback((cue: SoundCue) => {
+    playSound(cue, soundRef.current);
+  }, []);
+  const voicePrefsRef = useRef(voicePrefs);
+  voicePrefsRef.current = voicePrefs;
+  const voiceActiveRef = useRef(false);
+  voiceActiveRef.current =
+    phase === "ready" && (voicePrefs.voiceMode || voicePrefs.wakeEnabled);
 
   useEffect(() => {
     const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -386,6 +409,70 @@ export default function App() {
     onAuthLost: handleAuthLost,
   });
 
+  const voiceModeActive = phase === "ready" && voicePrefs.voiceMode;
+  const wakeActive = phase === "ready" && voicePrefs.wakeEnabled;
+  const voice = useVoiceMode({
+    voiceMode: voiceModeActive,
+    wakeEnabled: wakeActive,
+    wakePhrase: voicePrefs.wakePhrase,
+    paused: session.running || speech.speaking,
+    running: session.running,
+    speaking: speech.speaking,
+    onCommand: (text) => {
+      void submitRaw(text);
+    },
+    onWake: () => playCue("wake"),
+    onAuthLost: handleAuthLost,
+  });
+  const voiceEnergy = useVoiceEnergy(voice.active, speech.speaking);
+
+  function updateVoicePrefs(patch: Partial<VoiceModePrefs>) {
+    setVoicePrefs((previous) => {
+      const next = { ...previous, ...patch };
+      saveVoiceModePrefs(next);
+      return next;
+    });
+  }
+
+  function changeVoiceMode(enabled: boolean) {
+    if (enabled) dictation.stop();
+    updateVoicePrefs({ voiceMode: enabled });
+    playCue(enabled ? "toggle" : "exit");
+  }
+
+  function changeWakeEnabled(enabled: boolean) {
+    if (enabled) dictation.stop();
+    updateVoicePrefs({ wakeEnabled: enabled });
+    playCue(enabled ? "toggle" : "exit");
+  }
+
+  function changeWakePhrase(phrase: string) {
+    updateVoicePrefs({ wakePhrase: phrase });
+  }
+
+  function toggleSound() {
+    setSoundEnabled((value) => {
+      const next = !value;
+      saveSoundEnabled(next);
+      if (next) playSound("toggle", true);
+      return next;
+    });
+  }
+
+  function openCinematic() {
+    setSidebarOpen(false);
+    setCoreFocus(false);
+    setVoiceOpen(false);
+    setProviderOpen(false);
+    setCinematic(true);
+    playCue("enter");
+  }
+
+  function closeCinematic() {
+    setCinematic(false);
+    playCue("exit");
+  }
+
   useEffect(() => {
     const element = textareaRef.current;
     if (!element) return;
@@ -406,6 +493,11 @@ export default function App() {
     const handler = (event: KeyboardEvent) => {
       if (phase !== "ready") return;
       if (event.defaultPrevented) return;
+      if (event.key === "Escape" && cinematic && !voiceOpen && !providerOpen) {
+        event.preventDefault();
+        closeCinematic();
+        return;
+      }
       if (event.key === "Escape" && coreFocus && !voiceOpen && !providerOpen) {
         event.preventDefault();
         setCoreFocus(false);
@@ -421,6 +513,7 @@ export default function App() {
         setInput("");
         setSidebarOpen(false);
         setCoreFocus(false);
+        setCinematic(false);
         setWorkspace("chat");
         return;
       }
@@ -437,16 +530,29 @@ export default function App() {
         !event.ctrlKey &&
         !event.altKey &&
         event.key.toLowerCase() === "f" &&
-        workspace === "chat"
+        workspace === "chat" &&
+        !cinematic
       ) {
         event.preventDefault();
         setSidebarOpen(false);
         setCoreFocus((value) => !value);
       }
+      if (
+        !typing &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "c" &&
+        workspace === "chat" &&
+        !cinematic
+      ) {
+        event.preventDefault();
+        openCinematic();
+      }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [phase, coreFocus, voiceOpen, workspace, providerOpen]);
+  }, [phase, coreFocus, voiceOpen, workspace, providerOpen, cinematic]);
 
   async function handleLogin(code: string) {
     setLoginBusy(true);
@@ -470,6 +576,7 @@ export default function App() {
     }
     speech.stop();
     dictation.stop();
+    updateVoicePrefs({ voiceMode: false, wakeEnabled: false });
     clearAttachments();
     setInput("");
     dispatch({ type: "reset" });
@@ -481,6 +588,7 @@ export default function App() {
     setVoiceOpen(false);
     setProviderOpen(false);
     setCoreFocus(false);
+    setCinematic(false);
     setSidebarOpen(false);
     setPhase("login");
   }
@@ -496,12 +604,14 @@ export default function App() {
 
   function openCoreFocus() {
     setSidebarOpen(false);
+    setCinematic(false);
     setCoreFocus(true);
   }
 
   function switchWorkspace(next: Workspace) {
     setSidebarOpen(false);
     setCoreFocus(false);
+    setCinematic(false);
     setWorkspace(next);
   }
 
@@ -757,12 +867,16 @@ export default function App() {
         });
         if (name === "/voice") await speech.refreshHostVoice();
         if (name === "/tools") await refreshTools();
+        if (voiceActiveRef.current && response.output) {
+          void speech.speak(response.output);
+        }
         await refreshThreads();
       } catch (exc) {
         if (exc instanceof ApiError && exc.status === 401) {
           setPhase("login");
           return;
         }
+        playCue("error");
         dispatch({
           type: "note",
           text: exc instanceof Error ? exc.message : "Command failed.",
@@ -780,6 +894,7 @@ export default function App() {
       size: item.size,
     }));
     if (readyAttachments.length) clearAttachments();
+    playCue("send");
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -814,6 +929,7 @@ export default function App() {
         dispatch({ type: "stop" });
         setPhase("login");
       } else {
+        playCue("error");
         dispatch({
           type: "stop",
           reason: exc instanceof Error ? exc.message : "Run failed.",
@@ -821,8 +937,11 @@ export default function App() {
       }
     } finally {
       abortRef.current = null;
-      if (completed && finalText && speech.settings.autoSpeak) {
-        void speech.speak(finalText);
+      if (completed && finalText) {
+        playCue("receive");
+        if (speech.settings.autoSpeak || voiceActiveRef.current) {
+          void speech.speak(finalText);
+        }
       }
       await refreshThreads();
     }
@@ -928,6 +1047,23 @@ export default function App() {
       event.preventDefault();
       void submitRaw(input);
     }
+  }
+
+  function renderVoiceBar(compact = false) {
+    return (
+      <VoiceModeBar
+        voice={voice}
+        voiceMode={voicePrefs.voiceMode}
+        wakeEnabled={voicePrefs.wakeEnabled}
+        wakePhrase={voicePrefs.wakePhrase}
+        onVoiceModeChange={changeVoiceMode}
+        onWakeEnabledChange={changeWakeEnabled}
+        onWakePhraseChange={changeWakePhrase}
+        energy={voiceEnergy}
+        reducedMotion={reducedMotion}
+        compact={compact}
+      />
+    );
   }
 
   if (phase === "loading") {
@@ -1122,15 +1258,26 @@ export default function App() {
                 {chromeHidden ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
               </button>
               {workspace === "chat" ? (
-                <button
-                  type="button"
-                  className="ghost-btn core-launch-btn"
-                  onClick={openCoreFocus}
-                  title="Fullscreen core (F)"
-                >
-                  <Maximize2 size={13} />
-                  <span>Core</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="ghost-btn cinematic-launch-btn"
+                    onClick={openCinematic}
+                    title="Cinematic demo mode (C)"
+                  >
+                    <Film size={13} />
+                    <span>Cinematic</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost-btn core-launch-btn"
+                    onClick={openCoreFocus}
+                    title="Fullscreen core (F)"
+                  >
+                    <Maximize2 size={13} />
+                    <span>Core</span>
+                  </button>
+                </>
               ) : null}
             </div>
           </header>
@@ -1151,6 +1298,7 @@ export default function App() {
                 toolCount={tools.length}
                 previewState={previewState}
                 onCyclePreview={cyclePreviewState}
+                speakingLevel={voiceEnergy}
               />
 
               <ChatStream
@@ -1310,6 +1458,7 @@ export default function App() {
                     onApply={applySuggestion}
                   />
                 ) : null}
+                {!coreFocus ? renderVoiceBar() : null}
                 <div className="composer-shell">
                   <button
                     type="button"
@@ -1475,9 +1624,37 @@ export default function App() {
           onApprove={(id) => handleApproval(id, "approve")}
           onDeny={(id) => handleApproval(id, "deny")}
           onAlways={(id) => handleApproval(id, "always")}
+          speakingLevel={voiceEnergy}
+          voiceBar={coreFocus ? renderVoiceBar(true) : null}
         />
       ) : null}
-      <VoiceModal open={voiceOpen} onClose={() => setVoiceOpen(false)} speech={speech} />
+      <CinematicMode
+        open={cinematic}
+        orbState={orbState}
+        status={session.status}
+        health={health}
+        modelInfo={modelInfo}
+        speech={speech}
+        items={session.items}
+        reducedMotion={reducedMotion}
+        energy={voiceEnergy}
+        voice={voice}
+        onExit={closeCinematic}
+      />
+      <VoiceModal
+        open={voiceOpen}
+        onClose={() => setVoiceOpen(false)}
+        speech={speech}
+        soundEnabled={soundEnabled}
+        onToggleSound={toggleSound}
+        voiceMode={voicePrefs.voiceMode}
+        wakeEnabled={voicePrefs.wakeEnabled}
+        wakePhrase={voicePrefs.wakePhrase}
+        onVoiceModeChange={changeVoiceMode}
+        onWakeEnabledChange={changeWakeEnabled}
+        onWakePhraseChange={changeWakePhrase}
+        voice={voice}
+      />
       {providerOpen ? (
         <ProviderModal
           info={providerInfo}

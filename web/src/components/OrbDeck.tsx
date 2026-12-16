@@ -34,6 +34,7 @@ export function OrbDeck({
   toolCount,
   previewState,
   onCyclePreview,
+  speakingLevel = 0,
 }: {
   orbState: OrbState;
   status: string;
@@ -48,6 +49,7 @@ export function OrbDeck({
   toolCount?: number;
   previewState: OrbState | null;
   onCyclePreview: () => void;
+  speakingLevel?: number;
 }) {
   const copy = STATE_COPY[orbState];
   const backend =
@@ -70,7 +72,12 @@ export function OrbDeck({
         title="Open fullscreen core (F)"
         aria-label="Open fullscreen GRID core"
       >
-        <AvatarCore state={orbState} reducedMotion={reducedMotion} variant="deck" />
+        <AvatarCore
+          state={orbState}
+          reducedMotion={reducedMotion}
+          variant="deck"
+          speakingLevel={speakingLevel}
+        />
         <span className="orb-hud-tag tag-a">
           <Cpu size={10} /> {isLocal ? "LOCAL CORE" : "CLOUD CORE"}
         </span>

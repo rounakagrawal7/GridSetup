@@ -119,6 +119,30 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     ],
   },
   {
+    name: "/schedule",
+    description: "Scheduled prompts and delivery",
+    subcommands: [
+      { name: "list", description: "List scheduled prompts" },
+      {
+        name: "add",
+        description: "Schedule a prompt: <when> | <prompt>",
+        template: "add in 10m | ",
+      },
+      { name: "remove", description: "Remove a scheduled prompt: <id>", template: "remove " },
+      { name: "pause", description: "Pause a schedule: <id>", template: "pause " },
+      { name: "resume", description: "Resume a schedule: <id>", template: "resume " },
+      { name: "run", description: "Run a schedule now: <id>", template: "run " },
+    ],
+  },
+  {
+    name: "/gateway",
+    description: "Messaging channel status and test sends",
+    subcommands: [
+      { name: "status", description: "Show messaging gateway channels" },
+      { name: "send", description: "Send via channel: <channel> <text>", template: "send " },
+    ],
+  },
+  {
     name: "/model",
     description: "Show active model and available models",
   },

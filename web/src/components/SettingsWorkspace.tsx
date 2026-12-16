@@ -35,6 +35,8 @@ import type {
   SecurityStatus,
   SttStatus,
 } from "../types";
+import { MessagingCard } from "./MessagingCard";
+import { UpdatesCard } from "./UpdatesCard";
 
 function providerLabel(providerId: string): string {
   if (!providerId) return "Unknown";
@@ -805,6 +807,9 @@ export function SettingsWorkspace({
           </div>
         )}
       </section>
+
+      <UpdatesCard onAuthLost={onAuthLost} />
+      <MessagingCard onAuthLost={onAuthLost} />
 
       <section className="settings-card settings-info-card">
         <header className="settings-card-head">

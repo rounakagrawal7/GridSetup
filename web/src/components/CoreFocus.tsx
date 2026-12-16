@@ -1,6 +1,9 @@
 import { motion } from "motion/react";
 import { Minimize2, Play } from "lucide-react";
-import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  ReactNode,
+} from "react";
 import type { PaletteState } from "../commands";
 import type { HealthInfo, ModelInfo, OrbState, ChatItem } from "../types";
 import type { SpeechController } from "../speech";
@@ -35,6 +38,8 @@ export function CoreFocus({
   onApprove,
   onDeny,
   onAlways,
+  speakingLevel = 0,
+  voiceBar = null,
 }: {
   open: boolean;
   orbState: OrbState;
@@ -62,6 +67,8 @@ export function CoreFocus({
   onApprove: (id: string) => Promise<void>;
   onDeny: (id: string) => Promise<void>;
   onAlways: (id: string) => Promise<void>;
+  speakingLevel?: number;
+  voiceBar?: ReactNode;
 }) {
   if (!open) return null;
   const copy = STATE_COPY[orbState];
@@ -89,7 +96,12 @@ export function CoreFocus({
       </div>
 
       <div className="focus-stage">
-        <AvatarCore state={orbState} reducedMotion={reducedMotion} variant="full" />
+        <AvatarCore
+          state={orbState}
+          reducedMotion={reducedMotion}
+          variant="full"
+          speakingLevel={speakingLevel}
+        />
       </div>
 
       <div className="focus-vignette" aria-hidden="true" />
@@ -166,6 +178,7 @@ export function CoreFocus({
       </aside>
 
       <footer className="focus-bottom">
+        {voiceBar ? <div className="focus-voice-slot">{voiceBar}</div> : null}
         <motion.div
           className="focus-copy"
           key={orbState}

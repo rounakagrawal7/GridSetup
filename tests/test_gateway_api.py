@@ -1,0 +1,469 @@
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import requests
+
+from grid_api import GridAPIServer, ThreadStore
+from grid_core.updater import current_version
+from grid_dna import DnaStore
+
+
+class FakeBackend:
+    type = "ollama"
+    model = "fake-model"
+    base_url = "http://fake-ollama"
+
+    @staticmethod
+    def fetch_models(backend_type, base_url):
+        return ["fake-model"]
+
+
+class FakeOrchestrator:
+    def __init__(self):
+        self.backend = FakeBackend()
+        self.prompts = []
+
+    def process(self, prompt, stream=True, stream_cb=None):
+        self.prompts.append(prompt)
+        return f"echo: {prompt}"
+
+
+class GatewayAPITests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.config_path = self.root / "config.json"
+        config = {
+            "permissions": {"mode": "read_only"},
+            "api": {"canvas_file": str(self.root / "canvas.json")},
+            "dna": {
+                "token_file": str(self.root / "dna_token"),
+                "max_turns_per_room": 5,
+                "token_budget_per_room": 100_000,
+            },
+            "gateway": {
+                "channels": {
+                    "webhook": {
+                        "enabled": True,
+                        "url": "https://bridge.test/hook",
+                        "inbound_secret": "hook-shh",
+                        "allowed_user_ids": ["local"],
+                    },
+                    "slack": {
+                        "enabled": False,
+                        "webhook_url": "",
+                        "inbound_secret": "",
+                        "allowed_user_ids": [],
+                        "allowed_channel_ids": [],
+                    },
+                }
+            },
+            "scheduler": {
+                "enabled": True,
+                "store_file": str(self.root / "schedules.json"),
+                "poll_interval_seconds": 0.5,
+            },
+            "updates": {
+                "enabled": True,
+                "repo": "rounakagrawal7/GridSetup",
+                "download_dir": str(self.root / "updates"),
+            },
+        }
+        self.config = config
+        self.config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+        self.orch = FakeOrchestrator()
+        self.server = GridAPIServer(
+            self.orch,
+            config=config,
+            token="test-token",
+            host="127.0.0.1",
+            port=0,
+            thread_store=ThreadStore(self.root / "threads.json"),
+            dna_store=DnaStore(self.root / "dna"),
+            enable_dna_wake=False,
+            refs_dir=self.root / "rea",
+            config_path=self.config_path,
+        )
+        self.assertTrue(self.server.start())
+        self.base = f"http://127.0.0.1:{self.server.port}/api/v1"
+        self.headers = {"Authorization": "Bearer test-token"}
+
+    def tearDown(self):
+        self.server.stop()
+        self.tmp.cleanup()
+
+    def test_gateway_status_and_channel_update_persist(self):
+        response = requests.get(f"{self.base}/gateway", headers=self.headers, timeout=5)
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["channels"]["webhook"]["can_send"])
+        for secret in ("hook-shh", "bridge.test", "https://bridge.test/hook"):
+            self.assertNotIn(secret, response.text)
+
+        response = requests.post(
+            f"{self.base}/gateway/channel",
+            json={
+                "channel": "slack",
+                "webhook_url": "https://hooks.slack.com/services/T/B/X",
+                "allowed_user_ids": ["U1"],
+            },
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["channels"]["slack"]["can_send"])
+        self.assertTrue(payload["channels"]["slack"]["enabled"])
+        self.assertNotIn("hooks.slack.com", response.text)
+        saved = json.loads(self.config_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            saved["gateway"]["channels"]["slack"]["webhook_url"],
+            "https://hooks.slack.com/services/T/B/X",
+        )
+        self.assertEqual(
+            saved["gateway"]["channels"]["slack"]["allowed_user_ids"], ["U1"]
+        )
+
+        bad = requests.post(
+            f"{self.base}/gateway/channel",
+            json={"channel": "nope"},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(bad.status_code, 400)
+        bad_field = requests.post(
+            f"{self.base}/gateway/channel",
+            json={"channel": "slack", "not_a_field": "x"},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(bad_field.status_code, 400)
+
+    def test_gateway_send_and_validation(self):
+        sent = []
+
+        def fake_transport(url, payload, timeout):
+            sent.append((url, payload))
+            return {"ok": True}
+
+        self.server.gateway._transport = fake_transport
+        response = requests.post(
+            f"{self.base}/gateway/send",
+            json={"channel": "webhook", "text": "hello channel"},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(sent[0][1]["text"], "hello channel")
+
+        empty = requests.post(
+            f"{self.base}/gateway/send",
+            json={"channel": "webhook", "text": "  "},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(empty.status_code, 400)
+        disabled = requests.post(
+            f"{self.base}/gateway/send",
+            json={"channel": "slack", "text": "nope"},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(disabled.status_code, 400)
+
+    def test_inbound_webhook_bypasses_bearer_but_requires_secret(self):
+        url = f"{self.base}/gateway/inbound/webhook"
+        rejected = requests.post(
+            url, json={"sender": "local", "text": "hello"}, timeout=5
+        )
+        self.assertEqual(rejected.status_code, 403)
+        wrong = requests.post(
+            url,
+            json={"sender": "local", "text": "hello"},
+            headers={"X-Grid-Gateway-Secret": "wrong"},
+            timeout=5,
+        )
+        self.assertEqual(wrong.status_code, 403)
+        allowed = requests.post(
+            url,
+            json={"sender": "local", "text": "hello"},
+            headers={"X-Grid-Gateway-Secret": "hook-shh"},
+            timeout=5,
+        )
+        self.assertEqual(allowed.status_code, 200)
+        self.assertEqual(allowed.json()["reply"], "echo: hello")
+        unknown = requests.post(
+            f"{self.base}/gateway/inbound/nope", json={}, timeout=5
+        )
+        self.assertEqual(unknown.status_code, 404)
+
+    def test_schedule_lifecycle_and_delivery(self):
+        sent = []
+
+        def fake_transport(url, payload, timeout):
+            sent.append((url, payload))
+            return {"ok": True}
+
+        self.server.gateway._transport = fake_transport
+        self.assertEqual(
+            self.server.gateway.channels["webhook"].get("url"),
+            "https://bridge.test/hook",
+        )
+        created = requests.post(
+            f"{self.base}/schedules",
+            json={
+                "prompt": "Ping me",
+                "when": "in 10m",
+                "channel": "webhook",
+                "recipient": "local",
+            },
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(created.status_code, 200)
+        job = created.json()["schedule"]
+        self.assertEqual(job["channel"], "webhook")
+        self.assertEqual(job["prompt"], "Ping me")
+
+        listed = requests.get(
+            f"{self.base}/schedules", headers=self.headers, timeout=5
+        )
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(len(listed.json()["schedules"]), 1)
+        self.assertIn("webhook", listed.json()["send_channels"])
+
+        ran = requests.post(
+            f"{self.base}/schedules/{job['id']}/run",
+            json={"wait": True},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(ran.status_code, 200)
+        payload = ran.json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["schedule"]["last_result"], "echo: Ping me")
+        self.assertEqual(payload["schedule"]["runs"], 1)
+        self.assertTrue(payload["schedule"]["completed"])
+        self.assertEqual(sent[0][1]["text"], "echo: Ping me")
+
+        recurring = requests.post(
+            f"{self.base}/schedules",
+            json={"prompt": "Hourly check", "when": "every 1h", "channel": "local"},
+            headers=self.headers,
+            timeout=5,
+        ).json()["schedule"]
+        paused = requests.post(
+            f"{self.base}/schedules/{recurring['id']}/pause",
+            json={},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(paused.status_code, 200)
+        self.assertFalse(paused.json()["schedule"]["enabled"])
+        resumed = requests.post(
+            f"{self.base}/schedules/{recurring['id']}/resume",
+            json={},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(resumed.status_code, 200)
+        self.assertTrue(resumed.json()["schedule"]["enabled"])
+        removed = requests.post(
+            f"{self.base}/schedules/{recurring['id']}/remove",
+            json={},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(removed.status_code, 200)
+        self.assertTrue(removed.json()["ok"])
+
+        bad = requests.post(
+            f"{self.base}/schedules",
+            json={"prompt": "x", "when": "never"},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(bad.status_code, 400)
+        unknown_channel = requests.post(
+            f"{self.base}/schedules",
+            json={"prompt": "x", "when": "in 5m", "channel": "nope"},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(unknown_channel.status_code, 400)
+
+    def test_due_schedule_executes_with_store_clock(self):
+        sent = []
+        self.server.gateway._transport = (
+            lambda url, payload, timeout: sent.append(payload) or {"ok": True}
+        )
+        job = self.server.schedules.add(
+            "Due task",
+            "in 1s",
+            channel="webhook",
+            now_ts=time.time() - 100,
+        )
+        self.assertEqual(self.server.schedules.run_due(), 1)
+        record = self.server.schedules.get(job["id"])
+        self.assertEqual(record["last_result"], "echo: Due task")
+        self.assertEqual(record["runs"], 1)
+        self.assertTrue(sent[0]["text"] == "echo: Due task")
+
+    def test_slash_commands_schedule_and_gateway(self):
+        response = requests.post(
+            f"{self.base}/command",
+            json={"command": "/schedule list"},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("No scheduled prompts", response.json()["output"])
+        added = requests.post(
+            f"{self.base}/command",
+            json={"command": "/schedule add in 10m | slash task"},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertIn("Scheduled sch_", added.json()["output"])
+        gateway = requests.post(
+            f"{self.base}/command",
+            json={"command": "/gateway status"},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(gateway.status_code, 200)
+        output = gateway.json()["output"]
+        self.assertIn("Messaging gateway channels", output)
+        self.assertNotIn("hook-shh", output)
+        self.assertNotIn("bridge.test", output)
+
+    def test_update_endpoints_flow(self):
+        health = requests.get(f"{self.base}/health", headers=self.headers, timeout=5)
+        self.assertEqual(health.json()["version"], current_version())
+
+        status = requests.get(
+            f"{self.base}/update/status", headers=self.headers, timeout=5
+        )
+        self.assertEqual(status.status_code, 200)
+        self.assertEqual(status.json()["current"], current_version())
+        self.assertTrue(status.json()["enabled"])
+
+        no_download = requests.post(
+            f"{self.base}/update/install", json={}, headers=self.headers, timeout=5
+        )
+        self.assertEqual(no_download.status_code, 400)
+
+        check_result = {
+            "ok": True,
+            "current": current_version(),
+            "latest": "9.9.9",
+            "update_available": True,
+            "url": "https://github.com/rounakagrawal7/GridSetup/releases/tag/v9.9.9",
+            "notes": "Big update",
+            "asset": {
+                "name": "GRID-Setup-9.9.9.exe",
+                "size": 2048,
+                "url": "https://github.com/rounakagrawal7/GridSetup/releases/download/v9.9.9/GRID-Setup-9.9.9.exe",
+                "digest": "",
+            },
+        }
+        with mock.patch("grid_api.check_for_update", return_value=check_result) as check:
+            response = requests.post(
+                f"{self.base}/update/check",
+                json={},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(response.status_code, 200)
+            payload = response.json()
+            self.assertTrue(payload["update_available"])
+            self.assertEqual(payload["latest"], "9.9.9")
+            check.assert_called()
+
+        installer = self.root / "updates" / "GRID-Setup-9.9.9.exe"
+        installer.parent.mkdir(parents=True, exist_ok=True)
+        installer.write_bytes(b"MZ")
+
+        def fake_download(asset, target, timeout=30):
+            self.assertEqual(asset["name"], "GRID-Setup-9.9.9.exe")
+            return {
+                "ok": True,
+                "name": "GRID-Setup-9.9.9.exe",
+                "path": str(installer),
+                "size": 2,
+                "sha256": "f" * 64,
+                "digest_verified": True,
+            }
+
+        with mock.patch("grid_api.check_for_update", return_value=check_result), mock.patch(
+            "grid_api.download_update", side_effect=fake_download
+        ):
+            response = requests.post(
+                f"{self.base}/update/download",
+                json={},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(response.status_code, 200)
+            downloaded = response.json()["downloaded"]
+            self.assertEqual(downloaded["name"], "GRID-Setup-9.9.9.exe")
+            self.assertNotIn("path", downloaded)
+
+        with mock.patch("grid_api.launch_installer") as launch:
+            response = requests.post(
+                f"{self.base}/update/install",
+                json={},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.json()["started"])
+            launch.assert_called_once_with(installer)
+
+        self.server.config["updates"]["enabled"] = False
+        disabled = requests.post(
+            f"{self.base}/update/download", json={}, headers=self.headers, timeout=5
+        )
+        self.assertEqual(disabled.status_code, 403)
+        checked = requests.get(
+            f"{self.base}/update/status?check=1", headers=self.headers, timeout=5
+        )
+        self.assertFalse(checked.json()["ok"])
+        self.assertIn("disabled", checked.json()["error"])
+
+    def test_update_download_when_up_to_date_or_no_asset(self):
+        up_to_date = {
+            "ok": True,
+            "current": current_version(),
+            "latest": current_version(),
+            "update_available": False,
+            "asset": None,
+        }
+        with mock.patch("grid_api.check_for_update", return_value=up_to_date):
+            response = requests.post(
+                f"{self.base}/update/download",
+                json={},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("up to date", response.json()["error"])
+        no_asset = dict(up_to_date, update_available=True, asset=None)
+        with mock.patch("grid_api.check_for_update", return_value=no_asset):
+            response = requests.post(
+                f"{self.base}/update/download",
+                json={},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(response.status_code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

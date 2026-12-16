@@ -15,6 +15,7 @@ import "./workspaces.css";
 import "./provider.css";
 import "./settings-memory.css";
 import "./canvas-media.css";
+import "./polish.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

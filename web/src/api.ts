@@ -16,13 +16,19 @@ import type {
   ProviderApplyResult,
   ProviderInfo,
   ProviderModelsResult,
+  GatewayStatus,
   ReaReportSummary,
+  ScheduleListResult,
+  SchedulerStatus,
+  ScheduledJob,
   SecurityStatus,
   SttStatus,
   SubagentRun,
   ThreadDetail,
   ThreadSummary,
   ToolInfo,
+  UpdateDownloaded,
+  UpdateStatus,
   UploadedFile,
   VoiceStatus,
 } from "./types";
@@ -640,4 +646,107 @@ export function newThreadId(): string {
 
 export function newRunId(): string {
   return `run-${crypto.randomUUID()}`;
+}
+
+export function getUpdateStatus(): Promise<UpdateStatus> {
+  return request<UpdateStatus>("/update/status");
+}
+
+export function checkForUpdate(): Promise<UpdateStatus> {
+  return request<UpdateStatus>("/update/check", {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+export function downloadUpdate(): Promise<{
+  ok: boolean;
+  downloaded: UpdateDownloaded;
+  message?: string;
+}> {
+  return request("/update/download", {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+export function installUpdate(): Promise<{
+  ok: boolean;
+  started: boolean;
+  name?: string;
+  message?: string;
+}> {
+  return request("/update/install", {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+export function getGatewayStatus(): Promise<GatewayStatus> {
+  return request<GatewayStatus>("/gateway");
+}
+
+export function updateGatewayChannel(
+  channel: string,
+  fields: Record<string, unknown>,
+): Promise<GatewayStatus> {
+  return request<GatewayStatus>("/gateway/channel", {
+    method: "POST",
+    body: JSON.stringify({ channel, ...fields }),
+  });
+}
+
+export function sendGatewayMessage(payload: {
+  channel: string;
+  text: string;
+  recipient?: string;
+}): Promise<{
+  ok: boolean;
+  channel: string;
+  recipient?: string;
+  messages: number;
+  message?: string;
+}> {
+  return request("/gateway/send", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getSchedules(): Promise<ScheduleListResult> {
+  return request<ScheduleListResult>("/schedules");
+}
+
+export function createSchedule(payload: {
+  prompt: string;
+  when: string;
+  channel?: string;
+  recipient?: string;
+}): Promise<{
+  ok: boolean;
+  schedule: ScheduledJob;
+  status: SchedulerStatus;
+  message?: string;
+}> {
+  return request("/schedules", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function scheduleAction(
+  id: string,
+  action: "pause" | "resume" | "run" | "remove",
+  wait = false,
+): Promise<{
+  ok: boolean;
+  schedule?: ScheduledJob;
+  status?: SchedulerStatus;
+  queued?: boolean;
+  error?: string;
+}> {
+  return request(`/schedules/${encodeURIComponent(id)}/${action}`, {
+    method: "POST",
+    body: JSON.stringify({ wait }),
+  });
 }

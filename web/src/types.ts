@@ -498,3 +498,90 @@ export interface VoiceStatus {
   }>;
   policy?: Record<string, unknown>;
 }
+
+export interface UpdateDownloaded {
+  name: string;
+  size: number;
+  sha256: string;
+  digest_verified: boolean;
+  version?: string;
+}
+
+export interface UpdateAsset {
+  name?: string;
+  size?: number;
+  url?: string;
+  digest?: string;
+}
+
+export interface UpdateStatus {
+  ok: boolean;
+  enabled?: boolean;
+  current: string;
+  latest?: string;
+  tag?: string;
+  update_available?: boolean;
+  url?: string;
+  notes?: string;
+  published_at?: string;
+  repo?: string;
+  error?: string;
+  checked_at?: number;
+  asset?: UpdateAsset | null;
+  downloaded?: UpdateDownloaded | null;
+}
+
+export interface GatewayChannelStatus {
+  enabled: boolean;
+  configured: boolean;
+  can_send: boolean;
+  can_receive: boolean;
+  details?: Record<string, unknown>;
+}
+
+export interface GatewayStatus {
+  ok: boolean;
+  channels: Record<string, GatewayChannelStatus>;
+  send_channels: string[];
+  receive_channels: string[];
+  channel?: string;
+  message?: string;
+}
+
+export interface ScheduledJob {
+  id: string;
+  prompt: string;
+  channel: string;
+  recipient: string;
+  when: string;
+  kind: string;
+  time?: string;
+  weekday?: number | null;
+  every_seconds?: number;
+  next_run: number;
+  label: string;
+  enabled: boolean;
+  completed: boolean;
+  created_at: number;
+  source?: string;
+  runs: number;
+  last_run: number;
+  last_result: string;
+  last_error: string;
+}
+
+export interface SchedulerStatus {
+  ok: boolean;
+  running: boolean;
+  count: number;
+  enabled: number;
+  next_run: number;
+  error: string;
+}
+
+export interface ScheduleListResult {
+  ok: boolean;
+  schedules: ScheduledJob[];
+  status: SchedulerStatus;
+  send_channels: string[];
+}

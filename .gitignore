@@ -61,3 +61,14 @@ game_state/
 
 # IntelliJ project files
 clients/.idea/
+
+# Unreal Engine GridCore prototype generated artifacts
+clients/GridCore/Binaries/
+clients/GridCore/Intermediate/
+clients/GridCore/Saved/
+clients/GridCore/DerivedDataCache/
+clients/GridCore/.vs/
+clients/GridCore/.vsconfig
+clients/GridCore/*.sln
+clients/GridCore/*.slnx
+clients/GridCore/Automation_*.sln*

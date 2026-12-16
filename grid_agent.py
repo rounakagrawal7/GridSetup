@@ -2134,6 +2134,21 @@ def main(argv=None):
         action="store_true",
         help="run the local AG-UI HTTP API for desktop and Android clients",
     )
+    parser.add_argument(
+        "--version",
+        action="store_true",
+        help="print the GRID version and exit",
+    )
+    parser.add_argument(
+        "--check-update",
+        action="store_true",
+        help="check GitHub Releases for a newer GRID installer and exit",
+    )
+    parser.add_argument(
+        "--update",
+        action="store_true",
+        help="check, download and start the latest GRID installer",
+    )
     args = parser.parse_args(argv)
     try:
         from grid_core.paths import prepare_runtime_home
@@ -2147,6 +2162,59 @@ def main(argv=None):
         from grid_resident import redirect_output
         redirect_output()
         console = Console(file=sys.stdout, force_terminal=False, width=140)
+
+    if args.version:
+        from grid_core.updater import current_version
+        print(f"GRID {current_version()}")
+        sys.exit(0)
+
+    if args.check_update or args.update:
+        from grid_core import updater
+        cfg = load_config()
+        updates = cfg.get("updates") if isinstance(cfg, dict) else {}
+        updates = updates if isinstance(updates, dict) else {}
+        if not bool(updates.get("enabled", True)):
+            print("GRID updates are disabled in config.json (updates.enabled=false).")
+            sys.exit(1)
+        repo = str(updates.get("repo") or updater.DEFAULT_REPO)
+        api_url = str(updates.get("api_url") or "").strip() or None
+        result = updater.check_for_update(
+            current=updater.current_version(), repo=repo, api_url=api_url
+        )
+        if not result.get("ok"):
+            print(f"Update check failed: {result.get('error')}")
+            sys.exit(1)
+        print(f"GRID {result['current']} (latest {result['latest']})")
+        if not result.get("update_available"):
+            print("GRID is up to date.")
+            sys.exit(0)
+        asset = result.get("asset") if isinstance(result.get("asset"), dict) else {}
+        if result.get("url"):
+            print(f"Release notes: {result['url']}")
+        if not args.update:
+            if asset:
+                size_kb = int(asset.get("size") or 0) // 1024
+                print(f"Installer: {asset.get('name')} (~{size_kb} KB)")
+            print("Run 'grid_agent.py --update' to download and start the installer.")
+            sys.exit(0)
+        if not asset or not asset.get("url"):
+            print("The latest release has no downloadable installer asset.")
+            sys.exit(1)
+        target = Path(str(updates.get("download_dir") or "run/updates"))
+        if not target.is_absolute():
+            target = Path(__file__).resolve().parent / target
+        try:
+            downloaded = updater.download_update(asset, target)
+            print(
+                f"Downloaded {downloaded['name']} ({downloaded['size']} bytes) "
+                f"sha256={downloaded['sha256']}"
+            )
+            updater.launch_installer(Path(downloaded["path"]))
+            print("Installer started. Follow the prompts to finish updating GRID.")
+        except updater.UpdateError as exc:
+            print(f"Update failed: {exc}")
+            sys.exit(1)
+        sys.exit(0)
 
     if args.check:
         sys.exit(run_checks(args))

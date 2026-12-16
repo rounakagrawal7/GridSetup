@@ -1,6 +1,68 @@
 ﻿# Changelog
 
 ## v3.2 - authorized reverse-engineering (in progress)
+- Standalone Windows installer and auto-update:
+  - `tools/build_installer.py` produces a self-extracting WinForms `GRID-Setup-<version>.exe`
+    with an embedded zip payload: GRID host source, `web/dist`, skills/docs, a private
+    embeddable Python 3.12 runtime with `requirements-standalone.txt` wheels, the Compose
+    Desktop `GRID.exe` distributable and `uninstall.ps1`. The bootstrapper installs per-user
+    to `%LOCALAPPDATA%\GRID\app`, creates Desktop/Start Menu shortcuts, registers Add/Remove
+    Programs, preserves local data on update, and has **unchecked-by-default** opt-in
+    checkboxes for tray/Life login autostart. Supports `--extract-only` for smoke tests.
+  - `grid_core/updater.py` + host APIs `GET /api/v1/update/status`,
+    `POST /api/v1/update/check|download|install`: checks configured GitHub Releases, restricts
+    downloads to allowed release hosts, enforces a size cap, verifies SHA-256 digest when
+    published, stores the installer under `run/updates/`, and launches it interactively.
+  - CLI `--version`, `--check-update`, `--update`; Settings ? **GRID updates** card with version,
+    notes, download and install controls; `VERSION` file support for installed builds;
+    Desktop `pythonExecutable`/`findProjectRoot` support the installed `runtime/python` layout.
+  - `.github/workflows/release.yml` builds the full installer on `v*` tags (web + Gradle
+    `createDistributable` + runtime), smoke-tests self-extraction, publishes SHA-256 checksums
+    and attaches the installer to the GitHub Release. `tests/test_installer.py` covers staging,
+    `.pth` patching, zip round-trip, and (on Windows with csc) compile + self-extract.
+- Messaging gateway + scheduled delivery:
+  - `grid_core/gateway.py` (`GatewayHub`): Telegram long-polling via `TelegramBot`, Slack and
+    Discord webhooks, generic JSON webhook send, inbound callback endpoint with constant-time
+    shared-secret / Slack verification-token auth and sender/channel allowlists; status/send/
+    config APIs never echo tokens or webhook URLs. APIs: `GET /api/v1/gateway`,
+    `POST /api/v1/gateway/send`, `POST /api/v1/gateway/channel`, `POST
+    /api/v1/gateway/inbound/<channel>` (unauthenticated route that enforces gateway auth).
+  - `grid_core/scheduler.py` (`ScheduleStore`): persistent `run/schedules.json` jobs with
+    friendly parsing (`in 10m`, ISO/tomorrow, `daily 09:00`, `weekly monday 09:00`, `every 2h`),
+    daemon worker, pause/resume/remove/run-now, last result/error tracking, recurring reschedule
+    and local-only or gateway delivery. APIs: `GET/POST /api/v1/schedules`,
+    `POST /api/v1/schedules/<id>/run|pause|resume|remove`; slash commands `/schedule`,
+    `/gateway`; gateway `/schedule add <when> | <prompt>` support.
+  - Settings ? **Reach GRID from chat** + **Scheduled prompts** UI: channel status rows,
+    write-only configuration forms, test send, schedule form and lifecycle actions with live
+    result feedback. `config.example.json` gains `gateway` and `scheduler` blocks;
+    `tests/test_gateway.py`, `tests/test_scheduler.py`, `tests/test_gateway_api.py` cover it.
+- Voice mode + wake word + game-like polish:
+  - `web/src/voice.ts` (`useVoiceMode`, `useVoiceEnergy`): continuous voice conversation and
+    configurable wake phrase (default `Hey GRID`) with live transcript, silence-based utterance
+    flush, auto-send, auto-speak replies in voice/wake modes, pause while thinking/speaking,
+    browser `SpeechRecognition` primary path and chunked local host-STT fallback using
+    `MediaRecorder` + `/api/v1/stt/transcribe`.
+  - `VoiceModeBar`, `VoiceWaveform`, `CinematicMode` and `sounds.ts`: composer toggles,
+    live waveform/energy, synth WebAudio cues with mute setting, richer fullscreen Core
+    (particle/ring/beam energy, camera drift) and avatar speaking reactions; cinematic overlay
+    with captions/telemetry and `C`/`Esc` controls; smooth transitions/animations (respecting
+    reduced-motion).
+  - `tests/test_web_phase_features.py` adds browser tests for voice mode/wake word (browser +
+    host STT fallback), Settings update/gateway/schedule flows, and cinematic/voice modal.
+- Optional Unreal Engine 5.9 GRID Core companion prototype (`clients/GridCore`):
+  - C++ UE 5.9 project generated in-editor and built with UnrealBuildTool: procedural reactor
+    room (`AGridCoreEnvironment`), animated mood-reactive GRID avatar (`AGridCoreAvatar`),
+    HTTP/SSE API client (`GridCoreApi`), Slate HUD (`SGridCoreHUD`) with host link + command
+    panel + embedded Web Command Deck/voice panel (`SWebBrowser`, auto-login via pairing code),
+    host-voice reply toggle (`/voice speak`), and game mode/camera (`GridCoreGameMode`).
+  - 5 material assets and empty `/Game/Grid/L_GridCore` map under `Content/Grid/`; config sets
+    that map + game mode and lightweight rendering (no Lumen/raytracing/Nanite/virtual shadows)
+    for integrated GPUs; `.gitignore` excludes Unreal `Binaries/Intermediate/Saved/DDC/.vs`.
+  - Built/verified interactively with Unreal MCP (Python editor scripting, PIE screenshots,
+    Slate WidgetFinder/WidgetExecutor input tests against real + mock GRID APIs); optional
+    prototype only ? Compose Desktop remains canonical. `clients/GridCore/README.md` and
+    `tests/test_unreal_core.py` document/cover it.
 
 - Launch-on-demand defaults:
   - GRID no longer treats login autostart as normal behavior: `install_grid.ps1`

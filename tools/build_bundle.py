@@ -23,6 +23,7 @@ TOP_LEVEL = [
     "GRID_Tools_Test_Guide.docx",
     "config.example.json",
     "requirements.txt",
+    "requirements-standalone.txt",
     "pyproject.toml",
     "setup.py",
     "grid.cmd",
