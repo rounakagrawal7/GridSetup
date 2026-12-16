@@ -7,6 +7,7 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GridCoreAvatar.h"
+#include "HAL/IConsoleManager.h"
 #include "GridCoreEnvironment.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -26,6 +27,13 @@ void AGridCoreGameMode::StartPlay()
 {
 	Super::StartPlay();
 
+	// The project runs with auto-exposure disabled; a fixed EV offset gives the outdoor sector
+	// a dusk exposure where neon emissives read clearly without washing out the terrain.
+	if (IConsoleVariable* ExposureOffset = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ExposureOffset")))
+	{
+		ExposureOffset->Set(-1.9f, ECVF_SetByGameSetting);
+	}
+
 	UWorld* World = GetWorld();
 	if (!World)
 	{
@@ -38,14 +46,14 @@ void AGridCoreGameMode::StartPlay()
 	EnvironmentActor = World->SpawnActor<AGridCoreEnvironment>(
 		FVector::ZeroVector, FRotator::ZeroRotator, SpawnParams);
 	AvatarActor = World->SpawnActor<AGridCoreAvatar>(
-		FVector::ZeroVector, FRotator::ZeroRotator, SpawnParams);
+		FVector(0.0f, 0.0f, 118.0f), FRotator::ZeroRotator, SpawnParams);
 	CameraActor = World->SpawnActor<ACameraActor>(
-		FVector(0.0f, -840.0f, 325.0f), FRotator(-6.0f, 90.0f, 0.0f), SpawnParams);
+		FVector(0.0f, -2200.0f, 340.0f), FRotator(-3.0f, 90.0f, 0.0f), SpawnParams);
 	if (CameraActor)
 	{
 		if (UCameraComponent* Camera = CameraActor->GetCameraComponent())
 		{
-			Camera->SetFieldOfView(54.0f);
+			Camera->SetFieldOfView(92.0f);
 		}
 	}
 
@@ -76,9 +84,16 @@ void AGridCoreGameMode::StartPlay()
 	{
 		AvatarActor->SetMood(Mood);
 	}
+	if (EnvironmentActor)
+	{
+		EnvironmentActor->SetCoreMood(Mood);
+	}
 
-	ChatLog = TEXT("GRID CORE // UNREAL COMPANION\nConnect to your local GRID host to begin. The local run/api_token is auto-loaded when present.\n");
+	ChatLog = TEXT("GRID CORE // NEON FRONTIER\nWASD move // hold RMB to look // Shift boost // Wheel altitude // V cinematic // R recall\nConnect to your local GRID host to begin. The local run/api_token is auto-loaded when present.\n");
 	UpdateHud();
+
+	UpdateCamera(0.0f);
+	RefreshNavInfo();
 
 	World->GetTimerManager().SetTimer(
 		HealthTimerHandle,
@@ -112,17 +127,164 @@ void AGridCoreGameMode::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 	SceneTime += DeltaSeconds;
 
+	UpdateCamera(DeltaSeconds);
+
+	NavTimer += DeltaSeconds;
+	if (NavTimer >= 0.12f)
+	{
+		NavTimer = 0.0f;
+		RefreshNavInfo();
+	}
+}
+
+void AGridCoreGameMode::UpdateCamera(float DeltaSeconds)
+{
+	FVector TargetLocMeters = FVector::ZeroVector;
+	FRotator TargetRot = FRotator::ZeroRotator;
+	const float WorldRadius = AGridCoreEnvironment::WorldRadiusMeters();
+
+	if (bCinematic)
+	{
+		const float Angle = -HALF_PI + FMath::Sin(SceneTime * 0.12f) * 0.85f;
+		const float Radius = 22.0f;
+		const float X = FMath::Cos(Angle) * Radius;
+		const float Y = FMath::Sin(Angle) * Radius;
+		const float Ground = AGridCoreEnvironment::TerrainHeightMeters(X, Y);
+		const FVector Loc(X, Y, Ground + 6.2f + FMath::Sin(SceneTime * 0.2f) * 1.0f);
+		const FVector LookAt(0.0f, 0.0f, 2.4f);
+		TargetLocMeters = Loc;
+		TargetRot = (LookAt - Loc).Rotation();
+	}
+	else
+	{
+		const float ForwardInput = (bMoveForward ? 1.0f : 0.0f) - (bMoveBack ? 1.0f : 0.0f);
+		const float RightInput = (bMoveRight ? 1.0f : 0.0f) - (bMoveLeft ? 1.0f : 0.0f);
+		if (ForwardInput != 0.0f || RightInput != 0.0f)
+		{
+			const float YawRad = FMath::DegreesToRadians(ViewYaw);
+			const FVector2D Fwd(FMath::Cos(YawRad), FMath::Sin(YawRad));
+			const FVector2D Right(-FMath::Sin(YawRad), FMath::Cos(YawRad));
+			FVector2D Dir = Fwd * ForwardInput + Right * RightInput;
+			if (!Dir.IsNearlyZero())
+			{
+				Dir.Normalize();
+			}
+			const float Speed = MoveSpeed * (bBoost ? 2.6f : 1.0f);
+			PlayerPosMeters += Dir * Speed * DeltaSeconds;
+		}
+		if (PlayerPosMeters.Size() > WorldRadius)
+		{
+			PlayerPosMeters = PlayerPosMeters.GetSafeNormal() * WorldRadius;
+		}
+		const float Ground = AGridCoreEnvironment::TerrainHeightMeters(PlayerPosMeters.X, PlayerPosMeters.Y);
+		const float Bob = FMath::Sin(SceneTime * 1.7f) * 0.05f;
+		TargetLocMeters = FVector(PlayerPosMeters.X, PlayerPosMeters.Y, Ground + HoverHeight + Bob);
+		TargetRot = FRotator(ViewPitch, ViewYaw, 0.0f);
+	}
+
+	if (!bCamInitialized)
+	{
+		CurrentCamPosMeters = TargetLocMeters;
+		CurrentCamRot = TargetRot;
+		bCamInitialized = true;
+	}
+	else
+	{
+		CurrentCamPosMeters = FMath::VInterpTo(CurrentCamPosMeters, TargetLocMeters, DeltaSeconds, bCinematic ? 2.5f : 12.0f);
+		CurrentCamRot = FMath::RInterpTo(CurrentCamRot, TargetRot, DeltaSeconds, 12.0f);
+	}
+
 	if (CameraActor)
 	{
-		const float Angle = -HALF_PI + FMath::Sin(SceneTime * 0.12f) * 0.09f;
-		const float Radius = 835.0f;
-		const FVector Location(
-			FMath::Cos(Angle) * Radius,
-			FMath::Sin(Angle) * Radius,
-			315.0f + FMath::Sin(SceneTime * 0.19f) * 12.0f);
-		const FVector Target(0.0f, 0.0f, 162.0f);
-		CameraActor->SetActorLocationAndRotation(Location, (Target - Location).Rotation());
+		CameraActor->SetActorLocationAndRotation(CurrentCamPosMeters * 100.0f, CurrentCamRot);
 	}
+}
+
+void AGridCoreGameMode::RefreshNavInfo()
+{
+	if (!HudWidget.IsValid())
+	{
+		return;
+	}
+	const FString Zone = AGridCoreEnvironment::ZoneAt(PlayerPosMeters);
+	FString Subtitle = TEXT("UNCHARTED DUNES // SECTOR 07");
+	for (const FGridCoreLandmark& Landmark : AGridCoreEnvironment::GetLandmarks())
+	{
+		if (Landmark.Name == Zone)
+		{
+			Subtitle = Landmark.Subtitle;
+			break;
+		}
+	}
+	const FString Mode = bCinematic ? TEXT("CINEMATIC ORBIT") : TEXT("FREE ROAM");
+	const FString Coords = FString::Printf(
+		TEXT("X %+.0f m   Y %+.0f m   ALT %.1f m   HDG %.0f"),
+		PlayerPosMeters.X,
+		PlayerPosMeters.Y,
+		HoverHeight,
+		FMath::Fmod(ViewYaw + 360.0f, 360.0f));
+	HudWidget->SetNavInfo(Zone, Subtitle, Mode, Coords, bCinematic);
+}
+
+void AGridCoreGameMode::SetMoveKey(EGridCoreMoveKey Key, bool bPressed)
+{
+	switch (Key)
+	{
+	case EGridCoreMoveKey::Forward:
+		bMoveForward = bPressed;
+		break;
+	case EGridCoreMoveKey::Back:
+		bMoveBack = bPressed;
+		break;
+	case EGridCoreMoveKey::Left:
+		bMoveLeft = bPressed;
+		break;
+	case EGridCoreMoveKey::Right:
+		bMoveRight = bPressed;
+		break;
+	case EGridCoreMoveKey::Boost:
+		bBoost = bPressed;
+		break;
+	default:
+		break;
+	}
+}
+
+void AGridCoreGameMode::AddLookInput(float DeltaYawDeg, float DeltaPitchDeg)
+{
+	if (bCinematic)
+	{
+		return;
+	}
+	ViewYaw = FMath::UnwindDegrees(ViewYaw + DeltaYawDeg);
+	ViewPitch = FMath::Clamp(ViewPitch + DeltaPitchDeg, -70.0f, 55.0f);
+}
+
+void AGridCoreGameMode::AdjustAltitude(float DeltaMeters)
+{
+	if (bCinematic)
+	{
+		return;
+	}
+	HoverHeight = FMath::Clamp(HoverHeight + DeltaMeters, 2.2f, 52.0f);
+}
+
+void AGridCoreGameMode::ToggleCinematic()
+{
+	bCinematic = !bCinematic;
+	RefreshNavInfo();
+}
+
+void AGridCoreGameMode::RecallToCore()
+{
+	PlayerPosMeters = FVector2D(0.0f, -14.5f);
+	ViewYaw = 90.0f;
+	ViewPitch = -1.5f;
+	HoverHeight = 2.8f;
+	bCinematic = false;
+	bCamInitialized = false;
+	UpdateCamera(0.0f);
+	RefreshNavInfo();
 }
 
 FString AGridCoreGameMode::ReadLocalToken() const
@@ -344,6 +506,10 @@ void AGridCoreGameMode::SetMood(EGridCoreMood NewMood)
 	if (AvatarActor)
 	{
 		AvatarActor->SetMood(NewMood);
+	}
+	if (EnvironmentActor)
+	{
+		EnvironmentActor->SetCoreMood(NewMood);
 	}
 	UpdateHud();
 }

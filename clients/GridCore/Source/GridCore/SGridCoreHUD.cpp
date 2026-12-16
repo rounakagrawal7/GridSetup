@@ -2,6 +2,8 @@
 
 #include "Brushes/SlateColorBrush.h"
 #include "GridCoreGameMode.h"
+#include "InputCoreTypes.h"
+#include "SGridCoreMinimap.h"
 #include "SWebBrowser.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Input/SButton.h"
@@ -62,13 +64,13 @@ void SGridCoreHUD::Construct(const FArguments& InArgs)
 				[
 					SNew(STextBlock)
 					.Text(Txt(TEXT("GRID CORE")))
-					.Font(Font(TEXT("Bold"), 26))
+					.Font(Font(TEXT("Bold"), 25))
 					.ColorAndOpacity(FSlateColor(ColorGreen))
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 2.0f, 0.0f, 8.0f))
 				[
 					SNew(STextBlock)
-					.Text(Txt(TEXT("UNREAL 5.9 COMPANION // LOCAL-FIRST LINK")))
+					.Text(Txt(TEXT("NEON FRONTIER // OPEN-WORLD COMPANION")))
 					.Font(Font(TEXT("Regular"), 8))
 					.ColorAndOpacity(FSlateColor(ColorMuted))
 				]
@@ -89,6 +91,63 @@ void SGridCoreHUD::Construct(const FArguments& InArgs)
 			]
 		]
 
+		// Zone / navigation strip (top-center)
+		+ SOverlay::Slot()
+		.HAlign(HAlign_Center)
+		.VAlign(VAlign_Top)
+		.Padding(FMargin(0.0f, 18.0f, 0.0f, 0.0f))
+		[
+			SNew(SBox)
+			.WidthOverride(480.0f)
+			[
+				SNew(SBorder)
+				.BorderImage(PanelBrush.Get())
+				.Padding(FMargin(16.0f, 10.0f))
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+						[
+							SAssignNew(ZoneText, STextBlock)
+							.Text(Txt(TEXT("GRID CORE")))
+							.Font(Font(TEXT("Bold"), 16))
+							.ColorAndOpacity(FSlateColor(ColorGreen))
+						]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+						[
+							SAssignNew(ModeText, STextBlock)
+							.Text(Txt(TEXT("FREE ROAM")))
+							.Font(Font(TEXT("Bold"), 9))
+							.ColorAndOpacity(FSlateColor(ColorCyan))
+						]
+					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 1.0f, 0.0f, 0.0f))
+					[
+						SAssignNew(SubtitleText, STextBlock)
+						.Text(Txt(TEXT("REACTOR DAIS // AVATAR LINK")))
+						.Font(Font(TEXT("Regular"), 8))
+						.ColorAndOpacity(FSlateColor(ColorMuted))
+					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 4.0f, 0.0f, 0.0f))
+					[
+						SAssignNew(CoordsText, STextBlock)
+						.Text(Txt(TEXT("X +0 m   Y -22 m   ALT 3.4 m   HDG 90")))
+						.Font(Font(TEXT("Regular"), 9))
+						.ColorAndOpacity(FSlateColor(ColorText))
+					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 4.0f, 0.0f, 0.0f))
+					[
+						SNew(STextBlock)
+						.Text(Txt(TEXT("WASD MOVE  //  RMB DRAG LOOK  //  SHIFT BOOST  //  WHEEL ALTITUDE  //  V CINEMATIC  //  R RECALL")))
+						.Font(Font(TEXT("Regular"), 7))
+						.ColorAndOpacity(FSlateColor(ColorMuted))
+					]
+				]
+			]
+		]
+
 		// Connect panel (top-right)
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Right)
@@ -96,11 +155,11 @@ void SGridCoreHUD::Construct(const FArguments& InArgs)
 		.Padding(FMargin(0.0f, 18.0f, 22.0f, 0.0f))
 		[
 			SNew(SBox)
-			.WidthOverride(336.0f)
+			.WidthOverride(300.0f)
 			[
 				SNew(SBorder)
 				.BorderImage(PanelBrush.Get())
-				.Padding(FMargin(16.0f, 13.0f))
+				.Padding(FMargin(15.0f, 12.0f))
 				[
 					SNew(SVerticalBox)
 					+ SVerticalBox::Slot().AutoHeight()
@@ -156,7 +215,7 @@ void SGridCoreHUD::Construct(const FArguments& InArgs)
 						.Font(Font(TEXT("Regular"), 9))
 						.ColorAndOpacity(FSlateColor(ColorAmber))
 						.AutoWrapText(true)
-						.WrapTextAt(300.0f)
+						.WrapTextAt(276.0f)
 					]
 					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 5.0f, 0.0f, 0.0f))
 					[
@@ -165,7 +224,7 @@ void SGridCoreHUD::Construct(const FArguments& InArgs)
 						.Font(Font(TEXT("Regular"), 8))
 						.ColorAndOpacity(FSlateColor(ColorMuted))
 						.AutoWrapText(true)
-						.WrapTextAt(300.0f)
+						.WrapTextAt(276.0f)
 					]
 				]
 			]
@@ -178,7 +237,7 @@ void SGridCoreHUD::Construct(const FArguments& InArgs)
 		.Padding(FMargin(22.0f, 0.0f, 0.0f, 20.0f))
 		[
 			SNew(SBox)
-			.WidthOverride(580.0f)
+			.WidthOverride(536.0f)
 			[
 				SNew(SBorder)
 				.BorderImage(PanelBrush.Get())
@@ -225,18 +284,18 @@ void SGridCoreHUD::Construct(const FArguments& InArgs)
 					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 8.0f, 0.0f, 7.0f))
 					[
 						SNew(SBox)
-						.HeightOverride(232.0f)
+						.HeightOverride(168.0f)
 						[
 							SAssignNew(ChatScroll, SScrollBox)
 							.ScrollBarVisibility(EVisibility::Visible)
 							+ SScrollBox::Slot()
 							[
 								SAssignNew(ChatText, STextBlock)
-								.Text(Txt(TEXT("GRID CORE // UNREAL COMPANION\nConnect to your local GRID host to begin.")))
+								.Text(Txt(TEXT("GRID CORE // NEON FRONTIER\nConnect to your local GRID host to begin.")))
 								.Font(Font(TEXT("Regular"), 10))
 								.ColorAndOpacity(FSlateColor(ColorText))
 								.AutoWrapText(true)
-								.WrapTextAt(540.0f)
+								.WrapTextAt(500.0f)
 							]
 						]
 					]
@@ -266,9 +325,38 @@ void SGridCoreHUD::Construct(const FArguments& InArgs)
 					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 6.0f, 0.0f, 0.0f))
 					[
 						SNew(STextBlock)
-						.Text(Txt(TEXT("Enter sends  //  slash commands: /help  //  Voice speaks replies through the host voice")))
+						.Text(Txt(TEXT("Enter sends  //  /help for commands  //  click the world, then WASD to roam")))
 						.Font(Font(TEXT("Regular"), 8))
 						.ColorAndOpacity(FSlateColor(ColorMuted))
+					]
+				]
+			]
+		]
+
+		// Sector minimap (bottom-right, hidden while the command deck is open)
+		+ SOverlay::Slot()
+		.HAlign(HAlign_Right)
+		.VAlign(VAlign_Bottom)
+		.Padding(FMargin(0.0f, 0.0f, 22.0f, 20.0f))
+		[
+			SAssignNew(MinimapBox, SBox)
+			.WidthOverride(202.0f)
+			[
+				SNew(SBorder)
+				.BorderImage(PanelDarkBrush.Get())
+				.Padding(FMargin(8.0f, 6.0f, 8.0f, 8.0f))
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(1.0f, 0.0f, 1.0f, 3.0f))
+					[
+						SNew(STextBlock)
+						.Text(Txt(TEXT("SECTOR MAP // 720M")))
+						.Font(Font(TEXT("Bold"), 7))
+						.ColorAndOpacity(FSlateColor(ColorMuted))
+					]
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SAssignNew(MinimapWidget, SGridCoreMinimap).GameMode(GameMode.Get())
 					]
 				]
 			]
@@ -278,7 +366,7 @@ void SGridCoreHUD::Construct(const FArguments& InArgs)
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Right)
 		.VAlign(VAlign_Fill)
-		.Padding(FMargin(0.0f, 196.0f, 22.0f, 20.0f))
+		.Padding(FMargin(0.0f, 200.0f, 22.0f, 20.0f))
 		[
 			SAssignNew(DeckContainer, SBox)
 			.WidthOverride(690.0f)
@@ -399,6 +487,10 @@ void SGridCoreHUD::SetDeckVisible(bool bVisible)
 	{
 		DeckContainer->SetVisibility(bVisible ? EVisibility::Visible : EVisibility::Collapsed);
 	}
+	if (MinimapBox.IsValid())
+	{
+		MinimapBox->SetVisibility(bVisible ? EVisibility::Collapsed : EVisibility::Visible);
+	}
 	if (DeckButtonText.IsValid())
 	{
 		DeckButtonText->SetText(Txt(bVisible ? TEXT("HIDE COMMAND DECK") : TEXT("COMMAND DECK / VOICE")));
@@ -408,6 +500,31 @@ void SGridCoreHUD::SetDeckVisible(bool bVisible)
 		bDeckLoginAttempted = false;
 		bWebLoaded = false;
 		WebBrowserWidget->LoadURL(GameMode->GetHostUrl() + TEXT("/"));
+	}
+}
+
+void SGridCoreHUD::SetNavInfo(const FString& Zone, const FString& Subtitle, const FString& Mode, const FString& Coords, bool bCinematic)
+{
+	if (ZoneText.IsValid())
+	{
+		ZoneText->SetText(Txt(Zone));
+	}
+	if (SubtitleText.IsValid())
+	{
+		SubtitleText->SetText(Txt(Subtitle));
+	}
+	if (ModeText.IsValid())
+	{
+		ModeText->SetText(Txt(Mode));
+		ModeText->SetColorAndOpacity(FSlateColor(bCinematic ? ColorAmber : ColorCyan));
+	}
+	if (CoordsText.IsValid())
+	{
+		CoordsText->SetText(Txt(Coords));
+	}
+	if (MinimapWidget.IsValid())
+	{
+		MinimapWidget->Invalidate(EInvalidateWidgetReason::Paint);
 	}
 }
 
@@ -529,4 +646,134 @@ void SGridCoreHUD::ExecuteDeckLogin()
 		*SafeCode);
 	WebBrowserWidget->ExecuteJavascript(Script);
 	bDeckLoginAttempted = true;
+}
+
+FReply SGridCoreHUD::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent)
+{
+	if (AGridCoreGameMode* Mode = GameMode.Get())
+	{
+		const FKey Key = InKeyEvent.GetKey();
+		if (Key == EKeys::W || Key == EKeys::Up)
+		{
+			Mode->SetMoveKey(EGridCoreMoveKey::Forward, true);
+			return FReply::Handled();
+		}
+		if (Key == EKeys::S || Key == EKeys::Down)
+		{
+			Mode->SetMoveKey(EGridCoreMoveKey::Back, true);
+			return FReply::Handled();
+		}
+		if (Key == EKeys::A || Key == EKeys::Left)
+		{
+			Mode->SetMoveKey(EGridCoreMoveKey::Left, true);
+			return FReply::Handled();
+		}
+		if (Key == EKeys::D || Key == EKeys::Right)
+		{
+			Mode->SetMoveKey(EGridCoreMoveKey::Right, true);
+			return FReply::Handled();
+		}
+		if (Key == EKeys::LeftShift || Key == EKeys::RightShift)
+		{
+			Mode->SetMoveKey(EGridCoreMoveKey::Boost, true);
+			return FReply::Handled();
+		}
+		if (Key == EKeys::V)
+		{
+			Mode->ToggleCinematic();
+			return FReply::Handled();
+		}
+		if (Key == EKeys::R)
+		{
+			Mode->RecallToCore();
+			return FReply::Handled();
+		}
+		if (Key == EKeys::Escape)
+		{
+			return FReply::Handled().SetUserFocus(SharedThis(this), EFocusCause::Mouse);
+		}
+	}
+	return FReply::Unhandled();
+}
+
+FReply SGridCoreHUD::OnKeyUp(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent)
+{
+	if (AGridCoreGameMode* Mode = GameMode.Get())
+	{
+		const FKey Key = InKeyEvent.GetKey();
+		if (Key == EKeys::W || Key == EKeys::Up)
+		{
+			Mode->SetMoveKey(EGridCoreMoveKey::Forward, false);
+			return FReply::Handled();
+		}
+		if (Key == EKeys::S || Key == EKeys::Down)
+		{
+			Mode->SetMoveKey(EGridCoreMoveKey::Back, false);
+			return FReply::Handled();
+		}
+		if (Key == EKeys::A || Key == EKeys::Left)
+		{
+			Mode->SetMoveKey(EGridCoreMoveKey::Left, false);
+			return FReply::Handled();
+		}
+		if (Key == EKeys::D || Key == EKeys::Right)
+		{
+			Mode->SetMoveKey(EGridCoreMoveKey::Right, false);
+			return FReply::Handled();
+		}
+		if (Key == EKeys::LeftShift || Key == EKeys::RightShift)
+		{
+			Mode->SetMoveKey(EGridCoreMoveKey::Boost, false);
+			return FReply::Handled();
+		}
+	}
+	return FReply::Unhandled();
+}
+
+FReply SGridCoreHUD::OnMouseButtonDown(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent)
+{
+	if (MouseEvent.GetEffectingButton() == EKeys::RightMouseButton)
+	{
+		bLooking = true;
+		return FReply::Handled().CaptureMouse(SharedThis(this)).SetUserFocus(SharedThis(this), EFocusCause::Mouse);
+	}
+	if (MouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
+	{
+		// Clicking empty space returns keyboard focus so WASD drives the rover camera.
+		return FReply::Handled().SetUserFocus(SharedThis(this), EFocusCause::Mouse);
+	}
+	return FReply::Unhandled();
+}
+
+FReply SGridCoreHUD::OnMouseButtonUp(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent)
+{
+	if (MouseEvent.GetEffectingButton() == EKeys::RightMouseButton)
+	{
+		bLooking = false;
+		return FReply::Handled().ReleaseMouseCapture();
+	}
+	return FReply::Unhandled();
+}
+
+FReply SGridCoreHUD::OnMouseMove(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent)
+{
+	if (bLooking && GameMode.IsValid())
+	{
+		const FVector2D Delta = MouseEvent.GetCursorDelta();
+		GameMode->AddLookInput(
+			static_cast<float>(Delta.X) * LookSensitivity,
+			static_cast<float>(-Delta.Y) * LookSensitivity);
+		return FReply::Handled();
+	}
+	return FReply::Unhandled();
+}
+
+FReply SGridCoreHUD::OnMouseWheel(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent)
+{
+	if (AGridCoreGameMode* Mode = GameMode.Get())
+	{
+		Mode->AdjustAltitude(MouseEvent.GetWheelDelta() * 1.5f);
+		return FReply::Handled();
+	}
+	return FReply::Unhandled();
 }

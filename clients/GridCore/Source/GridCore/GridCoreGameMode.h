@@ -11,6 +11,15 @@ class AGridCoreAvatar;
 class AGridCoreEnvironment;
 class SGridCoreHUD;
 
+enum class EGridCoreMoveKey : uint8
+{
+	Forward,
+	Back,
+	Left,
+	Right,
+	Boost
+};
+
 UCLASS()
 class GRIDCORE_API AGridCoreGameMode : public AGameModeBase
 {
@@ -29,11 +38,21 @@ public:
 	void ToggleDeck();
 	void RequestPairCode();
 
+	// Open-world free-roam controls (driven by the Slate HUD).
+	void SetMoveKey(EGridCoreMoveKey Key, bool bPressed);
+	void AddLookInput(float DeltaYawDeg, float DeltaPitchDeg);
+	void AdjustAltitude(float DeltaMeters);
+	void ToggleCinematic();
+	void RecallToCore();
+
 	FString GetHostUrl() const { return HostUrl; }
 	FString GetWebLoginCode() const { return WebPairCode; }
 	bool IsDeckOpen() const { return bDeckOpen; }
 	bool IsVoiceEnabled() const { return bVoiceEnabled; }
 	bool IsConnected() const { return bConnected; }
+	bool IsCinematicMode() const { return bCinematic; }
+	FVector2D GetPlayerPosMeters() const { return PlayerPosMeters; }
+	float GetViewYaw() const { return ViewYaw; }
 
 private:
 	void OnConnected(const FString& InToken, const FGridCoreHealth& Health);
@@ -43,6 +62,8 @@ private:
 	void SetMood(EGridCoreMood NewMood);
 	void DoSendPrompt(const FString& Prompt);
 	void SpeakReply(const FString& ReplyText);
+	void UpdateCamera(float DeltaSeconds);
+	void RefreshNavInfo();
 	FString ReadLocalToken() const;
 	static FString CleanForSpeech(const FString& Text);
 
@@ -73,4 +94,21 @@ private:
 	EGridCoreMood Mood = EGridCoreMood::Idle;
 	FTimerHandle HealthTimerHandle;
 	float SceneTime = 0.0f;
+
+	// Free-roam camera state (world positions in meters).
+	FVector2D PlayerPosMeters = FVector2D(0.0f, -14.5f);
+	float ViewYaw = 90.0f;
+	float ViewPitch = -1.5f;
+	float HoverHeight = 2.8f;
+	float MoveSpeed = 16.0f;
+	bool bMoveForward = false;
+	bool bMoveBack = false;
+	bool bMoveLeft = false;
+	bool bMoveRight = false;
+	bool bBoost = false;
+	bool bCinematic = false;
+	bool bCamInitialized = false;
+	FVector CurrentCamPosMeters = FVector::ZeroVector;
+	FRotator CurrentCamRot = FRotator::ZeroRotator;
+	float NavTimer = 0.0f;
 };
