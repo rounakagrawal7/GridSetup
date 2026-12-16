@@ -34,6 +34,8 @@ Write-Host "Installing the grid command and shortcuts..." -ForegroundColor Cyan
 
 Write-Host ""
 Write-Host "GRID is ready. Run: grid" -ForegroundColor Green
+Write-Host "GRID starts only when you open it (no login autostart by default)." -ForegroundColor DarkGray
+Write-Host "Optional background Life+tray at login: .\install_autostart.ps1" -ForegroundColor DarkGray
 if (-not $NoLaunch) {
     & (Join-Path $here "grid.cmd")
 }

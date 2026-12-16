@@ -88,6 +88,7 @@ What makes GRID different from a general chat wrapper:
 
 ## Highlights
 
+- **Launch-on-demand by default** — GRID adds no Windows Startup shortcuts and no tray icon during setup; it starts only when you open Desktop, TUI or Web. Closing Desktop stops the local host if Desktop started it, and the optional background Life resident + tray are opt-in via `install_autostart.ps1` (undo with `uninstall_autostart.ps1`).
 - **Persistent Life loop** — start with an optional focus, pause/resume, stop; live activity feed, status, goals and diary.
 - **Four first-class clients + classic CLI** — TUI, Compose Desktop, Android and a React/Vite Web Command Deck served same-origin by the host.
 - **Animated Web avatar** — rigged 3D character with six looping state animations (`Idle`, `Thinking`, `Tool`, `Approval`, `Speaking`, `Error`) generated with local Kimodo text-to-motion and retargeted to the 23-bone GRID rig, Meshopt-compressed to ~0.92 MB and lazy-loaded.
@@ -362,7 +363,7 @@ Relevant config under `web` in `config.json`: `session_ttl_seconds` (default 12h
 
 ### Desktop app
 
-The Compose Desktop client is the canonical desktop surface and can start the Python host itself.
+The Compose Desktop client is the canonical desktop surface and can start the Python host itself. GRID is launch-on-demand: closing the Desktop window stops the local host if Desktop started it (an externally started host is left untouched).
 
 ```powershell
 cd clients
@@ -391,7 +392,7 @@ cd clients
 - Session token meter, per-reply duration/tokens, visible scrollbars.
 - **Tools** tab for searching and running the registry with host-side approval.
 - **Life** workspace and **DNA Room** with proposal review and `@grid` / `@opencode` mentions.
-- Persisted threads with replay; `/shutdown` stops the host, `/exit` closes the app and leaves the host running.
+- Persisted threads with replay; closing the window or `/exit` saves memory and stops the local host if Desktop started it (an externally started host stays running); `/shutdown` stops the host and closes.
 - **Pair phone** button for Android pairing; `/deck` and `/canvas` jump to the embedded Command Deck.
 
 Build details: Java 21, Gradle foojay toolchain resolver, Android SDK via `clients/local.properties`.
@@ -466,7 +467,7 @@ GRID Life is the persistent-agent layer: it keeps its own clock, goals and histo
 | **Messages** | Questions and updates wait for you instead of disappearing |
 | **Controls** | Desktop Life workspace, Android Life screen, Web Life workspace and TUI Life tab |
 | **Autonomy policy** | Normal work runs without prompts; deletion, disk/format and shutdown still ask |
-| **Resident mode** | Optional always-on background process with startup at login and a system tray |
+| **Resident mode** | Optional opt-in always-on background process + tray; off by default — GRID starts only when you open it |
 
 **Commands (classic / TUI)**
 
@@ -489,9 +490,14 @@ GRID Life is the persistent-agent layer: it keeps its own clock, goals and histo
 
 **Resident and autostart**
 
+GRID does **not** start with Windows by default, and no installer or launcher script adds Startup shortcuts. Open Desktop, TUI or Web when you want it; closing Desktop stops the local host it started.
+
+The always-on Life resident + system tray are strictly **opt-in** (they keep background processes running and may use CPU/GPU):
+
 ```powershell
 pip install pystray
-.\install_autostart.ps1    # installs "GRID Life" (resident) + "GRID Tray" login shortcuts
+.\install_autostart.ps1    # OPTIONAL: adds "GRID Life" (resident) + "GRID Tray" login shortcuts
+.\uninstall_autostart.ps1  # removes both shortcuts and stops this checkout's resident/tray processes
 ```
 
 The resident exposes a loopback-only control surface on `127.0.0.1:8770`:
@@ -959,7 +965,7 @@ CI runs on every push and pull request: a Windows job (web build, syntax checks,
 | `tests/`, `evals/` | Python/API/browser tests and routing evals |
 | `tools/` | `build_bundle.py`, `check_secrets.py`, profile backfill, pilot/monitor helpers |
 | `docs/` | ADRs and client parity contract |
-| `install_grid.ps1` / `.sh`, `install_launchers.*`, `install_autostart.ps1` | Setup, launchers and login autostart |
+| `install_grid.ps1` / `.sh`, `install_launchers.*`, `install_autostart.ps1`, `uninstall_autostart.ps1` | Setup, launchers and optional opt-in login autostart |
 | `config.example.json` | Full example configuration (copy to `config.json`) |
 | `GRID_Tools_Test_Guide.docx` | Full user manual and command reference |
 

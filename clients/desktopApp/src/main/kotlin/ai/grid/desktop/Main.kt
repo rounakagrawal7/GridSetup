@@ -123,6 +123,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -454,8 +455,19 @@ fun main(args: Array<String>) {
         val startInDeck = args.contains("--deck")
         ThemeRoot = projectRoot
         if (projectRoot != null) applyDarkMode(loadDarkMode(projectRoot))
+        // GRID is launch-on-demand: closing the desktop app stops the local host
+        // only when this window started it. A host that was already running
+        // externally (or was started from a terminal) is left alone.
+        var hostOwnedByDesktop by remember { mutableStateOf(false) }
+        var closeRequested by remember { mutableStateOf(false) }
         Window(
-            onCloseRequest = ::exitApplication,
+            onCloseRequest = {
+                if (hostOwnedByDesktop) {
+                    closeRequested = true
+                } else {
+                    exitApplication()
+                }
+            },
             title = "GRID",
             state = rememberWindowState(width = 1180.dp, height = 820.dp),
         ) {
@@ -487,6 +499,8 @@ fun main(args: Array<String>) {
                     token,
                     projectRoot,
                     initialDeck = startInDeck,
+                    closeRequested = closeRequested,
+                    onHostOwnedChanged = { hostOwnedByDesktop = it },
                     onExit = ::exitApplication,
                 )
             }
@@ -500,6 +514,8 @@ private fun App(
     initialToken: String,
     projectRoot: File?,
     initialDeck: Boolean = false,
+    closeRequested: Boolean = false,
+    onHostOwnedChanged: (Boolean) -> Unit = {},
     onExit: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -533,6 +549,31 @@ private fun App(
     var cefStatus by remember { mutableStateOf("Embedded browser starts on first open") }
     var cefProgress by remember { mutableStateOf<Float?>(null) }
     var cefError by remember { mutableStateOf<String?>(null) }
+    var hostOwnedByDesktop by remember { mutableStateOf(false) }
+
+    fun updateHostOwned(value: Boolean) {
+        hostOwnedByDesktop = value
+        onHostOwnedChanged(value)
+    }
+
+    LaunchedEffect(closeRequested) {
+        if (!closeRequested) return@LaunchedEffect
+        if (hostOwnedByDesktop) {
+            if (busy) {
+                runJob?.cancel()
+                runJob = null
+                busy = false
+                finishActivity(items)
+            }
+            withTimeoutOrNull(4000) {
+                withContext(Dispatchers.IO) {
+                    runCatching { postShutdown(baseUrl, token) }
+                }
+            }
+            updateHostOwned(false)
+        }
+        onExit()
+    }
     var threads by remember { mutableStateOf(emptyList<ThreadSummary>()) }
     var tools by remember { mutableStateOf(emptyList<ToolInfo>()) }
     var totalTokens by remember { mutableStateOf(0) }
@@ -733,7 +774,22 @@ private fun App(
                 val output = withContext(Dispatchers.IO) {
                     postCommand(baseUrl, token, "/save")
                 }
-                items.add(GridItem.Note("$output\nClosing GRID."))
+                var stoppedOwnedHost = false
+                if (hostOwnedByDesktop) {
+                    withTimeoutOrNull(4000) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { postShutdown(baseUrl, token) }
+                        }
+                    }
+                    updateHostOwned(false)
+                    stoppedOwnedHost = true
+                }
+                items.add(
+                    GridItem.Note(
+                        "$output\nClosing GRID." +
+                            if (stoppedOwnedHost) " Local host stopped." else ""
+                    )
+                )
                 status = "Saved"
                 delay(900)
                 onExit()
@@ -764,6 +820,7 @@ private fun App(
                 val output = withContext(Dispatchers.IO) {
                     postShutdown(baseUrl, token)
                 }
+                updateHostOwned(false)
                 items.add(GridItem.Note("$output\nDesktop closing."))
                 status = "Host stopped"
                 delay(900)
@@ -851,13 +908,16 @@ private fun App(
         setupMessage = "Writing config..."
         scope.launch {
             try {
+                var spawnedHost = false
                 withContext(Dispatchers.IO) {
                     writeConfig(root, setupProvider, setupUrl, setupModel, setupKey)
                     val existing = readToken(root).ifBlank { token }
                     if (!apiHealthy(baseUrl, existing)) {
                         startHost(root)
+                        spawnedHost = true
                     }
                 }
+                if (spawnedHost) updateHostOwned(true)
                 setupMessage = "Starting GRID host..."
                 val found = withContext(Dispatchers.IO) {
                     repeat(90) {

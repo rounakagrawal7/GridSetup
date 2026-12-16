@@ -1,6 +1,10 @@
-# Install GRID in the current user's Startup folder.
-# Installs the tray icon and the always-on GRID Life resident.
+# OPTIONAL: install GRID in the current user's Startup folder.
+# GRID is launch-on-demand by default and installers never run this script.
+# Use it only if you explicitly want the always-on GRID Life resident and
+# system tray to start at login. Undo with .\uninstall_autostart.ps1
 $ErrorActionPreference = "Stop"
+Write-Host "Optional autostart: GRID normally starts only when you open it." -ForegroundColor Cyan
+Write-Host "This adds background login processes (GRID Life resident + tray)." -ForegroundColor Yellow
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $pythonw = Join-Path $here ".venv\Scripts\pythonw.exe"
 if (-not (Test-Path $pythonw)) {

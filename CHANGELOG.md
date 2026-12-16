@@ -2,6 +2,19 @@
 
 ## v3.2 - authorized reverse-engineering (in progress)
 
+- Launch-on-demand defaults:
+  - GRID no longer treats login autostart as normal behavior: `install_grid.ps1`
+    does not install Startup shortcuts, installed configs keep
+    `life.resident_autostart: false`, and `install_autostart.ps1` is clearly
+    marked optional/opt-in for the background Life resident + tray.
+  - Desktop now owns the host it starts: closing the window (or `/exit`) saves
+    and shuts down that host before exiting, while a host that was already
+    running externally is left untouched. `/shutdown` still stops the host and
+    closes the app.
+  - `uninstall_autostart.ps1` removes both Startup shortcuts and stops this
+    checkout's running `grid_agent.py --resident` / `grid_tray.py` processes
+    (use `-KeepRunning` to leave them running). README and client parity docs
+    now describe the launch-on-demand default and opt-in background mode.
 - Desktop embedded Web Command Deck + modern messaging UI:
   - Added a JCEF/KCEF embedded browser (`EmbeddedCommandDeck.kt`) using
     `compose-webview-multiplatform:2.0.3` inside a frameless-in-flow desktop
