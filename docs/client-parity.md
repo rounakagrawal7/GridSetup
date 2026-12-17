@@ -1,6 +1,6 @@
 # Client parity contract
 
-GRID has four first-class clients plus an optional Unreal Engine prototype. They should not all become the same app.
+GRID has four first-class clients. They should not all become the same app.
 
 | Client | Role | Target |
 |---|---|---|
@@ -8,10 +8,6 @@ GRID has four first-class clients plus an optional Unreal Engine prototype. They
 | Android | LAN companion | Chat, Life, DNA, approvals and notifications |
 | TUI | Reference implementation and fast testbed | Feature-complete terminal client |
 | Web Command Deck | Local browser client served by `grid_api.py` | Chat, tools, approvals, voice/TTS + dictation/STT, Life, DNA, workspace canvas, attachments/media, memory browser and settings shipped |
-| Unreal Core (optional) | UE 5.9 game-style open-world companion prototype (`clients/GridCore`) | Neon sci-fi frontier GRID Sector (procedural terrain, free-roam WASD/RMB camera, seven landmarks, glowing routes, sector minimap), rigged GLB GRID avatar with six state animations, curated free Fab floating citadel + skyline skyscrapers, native command panel (SSE chat, `/` commands, host voice), embedded Web Command Deck/voice panel with auto-login; optional, not a Desktop replacement |
-
-
-Optional Unreal Core companion: UE 5.9 open-world GRID Sector (free-roam camera + minimap/zone HUD, seven landmarks, GLB GRID character, curated free Fab assets), native Slate command panel and embedded Web Command Deck/voice panel with auto-login. Not a Desktop replacement.
 
 ## Rules
 
@@ -127,8 +123,8 @@ Android explicitly does **not** get:
 12. ✅ Web Command Deck first slice (chat, tools, approvals, voice)
 13. ✅ Web Life, DNA, Workspace Canvas, attachments/media, microphone/STT, Memory + Settings; next: iOS, cloud backends, advanced web canvas/voice polish
 14. Done: standalone Windows installer + auto-update
-15. Done: Telegram/Slack/Discord/webhook gateway + scheduled delivery, voice mode + wake word, cinematic mode, optional UE 5.9 GRID Core prototype
-16. Next: public skill/plugin ecosystem, additional gateway channels, further Unreal Core expansion (more landmarks/streaming, dedicated voice input in the native panel)
+15. Done: Telegram/Slack/Discord/webhook gateway + scheduled delivery, voice mode + wake word, cinematic mode
+16. Next: public skill/plugin ecosystem, additional gateway channels, and continued GRID core/client polish
 
 ## Definition of done
 
