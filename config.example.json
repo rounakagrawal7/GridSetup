@@ -8,6 +8,10 @@
     "wake": true,
     "opencode_model": "",
     "auto_gaps": false,
+    "auto_draft": true,
+    "draft_threshold": 2,
+    "draft_after_tools": 4,
+    "draft_root": "",
     "gap_per_hour": 3,
     "gap_per_day": 10,
     "gap_cooldown_seconds": 300,
@@ -140,6 +144,7 @@
     "sandbox": {
       "mode": "auto",
       "backend": "docker",
+      "machine": "",
       "image": "python:3.12-slim",
       "network": "none",
       "memory": "512m",
@@ -147,7 +152,8 @@
       "pids_limit": 128,
       "user": "",
       "pull": false
-    }
+    },
+    "machines": {}
   },
   "api": {
     "host": "127.0.0.1",
@@ -178,6 +184,14 @@
       "top_k": 5
     }
   },
+  "storage": {
+    "refs_mb": 500,
+    "logs_mb": 100,
+    "run_mb": 100,
+    "archive_mb": 500,
+    "prune_min_age_hours": 24,
+    "audit_tail_lines": 200
+  },
   "subagents": {
     "enabled": true,
     "max_depth": 1,
@@ -185,7 +199,8 @@
     "timeout_seconds": 180,
     "max_input_chars": 6000,
     "max_output_chars": 12000,
-    "max_concurrent": 2
+    "max_concurrent": 2,
+    "roles": {}
   },
   "browser": {
     "enabled": true,
@@ -228,7 +243,10 @@
   "scheduler": {
     "enabled": true,
     "store_file": "run/schedules.json",
-    "poll_interval_seconds": 5
+    "poll_interval_seconds": 5,
+    "retry_delay_seconds": 30,
+    "max_retries": 1,
+    "announce_jobs": true
   },
   "gateway": {
     "channels": {
@@ -261,6 +279,46 @@
         "url": "",
         "inbound_secret": "",
         "allowed_user_ids": []
+      },
+      "whatsapp": {
+        "enabled": false,
+        "access_token": "",
+        "phone_number_id": "",
+        "api_base": "https://graph.facebook.com/v21.0",
+        "verify_token": "",
+        "inbound_secret": "",
+        "allowed_user_ids": [],
+        "default_recipient": ""
+      },
+      "signal": {
+        "enabled": false,
+        "api_url": "http://127.0.0.1:8080",
+        "number": "",
+        "api_token": "",
+        "inbound_secret": "",
+        "allowed_user_ids": [],
+        "default_recipient": ""
+      },
+      "teams": {
+        "enabled": false,
+        "webhook_url": "",
+        "inbound_secret": "",
+        "verification_token": "",
+        "allowed_user_ids": [],
+        "allowed_conversation_ids": [],
+        "default_conversation_id": ""
+      },
+      "matrix": {
+        "enabled": false,
+        "homeserver": "",
+        "access_token": "",
+        "user_id": "",
+        "allowed_room_ids": [],
+        "allowed_user_ids": [],
+        "default_room_id": "",
+        "inbound_secret": "",
+        "poll": true,
+        "sync_timeout": 20
       }
     }
   },

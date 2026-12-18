@@ -99,6 +99,7 @@ DEFAULT_SANDBOX: Dict[str, Any] = {
     # trusted-local override.
     "mode": "auto",
     "backend": "docker",
+    "machine": "",
     "image": "python:3.12-slim",
     "network": "none",
     "memory": "512m",

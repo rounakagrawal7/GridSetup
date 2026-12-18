@@ -32,7 +32,7 @@ LOCAL_WRITE: Set[str] = {
 }
 
 EXTERNAL: Set[str] = {
-    "browser", "email_send", "gcal", "ghostcam", "gsheet", "http_request",
+    "browser", "catalog", "email_send", "gcal", "ghostcam", "gsheet", "http_request",
     "last30days", "mcp_call", "sherlock_scan",
     "nc_banner_grab", "nc_connect", "nc_scan", "nc_transfer", "nmap_scan",
     "pb_sync", "pb_upload", "social", "telegram_send",
@@ -43,8 +43,8 @@ HARDWARE: Set[str] = {
 }
 
 DANGEROUS: Set[str] = {
-    "cli_harness", "delete_file", "delete_skill", "mouse_click", "mouse_move",
-    "mouse_scroll", "nc_chat", "nc_listen", "nc_proxy", "press_keys",
+    "cli_harness", "delete_file", "delete_skill", "machines", "mouse_click", "mouse_move",
+    "mouse_scroll", "nc_chat", "nc_listen", "nc_proxy", "ops", "press_keys",
     "process_manager", "run_code", "run_command", "type_text",
     "nuclei_scan", "pio_build", "rea",
 }

@@ -591,6 +591,13 @@ class GridAPIServer:
         self._dna_proposal_lock = threading.Lock()
         self._dna_proposal_times: Dict[str, List[float]] = {}
         self.dna_auto_gaps = bool(dna_cfg.get("auto_gaps", False))
+        self.dna_auto_draft = bool(dna_cfg.get("auto_draft", True))
+        try:
+            self.dna_draft_threshold = max(
+                2, int(dna_cfg.get("draft_threshold", 2))
+            )
+        except (TypeError, ValueError):
+            self.dna_draft_threshold = 2
         self.dna_gap_per_hour = max(1, int(dna_cfg.get("gap_per_hour", 3)))
         self.dna_gap_per_day = max(0, int(dna_cfg.get("gap_per_day", 10)))
         self.dna_gap_cooldown = max(30, int(dna_cfg.get("gap_cooldown_seconds", 300)))
@@ -599,6 +606,7 @@ class GridAPIServer:
         self._dna_gap_times: Dict[str, List[float]] = {}
         self._dna_gap_day: Dict[str, List[float]] = {}
         self._dna_gap_keys: Dict[str, float] = {}
+        self._dna_notified_drafts: set = set()
         if self.dna_wake_enabled:
             self.dna.add_listener(self._on_dna_message)
         self.refs_dir = Path(refs_dir) if refs_dir else REFS_REA
@@ -669,17 +677,28 @@ class GridAPIServer:
             poll_interval = float(scheduler_cfg.get("poll_interval_seconds", 5))
         except (TypeError, ValueError):
             poll_interval = 5.0
+        try:
+            retry_delay = float(scheduler_cfg.get("retry_delay_seconds", 30))
+        except (TypeError, ValueError):
+            retry_delay = 30.0
+        try:
+            max_retries = int(scheduler_cfg.get("max_retries", 1))
+        except (TypeError, ValueError):
+            max_retries = 1
         self.scheduler_enabled = bool(scheduler_cfg.get("enabled", True))
         self.schedules = ScheduleStore(
             store_file,
             runner=self._run_scheduled_job,
             poll_interval=max(0.5, min(60.0, poll_interval)),
+            retry_delay=max(1.0, min(3600.0, retry_delay)),
+            max_retries=max(0, min(3, max_retries)),
         )
         self.gateway = GatewayHub(
             self.config,
             handler=self._gateway_reply,
             status_provider=self._gateway_status_text,
             schedule_command=self._gateway_schedule_command,
+            audio_dir=str(self.refs_dir / "gateway" / "voice"),
         )
         self.shutdown_event = threading.Event()
 
@@ -816,6 +835,28 @@ class GridAPIServer:
             self.schedules, args, channel=channel, sender=sender
         )
 
+    def _resume_pending_subagent_jobs(self) -> None:
+        from grid_core.subagent_jobs import list_jobs, resume_pending_jobs
+
+        tools = getattr(self.runtime, "Tools", None)
+        backend = getattr(self.orchestrator, "backend", None)
+        if tools is None or backend is None:
+            return
+        workspace = str(getattr(tools, "workspace", "") or "")
+        jobs = list_jobs(limit=200, workspace=workspace)
+        if not any(job.get("status") in ("queued", "running") for job in jobs):
+            return
+        resume_pending_jobs(
+            backend=backend,
+            config=self.config,
+            registry=getattr(tools, "registry", None),
+            enabled=getattr(tools, "enabled", None),
+            execute_tool=getattr(tools, "safe_execute", None),
+            parse_tool_call=getattr(tools, "parse_tool_call", None),
+            workspace=workspace,
+            db=getattr(tools, "db", None),
+        )
+
     def _run_scheduled_job(self, job: Dict[str, Any]) -> str:
         channel = str(job.get("channel") or "local").strip().lower()
         sender = f"schedule:{job.get('id')}"
@@ -823,8 +864,20 @@ class GridAPIServer:
         if channel in ("", "local", "none"):
             return reply
         recipient = str(job.get("recipient") or "").strip() or None
+        delivery = reply
+        scheduler_cfg = (
+            self.config.get("scheduler") if isinstance(self.config, dict) else None
+        )
+        announce = bool(
+            (scheduler_cfg or {}).get("announce_jobs", True)
+            if isinstance(scheduler_cfg, dict)
+            else True
+        )
+        if announce:
+            title = " ".join(str(job.get("title") or job.get("prompt") or "").split())[:60]
+            delivery = f"[GRID schedule {job.get('id')} | {title}]\n{reply}"
         try:
-            self.gateway.send(channel, reply, recipient)
+            self.gateway.send(channel, delivery, recipient)
         except GatewayError as exc:
             raise ScheduleError(f"delivery failed: {exc}") from exc
         return reply
@@ -882,6 +935,47 @@ class GridAPIServer:
                 "allowed_user_ids": "list",
                 "enabled": "bool",
             },
+            "whatsapp": {
+                "access_token": "str",
+                "phone_number_id": "str",
+                "api_base": "str",
+                "verify_token": "str",
+                "inbound_secret": "str",
+                "app_secret": "str",
+                "allowed_user_ids": "list",
+                "default_recipient": "str",
+                "enabled": "bool",
+            },
+            "signal": {
+                "api_url": "str",
+                "number": "str",
+                "api_token": "str",
+                "inbound_secret": "str",
+                "allowed_user_ids": "list",
+                "default_recipient": "str",
+                "enabled": "bool",
+            },
+            "teams": {
+                "webhook_url": "str",
+                "inbound_secret": "str",
+                "verification_token": "str",
+                "allowed_user_ids": "list",
+                "allowed_conversation_ids": "list",
+                "default_conversation_id": "str",
+                "enabled": "bool",
+            },
+            "matrix": {
+                "homeserver": "str",
+                "access_token": "str",
+                "user_id": "str",
+                "allowed_room_ids": "list",
+                "allowed_user_ids": "list",
+                "default_room_id": "str",
+                "inbound_secret": "str",
+                "poll": "bool",
+                "sync_timeout": "int",
+                "enabled": "bool",
+            },
         }[name]
         raw_existing = self.gateway.channels.get(name) or {}
         cfg: Dict[str, Any] = {}
@@ -918,6 +1012,14 @@ class GridAPIServer:
                         for part in str(value or "").split(",")
                         if part.strip()
                     ]
+            elif kind == "int":
+                try:
+                    cfg[target] = int(value)
+                except (TypeError, ValueError):
+                    return 400, {
+                        "ok": False,
+                        "error": f"{target} must be an integer",
+                    }
             else:
                 cfg[target] = str(value or "").strip()
         if name == "webhook":
@@ -927,6 +1029,10 @@ class GridAPIServer:
             "slack": ("webhook_url", "inbound_secret"),
             "discord": ("webhook_url", "inbound_secret"),
             "webhook": ("url", "inbound_secret"),
+            "whatsapp": ("access_token", "phone_number_id", "verify_token", "inbound_secret"),
+            "signal": ("api_url", "number", "inbound_secret"),
+            "teams": ("webhook_url", "inbound_secret", "verification_token"),
+            "matrix": ("homeserver", "access_token", "inbound_secret"),
         }[name]
         if "enabled" not in body:
             cfg["enabled"] = any(bool(cfg.get(field)) for field in cred_fields)
@@ -1884,6 +1990,49 @@ class GridAPIServer:
         size = sum(len(str(text or "")) for text in texts)
         return max(1, size // 4)
 
+    def _dna_drafts_list(self) -> Tuple[int, Dict[str, Any]]:
+        from grid_core.dna_drafts import list_drafts
+
+        drafts = list_drafts(dna_root=self.dna.root, config=self.config)
+        return 200, {"ok": True, "drafts": drafts}
+
+    def _dna_draft_detail(self, draft_id: str) -> Tuple[int, Dict[str, Any]]:
+        from grid_core.dna_drafts import drafts_root, get_draft
+
+        draft = get_draft(draft_id, dna_root=self.dna.root, config=self.config)
+        if draft is None:
+            return 404, {"ok": False, "error": "draft not found"}
+        preview = ""
+        try:
+            skill_file = Path(drafts_root(self.dna.root, self.config)) / draft_id / draft["name"] / "SKILL.md"
+            preview = skill_file.read_text(encoding="utf-8")[:12_000]
+        except Exception:
+            preview = ""
+        return 200, {"ok": True, "draft": draft, "skill_md": preview}
+
+    def _dna_draft_decision(
+        self, draft_id: str, decision: str, body: Dict[str, Any]
+    ) -> Tuple[int, Dict[str, Any]]:
+        from grid_core.dna_drafts import approve_draft, reject_draft
+
+        if decision == "reject":
+            result = reject_draft(
+                draft_id,
+                str(body.get("notes") or "").strip(),
+                dna_root=self.dna.root,
+                config=self.config,
+            )
+            return (200 if result.get("ok") else 400), result
+        tools = getattr(self.runtime, "Tools", None)
+        result = approve_draft(
+            draft_id,
+            tools,
+            approver=str(body.get("approver") or "user"),
+            dna_root=self.dna.root,
+            config=self.config,
+        )
+        return (200 if result.get("ok") else 400), result
+
     def _dna_generations(self) -> List[Dict[str, Any]]:
         rows: List[Dict[str, Any]] = []
         root = HERE / "refs" / "dna" / "generations"
@@ -2360,6 +2509,36 @@ class GridAPIServer:
                 "auto": auto,
             },
         )
+        draft_info = None
+        if self.dna_auto_draft and complete:
+            try:
+                from grid_core.dna_drafts import maybe_draft_from_gaps
+
+                draft = maybe_draft_from_gaps(
+                    self.dna,
+                    room_id,
+                    message,
+                    threshold=self.dna_draft_threshold,
+                    config=self.config,
+                )
+                if draft and draft.get("status") == "pending_review":
+                    draft_info = {
+                        "id": draft.get("id"),
+                        "name": draft.get("name"),
+                        "status": draft.get("status"),
+                    }
+                    if draft.get("id") not in self._dna_notified_drafts:
+                        self._dna_notified_drafts.add(draft["id"])
+                        self.dna.add_message(
+                            room_id,
+                            "grid",
+                            "status",
+                            f"Auto-drafted DNA proposal {draft['id']} ({draft['name']}) "
+                            "from repeated gaps — review and approve before adoption.",
+                            {"draft_id": draft["id"], "draft_name": draft["name"]},
+                        )
+            except Exception:
+                draft_info = None
         woke = False
         if wake and self.dna_wake_enabled:
             if complete:
@@ -2388,6 +2567,15 @@ class GridAPIServer:
                     "suggested help."
                 )
             woke = self._wake_opencode(room_id, prompt)
+        if draft_info:
+            return 202 if woke else 200, {
+                "ok": True,
+                "message_id": message.get("id"),
+                "correlation": key,
+                "complete": complete,
+                "woke": woke,
+                "draft": draft_info,
+            }
         return 202 if woke else 200, {
             "ok": True,
             "message_id": message.get("id"),
@@ -3179,12 +3367,13 @@ class GridAPIServer:
         return {"ok": True, "keys": rows}
 
     def _subagents_info(self) -> Dict[str, Any]:
-        from grid_core.subagents import ROLES, subagent_policy
+        from grid_core.subagents import roles_for, subagent_policy
 
         loader = getattr(self.runtime, "load_config", None)
         cfg = loader() if callable(loader) else {}
         policy = subagent_policy(cfg)
         tools = getattr(self.runtime, "Tools", None)
+        workspace = str(getattr(tools, "workspace", "") or "") if tools is not None else ""
         db = getattr(tools, "db", None) if tools is not None else None
         runs = []
         counts = {"total": 0, "completed": 0, "failed": 0}
@@ -3194,6 +3383,13 @@ class GridAPIServer:
                 counts = db.subagent_counts()
             except Exception:
                 pass
+        jobs = []
+        try:
+            from grid_core.subagent_jobs import list_jobs
+
+            jobs = list_jobs(limit=20, workspace=workspace)
+        except Exception:
+            pass
         return {
             "ok": True,
             "enabled": policy["enabled"],
@@ -3204,11 +3400,17 @@ class GridAPIServer:
                     "description": role.description,
                     "tools": list(role.tools),
                     "tool_count": len(role.tools),
+                    "max_turns": role.max_turns or policy["max_turns"],
+                    "timeout_seconds": role.timeout_seconds
+                    or policy["timeout_seconds"],
+                    "provider": role.provider,
+                    "model": role.model,
                 }
-                for role in ROLES.values()
+                for role in roles_for(policy).values()
             ],
             "runs": runs,
             "counts": counts,
+            "jobs": jobs,
         }
 
     def _browser_info(self) -> Dict[str, Any]:
@@ -3727,7 +3929,7 @@ class GridAPIServer:
         if name == "subagent":
             from grid_core.subagents import subagent_input_risk
 
-            risk = subagent_input_risk(tool_input)
+            risk = subagent_input_risk(tool_input, config=self.config)
         if name == "browser":
             from grid_permissions import browser_is_read_only
 
@@ -3994,6 +4196,32 @@ class GridAPIServer:
         parts = str(args or "").strip().split(maxsplit=1)
         sub = parts[0].lower() if parts else "status"
         arg = parts[1].strip() if len(parts) > 1 else ""
+        if sub in ("doctor", "audit", "storage", "retention", "prune", "diagnostics"):
+            from grid_core.ops import (
+                audit_and_fix,
+                audit_text,
+                diagnostics_bundle,
+                prune_report_text,
+                prune_storage,
+                storage_report_text,
+            )
+
+            tools = getattr(self.runtime, "Tools", None)
+            base = Path(str(getattr(tools, "workspace", "") or os.getcwd()))
+            if sub in ("doctor", "audit"):
+                fix = "--fix" in sub.split() or "--fix" in parts
+                result = audit_and_fix(cfg, base, apply=fix)
+                if fix and result.get("changed"):
+                    saver({"security": result["config"].get("security", security)})
+                return audit_text(result["findings"], result["fixes"] if fix else None)
+            if sub in ("storage", "retention"):
+                return storage_report_text(cfg, base)
+            if sub == "prune":
+                return prune_report_text(prune_storage(cfg, base, apply=True))
+            result = diagnostics_bundle(cfg, base, output=arg or None)
+            if not result.get("ok"):
+                return f"Diagnostics failed: {result.get('error')}"
+            return f"Diagnostics bundle written to {result.get('path')} ({result.get('size_bytes')} bytes)"
         if sub in ("safe", "trusted_local"):
             security = apply_preset(security, sub)
             saver({"security": security})
@@ -4022,6 +4250,11 @@ class GridAPIServer:
             "Usage: /security [status|safe|trusted_local|allow <host>|deny <host>|remove <host>]",
         ]
         return "\n".join(lines)
+
+    def _cmd_ops(self, args: str) -> str:
+        from grid_ops import ops_main
+
+        return str(ops_main(args.strip() or "help"))
 
     def _cmd_subagents(self, args: str) -> str:
         from grid_core.subagents import subagents_command
@@ -4143,9 +4376,18 @@ class GridAPIServer:
         if sub.startswith("toggle "):
             name = sub.split(maxsplit=1)[1].strip().lower().replace(" ", "_")
             return manager.toggle(name)
+        if sub in ("usage", "stats"):
+            from grid_core.skill_usage import usage_report_text
+
+            return usage_report_text()
+        if sub in ("suggest", "suggestions"):
+            from grid_core.skill_usage import suggestions_text
+
+            return suggestions_text()
         return (
-            "Desktop supports /jobs list, /jobs show <name> and /jobs toggle <name>. "
-            "Create, edit and delete skills in the terminal client."
+            "Desktop supports /jobs list, /jobs show <name>, /jobs toggle <name>, "
+            "/jobs usage and /jobs suggest. Create, edit and delete skills in the "
+            "terminal client."
         )
 
     def _cmd_pb(self, args: str) -> str:
@@ -4242,6 +4484,16 @@ class GridAPIServer:
         from grid_cli_harness import cli_harness_main
 
         return str(cli_harness_main(args.strip() or "help"))
+
+    def _cmd_machines(self, args: str) -> str:
+        from grid_machines import machines_main
+
+        return str(machines_main(args.strip() or "list"))
+
+    def _cmd_catalog(self, args: str) -> str:
+        from grid_plugin_catalog import catalog_main
+
+        return str(catalog_main(args.strip() or "list"))
 
     def _cmd_gcal(self, args: str) -> str:
         from grid_google import google_calendar
@@ -4392,6 +4644,9 @@ class GridAPIServer:
             "  /video ...         = local video editor (probe/cut/fit/caption/loudness/export)\n"
             "  /last30days ...    = recent social/web research (last 30 days)\n"
             "  /cli_harness ...   = CLI-Anything app harness catalog and runner\n"
+            "  /machines ...      = run commands on named SSH/Docker machines\n"
+            "  /catalog ...       = license-vetted skill/plugin catalog and importer\n"
+            "  /ops ...           = audit [--fix], storage, prune, diagnostics\n"
             "  /gcal ...          = Google Calendar\n"
             "  /gsheet ...        = Google Sheets + Excel\n"
             "Type / to autocomplete; ↑↓ select, Tab complete."
@@ -4426,6 +4681,9 @@ class GridAPIServer:
             "/video": self._cmd_video,
             "/last30days": self._cmd_last30days,
             "/cli_harness": self._cmd_cli_harness,
+            "/machines": self._cmd_machines,
+            "/catalog": self._cmd_catalog,
+            "/ops": self._cmd_ops,
             "/gcal": self._cmd_gcal,
             "/gsheet": self._cmd_gsheet,
             "/save": self._cmd_save,
@@ -4990,6 +5248,34 @@ class GridAPIServer:
                     server._serve_web(self, raw_path)
                     return
                 path = raw_path.rstrip("/")
+                if raw_path.startswith("/api/v1/gateway/inbound/"):
+                    channel = unquote(
+                        raw_path[len("/api/v1/gateway/inbound/"):].rstrip("/")
+                    )
+                    if channel and "/" not in channel:
+                        query = {
+                            key: values[-1]
+                            for key, values in parse_qs(
+                                urlparse(self.path).query
+                            ).items()
+                            if values
+                        }
+                        code, text = server.gateway.verify_inbound(channel, query)
+                        if code == 200:
+                            raw = text.encode("utf-8")
+                            self.send_response(200)
+                            self.send_header(
+                                "Content-Type", "text/plain; charset=utf-8"
+                            )
+                            self.send_header("Content-Length", str(len(raw)))
+                            self.end_headers()
+                            try:
+                                self.wfile.write(raw)
+                            except OSError:
+                                pass
+                            return
+                        server._json(self, code, {"ok": False, "error": text})
+                        return
                 allow_dna = path == "/api/v1/dna" or path.startswith("/api/v1/dna/")
                 if not self._authorized(allow_dna=allow_dna):
                     server._json(self, 401, {"ok": False, "error": "unauthorized"})
@@ -5045,6 +5331,13 @@ class GridAPIServer:
                         200,
                         {"ok": True, "generations": server._dna_generations()},
                     )
+                elif path == "/api/v1/dna/drafts":
+                    code, payload = server._dna_drafts_list()
+                    server._json(self, code, payload)
+                elif path.startswith("/api/v1/dna/drafts/"):
+                    draft_id = unquote(path[len("/api/v1/dna/drafts/"):])
+                    code, payload = server._dna_draft_detail(draft_id)
+                    server._json(self, code, payload)
                 elif path.startswith("/api/v1/dna/proposals/"):
                     rest = unquote(path[len("/api/v1/dna/proposals/"):])
                     if rest.endswith("/diff"):
@@ -5251,6 +5544,16 @@ class GridAPIServer:
                     code, payload = server._life_stop()
                     server._json(self, code, payload)
                     return
+                if path.startswith("/api/v1/dna/drafts/"):
+                    rest = unquote(path[len("/api/v1/dna/drafts/"):])
+                    if rest.endswith("/approve") or rest.endswith("/reject"):
+                        decision = "approve" if rest.endswith("/approve") else "reject"
+                        draft_id = rest[: -(len(decision) + 1)]
+                        code, payload = server._dna_draft_decision(
+                            draft_id, decision, self._read_json()
+                        )
+                        server._json(self, code, payload)
+                        return
                 if path.startswith("/api/v1/dna/proposals/"):
                     rest = unquote(path[len("/api/v1/dna/proposals/"):])
                     if rest.endswith("/approve"):
@@ -5528,6 +5831,10 @@ class GridAPIServer:
                 pass
         try:
             self.gateway.start()
+        except Exception:
+            pass
+        try:
+            self._resume_pending_subagent_jobs()
         except Exception:
             pass
         updates_cfg = (

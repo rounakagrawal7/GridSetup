@@ -34,6 +34,12 @@ class SubagentRole:
     description: str
     tools: Tuple[str, ...]
     instructions: str
+    max_turns: int = 0
+    timeout_seconds: int = 0
+    max_output_chars: int = 0
+    model: str = ""
+    provider: str = ""
+    base_url: str = ""
 
 
 RESEARCH_TOOLS: Tuple[str, ...] = (
@@ -125,6 +131,168 @@ ROLES: Dict[str, SubagentRole] = {
 }
 
 
+_ROLE_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+_SAFE_ROLE_TOOLS = frozenset(GENERAL_TOOLS)
+
+
+def _role_override_value(override: Dict[str, Any], key: str, default: Any) -> Any:
+    value = override.get(key)
+    return default if value is None else value
+
+
+def _build_role(base: SubagentRole, override: Dict[str, Any]) -> SubagentRole:
+    override = override if isinstance(override, dict) else {}
+    description = str(
+        _role_override_value(override, "description", base.description)
+        or base.description
+    ).strip()[:200]
+    instructions = str(
+        _role_override_value(override, "instructions", base.instructions)
+        or base.instructions
+    ).strip()[:4000]
+    raw_tools = override.get("tools")
+    if raw_tools is None:
+        tools = base.tools
+    elif isinstance(raw_tools, (list, tuple, set)):
+        clean = []
+        for item in raw_tools:
+            name = str(item or "").strip()
+            if name and name in _SAFE_ROLE_TOOLS and name != "subagent" and name not in clean:
+                clean.append(name)
+        tools = tuple(clean)
+    else:
+        tools = tuple(
+            name for name in base.tools if name in _SAFE_ROLE_TOOLS
+        )
+    max_turns = _coerce_int(override.get("max_turns"), base.max_turns, 0, 20)
+    timeout = _coerce_int(
+        override.get("timeout_seconds"), base.timeout_seconds, 0, 3600
+    )
+    max_output = _coerce_int(
+        override.get("max_output_chars"), base.max_output_chars, 0, 50000
+    )
+    model = str(_role_override_value(override, "model", base.model) or "").strip()[:120]
+    provider = str(
+        _role_override_value(override, "provider", base.provider) or ""
+    ).strip().lower()[:40]
+    base_url = str(
+        _role_override_value(override, "base_url", base.base_url) or ""
+    ).strip()[:300]
+    return SubagentRole(
+        name=base.name,
+        description=description,
+        tools=tools,
+        instructions=instructions,
+        max_turns=max_turns,
+        timeout_seconds=timeout,
+        max_output_chars=max_output,
+        model=model,
+        provider=provider,
+        base_url=base_url,
+    )
+
+
+def roles_for(config: Optional[Dict[str, Any]] = None) -> Dict[str, SubagentRole]:
+    """Resolve built-in roles with config overrides/custom roles.
+
+    ``config`` may be the full config dict or a subagent policy dict (both
+    expose a ``roles`` mapping). Custom roles may only use tools from the safe
+    subagent tool set; unknown/unsafe tool names are dropped, never granted.
+    """
+    raw: Dict[str, Any] = {}
+    if isinstance(config, dict):
+        if isinstance(config.get("roles"), dict):
+            raw = config["roles"]
+        elif isinstance(config.get("subagents"), dict) and isinstance(
+            config["subagents"].get("roles"), dict
+        ):
+            raw = config["subagents"]["roles"]
+    resolved: Dict[str, SubagentRole] = {}
+    for name, base in ROLES.items():
+        override = raw.get(name) if isinstance(raw.get(name), dict) else {}
+        resolved[name] = _build_role(base, override)
+    for name, override in raw.items():
+        if name in ROLES or not isinstance(name, str) or not isinstance(override, dict):
+            continue
+        if not _ROLE_NAME_RE.match(name):
+            continue
+        base = SubagentRole(
+            name=name,
+            description=f"Custom role: {name}",
+            tools=RESEARCH_TOOLS,
+            instructions=(
+                "Complete the assigned task using only the allowed tools. "
+                "Report concrete findings and uncertainty."
+            ),
+        )
+        resolved[name] = _build_role(base, override)
+    return resolved
+
+
+def role_limits(role: SubagentRole, policy: Dict[str, Any]) -> Dict[str, int]:
+    """Effective per-role limits clamped by the global policy ceilings."""
+    max_turns = policy["max_turns"]
+    if role.max_turns:
+        max_turns = min(max_turns, role.max_turns)
+    timeout = policy["timeout_seconds"]
+    if role.timeout_seconds:
+        timeout = min(timeout, role.timeout_seconds)
+    max_output = policy["max_output_chars"]
+    if role.max_output_chars:
+        max_output = min(max_output, role.max_output_chars)
+    return {
+        "max_turns": max(1, max_turns),
+        "timeout_seconds": max(5, timeout),
+        "max_output_chars": max(200, max_output),
+    }
+
+
+def resolve_role_backend(
+    role: SubagentRole,
+    base_backend: Any,
+    config: Optional[Dict[str, Any]] = None,
+    backend_factory: Optional[Callable[..., Any]] = None,
+) -> Tuple[Any, str]:
+    """Return a backend for a role's provider/model override, or an error."""
+    if base_backend is None:
+        return None, "LLM backend is unavailable for subagents"
+    provider = str(role.provider or "").strip().lower()
+    model = str(role.model or "").strip()
+    if not provider and not model:
+        return base_backend, ""
+    cfg = config if isinstance(config, dict) else {}
+    base_type = str(getattr(base_backend, "type", "") or cfg.get("backend_type") or "").lower()
+    base_model = str(getattr(base_backend, "model", "") or cfg.get("model") or "")
+    target_provider = provider or base_type
+    target_model = model or base_model
+    if target_provider == base_type and target_model == base_model:
+        return base_backend, ""
+    if not target_model:
+        return None, "role model override has no model name"
+    factory = backend_factory
+    if factory is None:
+        factory = getattr(base_backend, "__class__", None)
+        if factory is None or factory is object:
+            return None, "role backend override is unavailable"
+    defaults = {
+        "ollama": "http://localhost:11434",
+        "lm_studio": "http://localhost:1234/v1",
+        "openrouter": "https://openrouter.ai/api/v1",
+        "openai": "https://api.openai.com/v1",
+    }
+    base_url = (
+        role.base_url
+        or str(cfg.get("base_url") or "").strip()
+        or defaults.get(target_provider, "")
+        or str(getattr(base_backend, "base_url", "") or "")
+    ).rstrip("/")
+    try:
+        backend = factory(target_provider, target_model, base_url)
+    except Exception as exc:
+        return None, f"role backend {target_provider}/{target_model} unavailable: {exc}"
+    return backend, ""
+
+
 _DEPTH: contextvars.ContextVar[int] = contextvars.ContextVar(
     "grid_subagent_depth", default=0
 )
@@ -199,23 +367,41 @@ def subagent_policy(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
 
 def roles_text(policy: Optional[Dict[str, Any]] = None) -> str:
     settings = subagent_policy(policy)
+    roles = roles_for(settings)
     state = "enabled" if settings["enabled"] else "disabled"
     lines = [
-        f"GRID subagents ({state} | max_depth={settings['max_depth']} | "
+        f"GRID subagents ({state} | {len(roles)} roles | "
+        f"max_depth={settings['max_depth']} | "
         f"max_turns={settings['max_turns']} | "
         f"timeout={settings['timeout_seconds']}s)"
     ]
-    for role in ROLES.values():
+    for role in roles.values():
         tools = f"{len(role.tools)} tools" if role.tools else "no tools"
-        lines.append(f"- {role.name}: {role.description} ({tools})")
+        extras = ""
+        if role.provider or role.model:
+            extras += f" | backend={role.provider or 'default'}/{role.model or 'default'}"
+        if role.max_turns:
+            extras += f" | max_turns={role.max_turns}"
+        if role.timeout_seconds:
+            extras += f" | timeout={role.timeout_seconds}s"
+        lines.append(
+            f"- {role.name}: {role.description} ({tools}{extras})"
+        )
     lines.append("Run: subagent <role> | <task>")
+    lines.append(
+        "Background: /subagents start <role> | <task>, jobs, steer <id> | <text>, "
+        "cancel <id>, resume <id>"
+    )
     return "\n".join(lines)
 
 
 def parse_subagent_request(
     spec: str,
+    roles: Optional[Dict[str, SubagentRole]] = None,
 ) -> Tuple[Optional[SubagentRole], str, str]:
     """Parse ``<role> | <task>`` plus a few forgiving variants."""
+    role_map = roles or ROLES
+    availability = ", ".join(role_map)
     text = str(spec or "").strip()
     if text.lower().startswith("subagent "):
         text = text[len("subagent "):].strip()
@@ -227,45 +413,52 @@ def parse_subagent_request(
         token = left.strip().strip("[]").lower()
         if token.startswith("role="):
             token = token[len("role="):].strip()
-        role = ROLES.get(token)
+        role = role_map.get(token)
         if role is None:
             return (
                 None,
                 "",
                 f"unknown subagent role {left.strip()!r}; available: "
-                + ", ".join(ROLES),
+                + availability,
             )
         task = right.strip()
         if not task:
             return None, "", "subagent task is empty. Use: <role> | <task>"
         return role, task, ""
 
-    match = re.match(r"^role\s*=\s*([A-Za-z_-]+)\s+(.+)$", text, re.S)
+    match = re.match(r"^role\s*=\s*([A-Za-z0-9_-]+)\s+(.+)$", text, re.S)
     if match:
-        role = ROLES.get(match.group(1).lower())
+        role = role_map.get(match.group(1).lower())
         if role is None:
             return (
                 None,
                 "",
                 f"unknown subagent role {match.group(1)!r}; available: "
-                + ", ".join(ROLES),
+                + availability,
             )
         return role, match.group(2).strip(), ""
 
-    match = re.match(r"^\[?([A-Za-z_-]+)\]?\s*:\s*(.+)$", text, re.S)
-    if match and match.group(1).lower() in ROLES:
-        return ROLES[match.group(1).lower()], match.group(2).strip(), ""
+    match = re.match(r"^\[?([A-Za-z0-9_-]+)\]?\s*:\s*(.+)$", text, re.S)
+    if match and match.group(1).lower() in role_map:
+        return role_map[match.group(1).lower()], match.group(2).strip(), ""
 
-    for name in ROLES:
+    for name, role in role_map.items():
         if text.lower().startswith(name + " "):
-            return ROLES[name], text[len(name):].strip(), ""
+            return role, text[len(name):].strip(), ""
 
-    return ROLES["general"], text, ""
+    return role_map.get("general") or SubagentRole(
+        name="general",
+        description="General worker",
+        tools=GENERAL_TOOLS,
+        instructions="Complete the assigned task.",
+    ), text, ""
 
 
-def subagent_input_risk(spec: str) -> str:
+def subagent_input_risk(
+    spec: str, config: Optional[Dict[str, Any]] = None
+) -> str:
     """Risk used by explicit tool-run endpoints before approval decisions."""
-    role, _task, _error = parse_subagent_request(spec)
+    role, _task, _error = parse_subagent_request(spec, roles_for(config))
     if role is not None and any(
         name in role.tools
         for name in ("write_file", "create_directory", "run_command", "run_code")
@@ -374,15 +567,23 @@ def run_subagent(
     cancel_check: Optional[Callable[[], bool]] = None,
     workspace: str = "",
     depth: Optional[int] = None,
+    roles: Optional[Dict[str, SubagentRole]] = None,
+    run_id: Optional[str] = None,
+    initial_messages: Optional[List[Dict[str, Any]]] = None,
+    initial_tool_calls: Optional[List[Dict[str, Any]]] = None,
+    checkpoint: Optional[Callable[[Dict[str, Any]], None]] = None,
+    steer_provider: Optional[Callable[[], List[str]]] = None,
+    backend_factory: Optional[Callable[..., Any]] = None,
 ) -> SubagentResult:
     global _ACTIVE_COUNT
 
-    run_id = f"sub_{uuid.uuid4().hex[:12]}"
+    run_id = str(run_id or f"sub_{uuid.uuid4().hex[:12]}")
     started = time.monotonic()
     policy = subagent_policy(config)
     current_depth = _DEPTH.get() if depth is None else int(depth)
 
-    role, task, parse_error = parse_subagent_request(spec)
+    resolved_roles = roles or roles_for(config)
+    role, task, parse_error = parse_subagent_request(spec, resolved_roles)
     if role is None:
         return _error_result(run_id, "", "", "error", parse_error, depth=current_depth)
     if not policy["enabled"]:
@@ -403,16 +604,23 @@ def run_subagent(
             f"nested subagents are blocked (max_depth={policy['max_depth']})",
             depth=current_depth,
         )
-    if backend is None:
+    effective_backend, backend_error = resolve_role_backend(
+        role, backend, config, backend_factory=backend_factory
+    )
+    if effective_backend is None:
         return _error_result(
             run_id,
             role.name,
             task,
             "error",
-            "LLM backend is unavailable for subagents",
+            backend_error or "LLM backend is unavailable for subagents",
             depth=current_depth,
         )
 
+    limits = role_limits(role, policy)
+    max_turns = limits["max_turns"]
+    timeout_seconds = limits["timeout_seconds"]
+    max_output_chars = limits["max_output_chars"]
     max_chars = policy["max_input_chars"]
     if len(task) > max_chars:
         task = task[:max_chars].rstrip() + "\n...[task truncated]"
@@ -429,7 +637,9 @@ def run_subagent(
             )
         _ACTIVE_COUNT += 1
 
-    tool_calls: List[Dict[str, Any]] = []
+    tool_calls: List[Dict[str, Any]] = [
+        dict(item) for item in (initial_tool_calls or []) if isinstance(item, dict)
+    ]
     last_preview = ""
     try:
         token = _DEPTH.set(current_depth + 1)
@@ -445,7 +655,7 @@ def run_subagent(
             ]
             parser = parse_tool_call or _default_parser
             executor = execute_tool or _default_executor(registry)
-            deadline = started + policy["timeout_seconds"]
+            deadline = started + timeout_seconds
 
             def cancelled() -> bool:
                 if cancel_check is None:
@@ -455,35 +665,81 @@ def run_subagent(
                 except Exception:
                     return False
 
-            messages = [
-                {
-                    "role": "system",
-                    "content": _system_prompt(role, available, registry, workspace),
-                },
-                {"role": "user", "content": f"Task:\n{task}"},
-            ]
-            max_turns = policy["max_turns"]
+            turns = 0
+
+            def emit() -> None:
+                if not callable(checkpoint):
+                    return
+                try:
+                    checkpoint(
+                        {
+                            "run_id": run_id,
+                            "role": role.name,
+                            "task": task,
+                            "status": "running",
+                            "messages": [dict(item) for item in messages],
+                            "tool_calls": [dict(item) for item in tool_calls],
+                            "turns": turns,
+                        }
+                    )
+                except Exception:
+                    pass
+
+            messages = []
+            if initial_messages:
+                messages = [
+                    dict(item)
+                    for item in initial_messages
+                    if isinstance(item, dict) and item.get("role")
+                ]
+            if not messages:
+                messages = [
+                    {
+                        "role": "system",
+                        "content": _system_prompt(role, available, registry, workspace),
+                    },
+                    {"role": "user", "content": f"Task:\n{task}"},
+                ]
             status = "error"
             final_text = ""
             error_text = ""
+            emit()
 
             for _turn in range(max_turns + 1):
+                if callable(steer_provider):
+                    try:
+                        steering = list(steer_provider() or [])
+                    except Exception:
+                        steering = []
+                    applied = False
+                    for update in steering:
+                        clean_update = str(update or "").strip()
+                        if not clean_update:
+                            continue
+                        messages.append(
+                            {
+                                "role": "user",
+                                "content": f"[Steering update from operator]: {clean_update}",
+                            }
+                        )
+                        applied = True
+                    if applied:
+                        emit()
                 if cancelled():
                     status = "cancelled"
                     error_text = "cancelled by user"
                     break
                 if time.monotonic() > deadline:
                     status = "timeout"
-                    error_text = (
-                        f"timeout after {policy['timeout_seconds']}s"
-                    )
+                    error_text = f"timeout after {timeout_seconds}s"
                     break
                 try:
-                    raw_reply = backend.chat(messages, temperature=0.2)
+                    raw_reply = effective_backend.chat(messages, temperature=0.2)
                 except Exception as exc:
                     status = "error"
                     error_text = f"LLM call failed: {exc}"
                     break
+                turns += 1
                 if cancelled():
                     status = "cancelled"
                     error_text = "cancelled by user"
@@ -542,9 +798,7 @@ def run_subagent(
                         break
                     if time.monotonic() > deadline:
                         status = "timeout"
-                        error_text = (
-                            f"timeout after {policy['timeout_seconds']}s"
-                        )
+                        error_text = f"timeout after {timeout_seconds}s"
                         break
                     try:
                         result_text = str(
@@ -590,13 +844,14 @@ def run_subagent(
                         ),
                     }
                 )
+                emit()
 
             duration_ms = int((time.monotonic() - started) * 1000)
             if status == "completed":
                 rendered = final_text.strip()
-                if len(rendered) > policy["max_output_chars"]:
+                if len(rendered) > max_output_chars:
                     rendered = (
-                        rendered[: policy["max_output_chars"]].rstrip()
+                        rendered[:max_output_chars].rstrip()
                         + "\n...[subagent output truncated]"
                     )
                 return SubagentResult(
@@ -721,12 +976,13 @@ def format_subagent_runs(runs: Optional[List[Dict[str, Any]]]) -> str:
 
 def subagents_status_text(db: Any = None, config: Optional[Dict[str, Any]] = None) -> str:
     policy = subagent_policy(config)
+    role_names = ", ".join(roles_for(policy))
     lines = [
         f"Subagents: {'enabled' if policy['enabled'] else 'disabled'}",
         f"Limits: max_depth={policy['max_depth']} max_turns={policy['max_turns']} "
         f"timeout={policy['timeout_seconds']}s "
         f"max_concurrent={policy['max_concurrent']}",
-        f"Roles: {', '.join(ROLES)}",
+        f"Roles: {role_names}",
     ]
     if db is not None and hasattr(db, "subagent_counts"):
         try:
@@ -747,15 +1003,36 @@ def subagents_command(
     tools: Any = None,
     config: Optional[Dict[str, Any]] = None,
     backend: Any = None,
+    job_dir: Optional[str] = None,
 ) -> str:
     body = str(args or "").strip()
     parts = body.split(maxsplit=1)
     sub = parts[0].lower() if parts else "status"
     arg = parts[1].strip() if len(parts) > 1 else ""
     db = getattr(tools, "db", None) if tools is not None else None
+    workspace = str(getattr(tools, "workspace", "") or "") if tools is not None else ""
 
     if sub in ("", "status", "show"):
-        return subagents_status_text(db, config)
+        if arg:
+            from grid_core.subagent_jobs import format_jobs_text, get_job
+
+            job = get_job(job_dir, arg, workspace=workspace)
+            if job is None:
+                return f"Background subagent job not found: {arg}"
+            text = format_jobs_text([job])
+            if job.get("result"):
+                text += f"\n\nResult:\n{job['result']}"
+            return text
+        text = subagents_status_text(db, config)
+        try:
+            from grid_core.subagent_jobs import format_jobs_text, list_jobs
+
+            jobs = list_jobs(job_dir, limit=10, workspace=workspace)
+            if jobs:
+                text += "\n" + format_jobs_text(jobs)
+        except Exception:
+            pass
+        return text
     if sub in ("roles", "role", "list"):
         return roles_text(subagent_policy(config))
     if sub in ("history", "runs", "log"):
@@ -766,6 +1043,10 @@ def subagents_command(
             except Exception:
                 rows = []
         return format_subagent_runs(rows)
+    if sub in ("jobs", "background", "pending"):
+        from grid_core.subagent_jobs import format_jobs_text, list_jobs
+
+        return format_jobs_text(list_jobs(job_dir, limit=30, workspace=workspace))
     if sub == "run":
         if not arg:
             return "Usage: /subagents run <role> | <task>"
@@ -777,7 +1058,98 @@ def subagents_command(
             except Exception:
                 pass
         return str(tools.safe_execute("subagent", arg))
-    return "Usage: /subagents [status|roles|history|run <role> | <task>]"
+    if sub in ("start", "bg", "background-start"):
+        if not arg:
+            return "Usage: /subagents start <role> | <task>"
+        if tools is None:
+            return "Subagent runner is unavailable."
+        if backend is not None:
+            try:
+                tools.backend = backend
+            except Exception:
+                pass
+        from grid_core.subagent_jobs import start_background_subagent
+
+        result = start_background_subagent(
+            arg,
+            backend=getattr(tools, "backend", None),
+            config=config,
+            registry=getattr(tools, "registry", None),
+            enabled=getattr(tools, "enabled", None),
+            execute_tool=tools.safe_execute,
+            parse_tool_call=getattr(tools, "parse_tool_call", None),
+            workspace=workspace,
+            db=db,
+            job_dir=job_dir,
+        )
+        if not result.get("ok"):
+            return f"Background subagent failed to start: {result.get('error')}"
+        job = result.get("job") or {}
+        return (
+            f"Started background subagent {job.get('run_id')} ({job.get('role')}). "
+            f"Use `/subagents status {job.get('run_id')}`, "
+            f"`/subagents steer {job.get('run_id')} | <text>`, or "
+            f"`/subagents cancel {job.get('run_id')}`."
+        )
+    if sub == "steer":
+        if "|" not in arg:
+            return "Usage: /subagents steer <run_id> | <message>"
+        run_id, message = arg.split("|", 1)
+        from grid_core.subagent_jobs import steer_job
+
+        result = steer_job(
+            run_id.strip(), message.strip(), job_dir=job_dir, workspace=workspace
+        )
+        if not result.get("ok"):
+            return f"Steer failed: {result.get('error')}"
+        return f"Queued steering for {run_id.strip()}."
+    if sub == "cancel":
+        if not arg:
+            return "Usage: /subagents cancel <run_id>"
+        from grid_core.subagent_jobs import cancel_job
+
+        result = cancel_job(arg.strip(), job_dir=job_dir, workspace=workspace)
+        if not result.get("ok"):
+            return f"Cancel failed: {result.get('error')}"
+        job = result.get("job") or {}
+        return f"Cancel requested for {job.get('run_id')} (status={job.get('status')})."
+    if sub in ("resume", "retry"):
+        if tools is None:
+            return "Subagent runner is unavailable."
+        if backend is not None:
+            try:
+                tools.backend = backend
+            except Exception:
+                pass
+        from grid_core.subagent_jobs import resume_job, resume_pending_jobs
+
+        common = dict(
+            backend=getattr(tools, "backend", None),
+            config=config,
+            registry=getattr(tools, "registry", None),
+            enabled=getattr(tools, "enabled", None),
+            execute_tool=tools.safe_execute,
+            parse_tool_call=getattr(tools, "parse_tool_call", None),
+            workspace=workspace,
+            db=db,
+            job_dir=job_dir,
+        )
+        if arg.lower() in ("pending", "all", ""):
+            result = resume_pending_jobs(**common)
+            started = result.get("started") or []
+            if not started:
+                return "No pending background subagent jobs to resume."
+            return "Resumed background subagent jobs: " + ", ".join(started)
+        result = resume_job(arg.split()[0], **common)
+        if not result.get("ok"):
+            return f"Resume failed: {result.get('error')}"
+        job = result.get("job") or {}
+        return f"Resumed background subagent {job.get('run_id')} ({job.get('role')})."
+    return (
+        "Usage: /subagents [status [<id>] | roles | history | jobs | "
+        "run <role> | <task> | start <role> | <task> | "
+        "steer <run_id> | <text> | cancel <run_id> | resume <run_id>|pending]"
+    )
 
 
 def record_payload(result: SubagentResult) -> str:

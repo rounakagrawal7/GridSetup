@@ -143,6 +143,66 @@ class GatewayAPITests(unittest.TestCase):
         )
         self.assertEqual(bad_field.status_code, 400)
 
+    def test_new_channel_config_and_whatsapp_verification(self):
+        response = requests.post(
+            f"{self.base}/gateway/channel",
+            json={
+                "channel": "whatsapp",
+                "access_token": "wa-secret-token",
+                "phone_number_id": "123456",
+                "verify_token": "verify-me",
+                "inbound_secret": "wa-inbound-secret",
+                "allowed_user_ids": ["15550001111"],
+                "default_recipient": "15550001111",
+                "enabled": True,
+            },
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["channels"]["whatsapp"]["can_send"])
+        self.assertTrue(payload["channels"]["whatsapp"]["can_receive"])
+        self.assertNotIn("wa-secret-token", response.text)
+        self.assertNotIn("wa-inbound-secret", response.text)
+        saved = json.loads(self.config_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            saved["gateway"]["channels"]["whatsapp"]["phone_number_id"], "123456"
+        )
+        # Meta-style GET webhook verification works without a bearer token.
+        verify = requests.get(
+            f"{self.base}/gateway/inbound/whatsapp",
+            params={
+                "hub.mode": "subscribe",
+                "hub.verify_token": "verify-me",
+                "hub.challenge": "challenge-123",
+            },
+            timeout=5,
+        )
+        self.assertEqual(verify.status_code, 200)
+        self.assertEqual(verify.text, "challenge-123")
+        bad = requests.get(
+            f"{self.base}/gateway/inbound/whatsapp",
+            params={
+                "hub.mode": "subscribe",
+                "hub.verify_token": "wrong",
+                "hub.challenge": "x",
+            },
+            timeout=5,
+        )
+        self.assertEqual(bad.status_code, 403)
+        # Inbound WhatsApp message is authenticated by the channel secret.
+        self.server.gateway._request = lambda *a, **k: {"ok": True}
+        inbound = requests.post(
+            f"{self.base}/gateway/inbound/whatsapp",
+            json={"sender": "15550001111", "text": "hello from whatsapp"},
+            headers={"X-Grid-Gateway-Secret": "wa-inbound-secret"},
+            timeout=5,
+        )
+        self.assertEqual(inbound.status_code, 200)
+        self.assertEqual(inbound.json()["reply"], "echo: hello from whatsapp")
+        self.assertTrue(inbound.json()["delivered"])
+
     def test_gateway_send_and_validation(self):
         sent = []
 
@@ -250,7 +310,8 @@ class GatewayAPITests(unittest.TestCase):
         self.assertEqual(payload["schedule"]["last_result"], "echo: Ping me")
         self.assertEqual(payload["schedule"]["runs"], 1)
         self.assertTrue(payload["schedule"]["completed"])
-        self.assertEqual(sent[0][1]["text"], "echo: Ping me")
+        self.assertIn("Ping me", sent[0][1]["text"])
+        self.assertTrue(sent[0][1]["text"].endswith("echo: Ping me"))
 
         recurring = requests.post(
             f"{self.base}/schedules",
@@ -313,7 +374,8 @@ class GatewayAPITests(unittest.TestCase):
         record = self.server.schedules.get(job["id"])
         self.assertEqual(record["last_result"], "echo: Due task")
         self.assertEqual(record["runs"], 1)
-        self.assertTrue(sent[0]["text"] == "echo: Due task")
+        self.assertIn("Due task", sent[0]["text"])
+        self.assertTrue(sent[0]["text"].endswith("echo: Due task"))
 
     def test_slash_commands_schedule_and_gateway(self):
         response = requests.post(

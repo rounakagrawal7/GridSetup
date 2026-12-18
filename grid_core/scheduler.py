@@ -306,10 +306,14 @@ class ScheduleStore:
         runner: Optional[Callable[[Dict[str, Any]], str]] = None,
         poll_interval: float = 5.0,
         now: Optional[Callable[[], float]] = None,
+        retry_delay: float = 30.0,
+        max_retries: int = 1,
     ):
         self.path = Path(path)
         self.runner = runner
         self.poll_interval = max(0.2, float(poll_interval))
+        self.retry_delay = max(1.0, float(retry_delay))
+        self.max_retries = max(0, min(3, int(max_retries)))
         self._now = now or time.time
         self._lock = threading.RLock()
         self._jobs: List[Dict[str, Any]] = []
@@ -317,6 +321,8 @@ class ScheduleStore:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._last_error = ""
+        self._in_flight: set[str] = set()
+        self._in_flight_lock = threading.Lock()
         self._load()
 
     # -- persistence -------------------------------------------------------
@@ -368,6 +374,7 @@ class ScheduleStore:
         recipient: str = "",
         source: str = "",
         now_ts: Optional[float] = None,
+        title: str = "",
     ) -> Dict[str, Any]:
         clean_prompt = str(prompt or "").strip()
         if not clean_prompt:
@@ -381,9 +388,13 @@ class ScheduleStore:
             clean_channel = "local"
         if clean_channel != "local" and not re.match(r"^[a-z][a-z0-9_-]{1,30}$", clean_channel):
             raise ScheduleError("invalid delivery channel")
+        clean_title = " ".join(str(title or "").split())[:80]
+        if not clean_title:
+            clean_title = " ".join(clean_prompt.split())[:60]
         job = {
             "id": f"sch_{uuid.uuid4().hex[:10]}",
             "prompt": clean_prompt,
+            "title": clean_title,
             "channel": clean_channel,
             "recipient": str(recipient or "").strip()[:200],
             "when": " ".join(str(when or "").strip().split()),
@@ -401,6 +412,9 @@ class ScheduleStore:
             "last_run": 0.0,
             "last_result": "",
             "last_error": "",
+            "retry_at": 0.0,
+            "retry_count": 0,
+            "retry_pending": False,
         }
         with self._lock:
             if len(self._jobs) >= MAX_JOBS:
@@ -460,42 +474,139 @@ class ScheduleStore:
                 for job in self._jobs
                 if job.get("enabled")
                 and not job.get("completed")
-                and float(job.get("next_run") or 0) > 0
-                and float(job.get("next_run") or 0) <= now_ts
+                and str(job.get("id")) not in self._in_flight
+                and (
+                    (
+                        float(job.get("next_run") or 0) > 0
+                        and float(job.get("next_run") or 0) <= now_ts
+                    )
+                    or (
+                        bool(job.get("retry_pending"))
+                        and float(job.get("retry_at") or 0) > 0
+                        and float(job.get("retry_at") or 0) <= now_ts
+                    )
+                )
             ]
 
+    def edit(
+        self,
+        job_id: str,
+        *,
+        prompt: Optional[str] = None,
+        when: Optional[str] = None,
+        title: Optional[str] = None,
+        channel: Optional[str] = None,
+        recipient: Optional[str] = None,
+        now_ts: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Edit a job atomically without double-firing an in-flight run."""
+        now_ts = self._now() if now_ts is None else float(now_ts)
+        with self._lock:
+            job = next((item for item in self._jobs if item.get("id") == job_id), None)
+            if job is None:
+                raise ScheduleError(f"schedule not found: {job_id}")
+            if job.get("completed"):
+                raise ScheduleError("completed schedules cannot be edited")
+            if prompt is not None:
+                clean = str(prompt).strip()
+                if not clean:
+                    raise ScheduleError("prompt is required")
+                if len(clean) > MAX_PROMPT_CHARS:
+                    raise ScheduleError(f"prompt is too long (max {MAX_PROMPT_CHARS} chars)")
+                job["prompt"] = clean
+                if title is None:
+                    job["title"] = " ".join(clean.split())[:60]
+            if title is not None:
+                job["title"] = " ".join(str(title).split())[:80]
+            if when is not None:
+                parsed = parse_when(when, now=datetime.fromtimestamp(now_ts))
+                job.update(
+                    {
+                        "when": " ".join(str(when).strip().split()),
+                        "kind": parsed["kind"],
+                        "time": parsed.get("time", ""),
+                        "weekday": parsed.get("weekday"),
+                        "every_seconds": parsed.get("every_seconds", 0),
+                        "next_run": float(parsed["next_run"]),
+                        "label": parsed["label"],
+                    }
+                )
+            if channel is not None:
+                clean_channel = str(channel).strip().lower() or "local"
+                if clean_channel in ("none", "-"):
+                    clean_channel = "local"
+                if clean_channel != "local" and not re.match(
+                    r"^[a-z][a-z0-9_-]{1,30}$", clean_channel
+                ):
+                    raise ScheduleError("invalid delivery channel")
+                job["channel"] = clean_channel
+            if recipient is not None:
+                job["recipient"] = str(recipient).strip()[:200]
+            job["retry_at"] = 0.0
+            job["retry_count"] = 0
+            job["retry_pending"] = False
+            job["last_error"] = ""
+            self._save()
+            return self._copy(job)
+
     def execute(self, job_id: str, now_ts: Optional[float] = None) -> Dict[str, Any]:
-        """Run one job once and persist the outcome / next run."""
+        """Run one job once and persist the outcome / retry / next run."""
         now_ts = self._now() if now_ts is None else float(now_ts)
         with self._lock:
             job = next((item for item in self._jobs if item.get("id") == job_id), None)
             if job is None:
                 raise ScheduleError(f"schedule not found: {job_id}")
             snapshot = self._copy(job)
+        with self._in_flight_lock:
+            if job_id in self._in_flight:
+                return {
+                    **snapshot,
+                    "ok": False,
+                    "error": "schedule is already running",
+                }
+            self._in_flight.add(job_id)
         result_text = ""
         error = ""
         try:
-            if not callable(self.runner):
-                raise ScheduleError("no schedule runner is attached")
-            result_text = str(self.runner(snapshot) or "")
-        except Exception as exc:
-            error = str(exc) or exc.__class__.__name__
-        with self._lock:
-            job = next((item for item in self._jobs if item.get("id") == job_id), None)
-            if job is None:
-                return {"ok": False, "error": "schedule was removed while running"}
-            job["runs"] = int(job.get("runs") or 0) + 1
-            job["last_run"] = now_ts
-            job["last_result"] = result_text[:MAX_RESULT_CHARS]
-            job["last_error"] = error[:500]
-            if job.get("kind") == "once":
-                job["enabled"] = False
-                job["completed"] = True
-                job["next_run"] = 0.0
-            else:
-                job["next_run"] = _round_trip(job, now_ts)
-            self._save()
-            return self._copy(job)
+            try:
+                if not callable(self.runner):
+                    raise ScheduleError("no schedule runner is attached")
+                result_text = str(self.runner(snapshot) or "")
+            except Exception as exc:
+                error = str(exc) or exc.__class__.__name__
+            with self._lock:
+                job = next((item for item in self._jobs if item.get("id") == job_id), None)
+                if job is None:
+                    return {"ok": False, "error": "schedule was removed while running"}
+                if job.get("completed"):
+                    return self._copy(job)
+                job["runs"] = int(job.get("runs") or 0) + 1
+                job["last_run"] = now_ts
+                job["last_result"] = result_text[:MAX_RESULT_CHARS]
+                job["last_error"] = error[:500]
+                if error and int(job.get("retry_count") or 0) < self.max_retries:
+                    job["retry_count"] = int(job.get("retry_count") or 0) + 1
+                    job["retry_pending"] = True
+                    job["retry_at"] = now_ts + self.retry_delay
+                    if job.get("kind") != "once":
+                        job["next_run"] = _round_trip(job, now_ts)
+                    self._save()
+                    return self._copy(job)
+                job["retry_at"] = 0.0
+                job["retry_pending"] = False
+                if not error:
+                    job["retry_count"] = 0
+                if job.get("kind") == "once":
+                    job["enabled"] = False
+                    job["completed"] = True
+                    job["next_run"] = 0.0
+                else:
+                    job["next_run"] = _round_trip(job, now_ts)
+                self._save()
+                return self._copy(job)
+        finally:
+            with self._in_flight_lock:
+                self._in_flight.discard(job_id)
 
     def run_due(self, now_ts: Optional[float] = None) -> int:
         count = 0
@@ -613,10 +724,11 @@ def schedule_slash_command(
 ) -> str:
     """Handle ``/schedule ...`` from the gateway or slash UI."""
     usage = (
-        "Usage: /schedule [list | add <when> | <prompt> | remove <id> | "
-        "pause <id> | resume <id> | run <id>]\n"
+        "Usage: /schedule [list | add <when> | <prompt> | edit <id> | <new prompt> | "
+        "remove <id> | pause <id> | resume <id> | run <id>]\n"
         "Examples: /schedule add in 10m | Check the weather\n"
-        "          /schedule add daily 09:00 | Morning brief"
+        "          /schedule add daily 09:00 | Morning brief\n"
+        "          /schedule add daily 09:00 | Morning brief | telegram 42"
     )
     if store is None:
         return "Scheduling is not enabled on this host."
@@ -648,6 +760,10 @@ def schedule_slash_command(
                     "slack",
                     "discord",
                     "webhook",
+                    "whatsapp",
+                    "signal",
+                    "teams",
+                    "matrix",
                     "local",
                 ):
                     prompt = maybe_prompt.strip()
@@ -668,6 +784,18 @@ def schedule_slash_command(
             return (
                 f"Scheduled {job['id']}: {job['label']} (next {when_text}) via "
                 f"{job['channel']} :: {prompt}"
+            )
+        if verb in ("edit", "update"):
+            if "|" not in rest:
+                return "Usage: /schedule edit <id> | <new prompt>"
+            job_id, new_prompt = rest.split("|", 1)
+            job_id = job_id.strip()
+            if not job_id or not new_prompt.strip():
+                return "Usage: /schedule edit <id> | <new prompt>"
+            job = store.edit(job_id, prompt=new_prompt.strip())
+            return (
+                f"Edited schedule {job['id']}: {job['label']} via {job['channel']} :: "
+                f"{job['prompt']}"
             )
         if verb in ("remove", "rm", "delete"):
             if not rest:

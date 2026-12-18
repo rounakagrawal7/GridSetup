@@ -1069,6 +1069,24 @@ class GridOrchestrator:
         if tool_chain:
             names = ", ".join(t[0] for t in tool_chain)
             final = self._capture_remembers(self._render_pipe_table(llm_response)) if llm_response else ""
+            try:
+                from grid_core.config import load_config
+
+                cfg = load_config() or {}
+                dna_cfg = cfg.get("dna") if isinstance(cfg, dict) else {}
+                dna_cfg = dna_cfg if isinstance(dna_cfg, dict) else {}
+                threshold = max(2, min(8, int(dna_cfg.get("draft_after_tools", 4))))
+                if dna_cfg.get("auto_draft") and len(tool_chain) >= threshold:
+                    from grid_core.dna_drafts import maybe_draft_from_complex_task
+
+                    maybe_draft_from_complex_task(
+                        user_input,
+                        tool_chain,
+                        outcome=final,
+                        config=cfg,
+                    )
+            except Exception:
+                pass
             return f"[Tools used: {names}]\nFinal: {final}" if final else f"[Tools: {names}]"
         return self._capture_remembers(self._render_pipe_table(llm_response))
 

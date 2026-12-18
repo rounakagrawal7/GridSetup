@@ -1,0 +1,203 @@
+# Channels, automation resilience, remote execution, learning loop & ops
+
+This page covers the reliability/operations features added in v3.2. Everything
+is local-first and guarded by GRID's existing permission/approval system.
+
+## 1. Channels + voice notes
+
+`gateway.channels` now supports **eight channels**: Telegram, Slack, Discord,
+generic Webhook, **WhatsApp Cloud API**, **Signal (signal-cli REST)**, **Microsoft
+Teams (workflow webhook)** and **Matrix**. Configure them in Settings →
+Messaging (Web/Desktop) or in `config.json`; secrets are write-only in the UI
+and never shown in status output.
+
+| Channel | Outbound | Inbound |
+|---|---|---|
+| WhatsApp | Meta Graph `POST /{phone_number_id}/messages` (`access_token`) | webhook `POST /api/v1/gateway/inbound/whatsapp` with `X-Grid-Gateway-Secret`; Meta GET verification uses `hub.mode=subscribe` + `hub.verify_token=verify_token` + `hub.challenge` |
+| Signal | signal-cli REST `POST {api_url}/v2/send` (`number`, optional `api_token`) | webhook `POST /api/v1/gateway/inbound/signal` with `X-Grid-Gateway-Secret` |
+| Teams | incoming workflow webhook (`webhook_url`) sends Adaptive Cards | webhook `POST /api/v1/gateway/inbound/teams` with `X-Grid-Gateway-Secret` or payload `token` matching `verification_token` |
+| Matrix | Client-Server `PUT /_matrix/client/v3/rooms/{room}/send/m.room.message/{txn}` (`homeserver`, `access_token`) | optional `/sync` polling (`poll`, `sync_timeout`, `allowed_room_ids`, `user_id` to ignore own messages) or webhook with `inbound_secret` |
+
+Inbound allowlists are fail-closed for the new channels: WhatsApp/Signal require
+`allowed_user_ids`; Teams requires `allowed_user_ids` and/or
+`allowed_conversation_ids`; Matrix requires `allowed_room_ids` and/or
+`allowed_user_ids`. Secrets stay in `config.json` only.
+
+**Voice notes:** inbound payloads that carry `audio_path`/`voice_path`, `audio_url`,
+or nested `audio`/`voice`/`attachment` `{path|url, caption}` are downloaded to
+`refs/gateway/voice/` (25 MB cap) and transcribed with the existing local host
+STT (`faster-whisper` or `whisper` CLI). The agent receives
+`[Voice note transcript]: ...` (plus caption). If local STT is unavailable, the
+webhook returns HTTP 415 with a clear error; Telegram voice notes reply with a
+transcription-unavailable notice. No cloud STT fallback is added.
+
+Example config:
+
+```json
+"gateway": { "channels": {
+  "whatsapp": { "enabled": true, "access_token": "…", "phone_number_id": "…",
+                "verify_token": "…", "inbound_secret": "…",
+                "allowed_user_ids": ["15550001111"], "default_recipient": "15550001111" },
+  "signal":   { "enabled": true, "api_url": "http://127.0.0.1:8080",
+                "number": "+15550000000", "inbound_secret": "…",
+                "allowed_user_ids": ["+15550001111"] },
+  "teams":    { "enabled": true, "webhook_url": "https://…webhook.office.com/…",
+                "inbound_secret": "…", "allowed_user_ids": ["user-id"] },
+  "matrix":   { "enabled": true, "homeserver": "https://matrix.example",
+                "access_token": "…", "user_id": "@grid:example",
+                "allowed_room_ids": ["!room:example"], "default_room_id": "!room:example",
+                "poll": true }
+} }
+```
+
+## 2. Automation resilience
+
+### Schedules
+- Failures retry **once** after `scheduler.retry_delay_seconds` (default 30s;
+  `scheduler.max_retries`, max 3). The next recurring run is still scheduled on
+  time; retries use a separate `retry_at` timestamp.
+- In-flight guard: a running schedule cannot be double-fired by `run_due`,
+  `/schedule run`, or an edit. `ScheduleStore.edit()` updates atomically.
+- Delivery announcements: channel deliveries are prefixed with
+  `[GRID schedule <id> | <title>]` (`scheduler.announce_jobs`, default true);
+  `last_result` stays the raw agent reply.
+- `/schedule edit <id> | <new prompt>` updates a pending job in place.
+
+### Subagents
+- Per-role config in `subagents.roles`:
+  - override built-ins (`researcher`, `coder`, `reviewer`, `planner`, `general`)
+    or add custom roles (safe characters only);
+  - `description`, `instructions`, `tools`, `max_turns`, `timeout_seconds`,
+    `max_output_chars`, `provider`, `model`, `base_url`;
+  - `tools` are restricted to the safe subagent tool set; unknown/unsafe names
+    are dropped, never granted;
+  - per-role limits are clamped by the global policy ceilings;
+  - `provider`/`model` overrides create a role-specific backend (same provider
+    or OpenAI-compatible config) and fail closed if it cannot be initialized.
+
+```json
+"subagents": {
+  "roles": {
+    "researcher": { "max_turns": 4, "provider": "openai", "model": "gpt-4.1-mini" },
+    "analyst": { "description": "Analyze a dataset", "tools": ["web_search", "data_analyze", "table"],
+                 "instructions": "Use data_analyze and report concrete numbers." }
+  }
+}
+```
+
+- Background/resumable runs (`/subagents ...`):
+  - `start <role> | <task>` launches a tracked worker; state is saved under
+    `run/subagent_jobs/<run_id>.json` and checkpointed after each model/tool step.
+  - `jobs` lists runs; `status <run_id>` shows result/error.
+  - `steer <run_id> | <text>` queues a steering update delivered between turns.
+  - `cancel <run_id>` requests cooperative cancellation.
+  - `resume <run_id>` (or `resume pending`) continues from the saved message and
+    tool-call state; the API server also resumes pending jobs on startup.
+  - API: `GET /api/v1/subagents` includes roles, recent runs, counts and jobs.
+    Commands are available through `/api/v1/command` as `/subagents ...`.
+
+## 3. Remote execution
+
+Declare named machines under `security.machines` and optionally select a
+default in `security.sandbox.machine` (or `backend: "machine:<name>"`).
+
+```json
+"security": {
+  "sandbox": { "mode": "auto", "backend": "docker", "machine": "" },
+  "machines": {
+    "home-server": { "backend": "ssh", "host": "192.168.1.50", "user": "me",
+                     "port": 22, "identity_file": "~/.ssh/id_ed25519",
+                     "workspace": "/home/me/project", "description": "Home lab" },
+    "docker-profile": { "backend": "docker", "image": "python:3.12-slim",
+                        "network": "none", "memory": "256m" }
+  }
+}
+```
+
+- New `machines` tool: `list`, `info <name>`, `doctor [name]`,
+  `run <name> | <command>`, `sandbox`, `help` (also `/machines ...` in CLI/API/TUI).
+  Classified `dangerous` → approval required.
+- SSH uses the local `ssh` client with `BatchMode=yes`, `ConnectTimeout=10`,
+  `StrictHostKeyChecking=accept-new`, `-p`, optional `-i`, and an argv-only
+  subprocess (no local shell). `remote_dir` is safely quoted.
+- Only names declared in config can be targeted — arbitrary hosts cannot be
+  passed to the tool.
+- `run_sandboxed()` routes to the named SSH machine when configured; docker
+  profiles merge image/network/memory/cpus/pids/user/pull into the existing
+  Docker sandbox (fail-closed default stays intact).
+
+## 4. Learning loop + plugin catalog (human approval preserved)
+
+- **Skill usage tracking** (`grid_core/skill_usage.py` → `refs/skill_usage.json`):
+  every successful `skill_load`/`skill_read` increments counts; DNA application
+  records `dna_applied`. `/jobs usage` shows counts; `/jobs suggest` lists
+  informational refinement suggestions for frequently loaded or failing skills.
+- **Auto-drafted DNA proposals** (`grid_core/dna_drafts.py` → `refs/dna/drafts/`):
+  - repeated complete capability gaps (same task, `dna.draft_threshold` default
+    2) create a staged **procedure-only** draft (`SKILL.md` + `manifest.json`)
+    and notify the DNA room;
+  - long multi-tool tasks (`dna.auto_draft` + `dna.draft_after_tools` default 4)
+    create a draft workflow from the observed tool chain (orchestrator hook);
+  - drafts are `pending_review` and **never auto-applied**. Humans review and
+    approve with `dna_cli.py drafts | draft --id <id> | draft-approve --id <id>
+    [--approver user] | draft-reject --id <id> --notes "…"` or the API routes
+    `GET /api/v1/dna/drafts`, `GET /api/v1/dna/drafts/<id>`,
+    `POST /api/v1/dna/drafts/<id>/approve|reject`;
+  - approval runs the same `validate_package → apply_package → verify_applied →
+    write_genome` pipeline (re-validation, hash verification, genome record).
+- **Plugin/skill catalog** (`catalog` tool, `/catalog ...`):
+  - `list [query]`, `info <id>`, `installed`, `import <id>`, `help`;
+  - bundled entries for GRID's video/last30days/CLI-Anything/Claude-BugHunter/
+    Superpowers packs plus optional pinned importable skills
+    (`superpowers-using-git-worktrees`, `superpowers-using-superpowers`,
+    `bughunter-hunt-csrf`);
+  - reference-only entries are listed with license notes but refused on import
+    (AGPL-3.0 `worldmonitor`, ELv2 `context-mode`, unlicensed `anthropics-skills`,
+    runtime evaluation `magnitude`);
+  - import clones only `https://github.com` sources at the pinned commit into a
+    temp dir, verifies commit equality, checks declared license files contain
+    permissive MIT/Apache/CC-BY markers, rejects symlinks/too many files,
+    validates `SKILL.md` with GRID's Agent Skills validator, and copies to
+    gitignored `skill_library/external/<name>/`. Scripts shipped with a skill
+    are **never executed** and are reported for review. Tool is classified
+    `external` (approval required).
+
+## 5. Ops hygiene
+
+New `ops` tool (`/ops ...`) and standalone `python grid_ops.py`:
+
+```powershell
+python grid_ops.py audit            # security/config audit findings
+python grid_ops.py audit --fix      # apply safe fixes and save config.json
+python grid_ops.py storage          # refs/logs/run/archive usage vs budgets
+python grid_ops.py prune            # dry run (list what could be archived)
+python grid_ops.py prune --apply    # archive to run/archive/ and remove
+python grid_ops.py diagnostics [--output logs/diag.zip]
+```
+
+Also available as `/security doctor [--fix]`, `/security storage`,
+`/security prune`, `/security diagnostics [path]` (classic CLI + host API) and
+subcommand metadata in TUI/Web.
+
+- **Security audit** checks: open network allowlist, catch-all wildcard
+  (`*`, `0.0.0.0/0`, …), unknown network mode, host sandbox mode, Docker absent
+  with auto sandbox, broad permission modes (`auto`/`life`), API bound beyond
+  loopback, insecure web cookies (info), Telegram/WhatsApp/Matrix/Slack/Discord
+  missing allowlists, invalid configured machines, POSIX config file readable
+  by other users. `--fix` applies only safe fixes: close open network → allowlist
+  (restoring safe defaults if empty), remove catch-all wildcards, reset host
+  sandbox to Docker/auto.
+- **Storage retention** (`config.json "storage"`): budgets `refs_mb` 500,
+  `logs_mb` 100, `run_mb` 100, `archive_mb` 500, `prune_min_age_hours` 24,
+  `audit_tail_lines` 200. Prune selects oldest eligible files over budget,
+  writes a zip into `run/archive/` first, then deletes originals, and drops old
+  archives over the archive budget. Protected paths are never touched:
+  `refs/dna`, `refs/life`, `refs/rea`, `refs/uploads`, `refs/last30days`,
+  transcript/user-model/nudge/skill-usage state, `run/subagent_jobs`,
+  `run/schedules.json`, tokens, canvas/threads and updates.
+- **Diagnostics bundle**: zip with `summary.json` (version, Python/platform,
+  tool/skill counts, storage stats, security findings, gateway channel
+  enabled/configured flags, subagent job summaries), `config.redacted.json`
+  (keys matching token/secret/password/api_key/webhook_url/url/authorization
+  redacted), `audit.tail.jsonl` (already redacted audit log tail) and
+  `subagent_jobs.json`. Never includes `refs/` contents or raw config secrets.

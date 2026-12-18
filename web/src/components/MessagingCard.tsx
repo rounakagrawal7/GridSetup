@@ -26,7 +26,15 @@ import type {
   SchedulerStatus,
 } from "../types";
 
-type ChannelName = "telegram" | "slack" | "discord" | "webhook";
+type ChannelName =
+  | "telegram"
+  | "slack"
+  | "discord"
+  | "webhook"
+  | "whatsapp"
+  | "signal"
+  | "teams"
+  | "matrix";
 
 interface ChannelField {
   key: string;
@@ -41,6 +49,10 @@ const CHANNEL_LABELS: Record<ChannelName, string> = {
   slack: "Slack",
   discord: "Discord",
   webhook: "Webhook",
+  whatsapp: "WhatsApp",
+  signal: "Signal",
+  teams: "Teams",
+  matrix: "Matrix",
 };
 
 const CHANNEL_FIELDS: Record<ChannelName, ChannelField[]> = {
@@ -149,6 +161,155 @@ const CHANNEL_FIELDS: Record<ChannelName, ChannelField[]> = {
       label: "Allowed sender IDs",
       list: true,
       placeholder: "local",
+    },
+  ],
+  whatsapp: [
+    {
+      key: "access_token",
+      label: "Meta Graph API access token",
+      secret: true,
+      placeholder: "EAAG… from Meta app",
+    },
+    {
+      key: "phone_number_id",
+      label: "Phone number ID",
+      placeholder: "123456789012345",
+    },
+    {
+      key: "verify_token",
+      label: "Webhook verify token",
+      secret: true,
+      placeholder: "Meta GET hub.verify_token",
+    },
+    {
+      key: "inbound_secret",
+      label: "Inbound shared secret",
+      secret: true,
+      placeholder: "Sent as X-Grid-Gateway-Secret header",
+    },
+    {
+      key: "allowed_user_ids",
+      label: "Allowed sender numbers",
+      list: true,
+      placeholder: "15550001111, 15550002222",
+    },
+    {
+      key: "default_recipient",
+      label: "Default recipient number",
+      placeholder: "15550001111",
+    },
+  ],
+  signal: [
+    {
+      key: "api_url",
+      label: "signal-cli REST API URL",
+      placeholder: "http://127.0.0.1:8080",
+    },
+    {
+      key: "number",
+      label: "Registered sender number",
+      placeholder: "+15550000000",
+    },
+    {
+      key: "api_token",
+      label: "API bearer token",
+      secret: true,
+      placeholder: "Optional",
+    },
+    {
+      key: "inbound_secret",
+      label: "Inbound shared secret",
+      secret: true,
+      placeholder: "Sent as X-Grid-Gateway-Secret header",
+    },
+    {
+      key: "allowed_user_ids",
+      label: "Allowed sender numbers",
+      list: true,
+      placeholder: "+15550001111",
+    },
+    {
+      key: "default_recipient",
+      label: "Default recipient number",
+      placeholder: "+15550001111",
+    },
+  ],
+  teams: [
+    {
+      key: "webhook_url",
+      label: "Teams workflow webhook URL",
+      secret: true,
+      placeholder: "https://…webhook.office.com/…",
+    },
+    {
+      key: "inbound_secret",
+      label: "Inbound shared secret",
+      secret: true,
+      placeholder: "Sent as X-Grid-Gateway-Secret header",
+    },
+    {
+      key: "verification_token",
+      label: "Inbound verification token",
+      secret: true,
+      placeholder: "Optional payload token",
+    },
+    {
+      key: "allowed_user_ids",
+      label: "Allowed user IDs",
+      list: true,
+      placeholder: "user-id-1, user-id-2",
+    },
+    {
+      key: "allowed_conversation_ids",
+      label: "Allowed conversation IDs",
+      list: true,
+      placeholder: "conv-1",
+    },
+    {
+      key: "default_conversation_id",
+      label: "Default conversation ID",
+      placeholder: "conv-1",
+    },
+  ],
+  matrix: [
+    {
+      key: "homeserver",
+      label: "Homeserver URL",
+      placeholder: "https://matrix.example.org",
+    },
+    {
+      key: "access_token",
+      label: "Matrix access token",
+      secret: true,
+      placeholder: "syt_…",
+    },
+    {
+      key: "user_id",
+      label: "Bot user ID",
+      placeholder: "@grid:example.org",
+    },
+    {
+      key: "allowed_room_ids",
+      label: "Allowed room IDs",
+      list: true,
+      placeholder: "!room1:example.org",
+    },
+    {
+      key: "allowed_user_ids",
+      label: "Allowed user IDs",
+      list: true,
+      placeholder: "@you:example.org",
+    },
+    {
+      key: "default_room_id",
+      label: "Default room ID",
+      placeholder: "!room1:example.org",
+    },
+    {
+      key: "inbound_secret",
+      label: "Inbound shared secret",
+      secret: true,
+      placeholder: "For webhook bridge callbacks",
     },
   ],
 };
@@ -400,11 +561,13 @@ export function MessagingCard({ onAuthLost }: { onAuthLost: () => void }) {
           </span>
         </header>
         <p className="settings-help">
-          Connect Telegram, Slack, Discord or a generic webhook. Secrets are
-          write-only from this screen and never shown back. Inbound callbacks
-          post to <code>/api/v1/gateway/inbound/&lt;channel&gt;</code> and must
-          include the configured <code>X-Grid-Gateway-Secret</code> header (or
-          a Slack verification token). Telegram uses long polling.
+          Connect Telegram, Slack, Discord, WhatsApp, Signal, Microsoft Teams,
+          Matrix or a generic webhook. Secrets are write-only from this screen
+          and never shown back. Inbound callbacks post to{" "}
+          <code>/api/v1/gateway/inbound/&lt;channel&gt;</code> and must include
+          the configured <code>X-Grid-Gateway-Secret</code> header (or a
+          channel verification token). Telegram and Matrix poll directly;
+          voice notes are transcribed locally when host STT is installed.
         </p>
 
         {error ? (

@@ -151,6 +151,8 @@ SUBCOMMANDS: Dict[str, List[Dict[str, Any]]] = {
         _cmd("new", "Create a skill interactively"),
         _cmd("edit", "Edit a skill: <name>", "edit "),
         _cmd("delete", "Delete a skill: <name>", "delete "),
+        _cmd("usage", "Show local skill usage and outcome counts"),
+        _cmd("suggest", "Suggest skills that may need human-reviewed refinement"),
         _cmd("help", "Show the skills reference"),
     ],
     "life": [
@@ -237,6 +239,10 @@ SUBCOMMANDS: Dict[str, List[Dict[str, Any]]] = {
         _cmd("status", "Show network and sandbox policy"),
         _cmd("safe", "Allowlist network + Docker shell when available"),
         _cmd("trusted_local", "Open network + host shell override"),
+        _cmd("doctor", "Security audit; add --fix for safe fixes: [--fix]", "doctor "),
+        _cmd("storage", "Show storage usage vs budgets"),
+        _cmd("prune", "Archive+remove oldest files over budgets"),
+        _cmd("diagnostics", "Create a redacted diagnostics bundle: [path]", "diagnostics "),
         _cmd("allow", "Allow a host pattern: <host>", "allow "),
         _cmd("deny", "Deny a host pattern: <host>", "deny "),
         _cmd("remove", "Remove a host rule: <host>", "remove "),
@@ -285,6 +291,28 @@ SUBCOMMANDS: Dict[str, List[Dict[str, Any]]] = {
         _cmd("install", "Show how to install a harness (no auto-install)", "install "),
         _cmd("run", "Run an installed harness", "run "),
         _cmd("help", "Show CLI-Anything help"),
+    ],
+    "machines": [
+        _cmd("list", "List configured SSH/Docker machines"),
+        _cmd("info", "Show one machine's settings", "info "),
+        _cmd("doctor", "Check ssh/docker availability and machine config: [name]", "doctor "),
+        _cmd("run", "Run a command on a named machine", "run "),
+        _cmd("sandbox", "Show default sandbox backend/machine"),
+        _cmd("help", "Show machines help"),
+    ],
+    "catalog": [
+        _cmd("list", "Browse license-vetted catalog entries: [query]", "list "),
+        _cmd("info", "Show catalog entry license/commit details", "info "),
+        _cmd("installed", "Show bundled and imported catalog entries"),
+        _cmd("import", "Import a pinned permissive skill (approval required)", "import "),
+        _cmd("help", "Show catalog help"),
+    ],
+    "ops": [
+        _cmd("audit", "Security/config audit; add --fix for safe fixes: [--fix]", "audit "),
+        _cmd("storage", "Show storage usage vs budgets"),
+        _cmd("prune", "Archive+remove oldest files over budgets"),
+        _cmd("diagnostics", "Create redacted diagnostics zip: [output path]", "diagnostics "),
+        _cmd("help", "Show ops help"),
     ],
 }
 

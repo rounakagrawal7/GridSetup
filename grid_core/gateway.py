@@ -17,18 +17,35 @@ Security defaults:
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
+import os
 import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import uuid
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from grid_telegram import TelegramBot, TelegramError
 
 MAX_MESSAGE = 3800
+MAX_VOICE_BYTES = 25 * 1024 * 1024
+
+DEFAULT_CHANNEL_NAMES = (
+    "telegram",
+    "slack",
+    "discord",
+    "webhook",
+    "whatsapp",
+    "signal",
+    "teams",
+    "matrix",
+)
 
 
 class GatewayError(RuntimeError):
@@ -70,15 +87,30 @@ def _header(headers: Any, name: str) -> str:
     return ""
 
 
-def _http_post_json(
-    url: str, payload: Dict[str, Any], timeout: float = 15.0
+def _http_request_json(
+    method: str,
+    url: str,
+    headers: Optional[Dict[str, str]] = None,
+    payload: Optional[Dict[str, Any]] = None,
+    timeout: float = 15.0,
 ) -> Dict[str, Any]:
-    data = json.dumps(payload).encode("utf-8")
+    data = (
+        json.dumps(payload).encode("utf-8") if payload is not None else None
+    )
+    request_headers = {
+        "User-Agent": "GRID-Gateway",
+        "Accept": "application/json",
+    }
+    if data is not None:
+        request_headers["Content-Type"] = "application/json"
+    for key, value in (headers or {}).items():
+        if value:
+            request_headers[str(key)] = str(value)
     request = urllib.request.Request(
         url,
         data=data,
-        method="POST",
-        headers={"Content-Type": "application/json", "User-Agent": "GRID-Gateway"},
+        method=str(method or "POST").upper(),
+        headers=request_headers,
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -86,7 +118,7 @@ def _http_post_json(
     except urllib.error.HTTPError as exc:
         raise GatewayError(f"channel returned HTTP {exc.code}") from exc
     except Exception as exc:
-        # Do not echo the exception text: webhook URLs can contain secrets.
+        # Do not echo the exception text: webhook/API URLs can contain secrets.
         raise GatewayError(
             f"channel request failed ({exc.__class__.__name__})"
         ) from exc
@@ -97,6 +129,12 @@ def _http_post_json(
         return parsed if isinstance(parsed, dict) else {"ok": True, "response": parsed}
     except Exception:
         return {"ok": True, "response": body[:500]}
+
+
+def _http_post_json(
+    url: str, payload: Dict[str, Any], timeout: float = 15.0
+) -> Dict[str, Any]:
+    return _http_request_json("POST", url, payload=payload, timeout=timeout)
 
 
 def _chunks(text: str, limit: int = MAX_MESSAGE) -> List[str]:
@@ -192,11 +230,98 @@ def parse_channels(config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
         "allowed_user_ids": _as_list(webhook.get("allowed_user_ids")),
     }
 
+    whatsapp = raw_for("whatsapp")
+    wa_creds = bool(
+        whatsapp.get("access_token") and whatsapp.get("phone_number_id")
+    )
+    wa_inbound = bool(
+        whatsapp.get("inbound_secret")
+        or whatsapp.get("verify_token")
+        or whatsapp.get("app_secret")
+    )
+    whatsapp_cfg = {
+        "name": "whatsapp",
+        "enabled": bool(whatsapp.get("enabled", bool(wa_creds or wa_inbound))),
+        "access_token": str(whatsapp.get("access_token") or "").strip(),
+        "phone_number_id": str(whatsapp.get("phone_number_id") or "").strip(),
+        "api_base": str(
+            whatsapp.get("api_base") or "https://graph.facebook.com/v21.0"
+        ).strip(),
+        "verify_token": str(whatsapp.get("verify_token") or "").strip(),
+        "inbound_secret": str(whatsapp.get("inbound_secret") or "").strip(),
+        "app_secret": str(whatsapp.get("app_secret") or "").strip(),
+        "allowed_user_ids": _as_list(whatsapp.get("allowed_user_ids")),
+        "default_recipient": str(whatsapp.get("default_recipient") or "").strip(),
+    }
+
+    signal = raw_for("signal")
+    signal_configured = bool(
+        signal.get("number") or signal.get("inbound_secret") or signal.get("api_url")
+    )
+    signal_cfg = {
+        "name": "signal",
+        "enabled": bool(signal.get("enabled", signal_configured)),
+        "api_url": str(signal.get("api_url") or "http://127.0.0.1:8080").strip(),
+        "number": str(signal.get("number") or "").strip(),
+        "api_token": str(signal.get("api_token") or "").strip(),
+        "inbound_secret": str(signal.get("inbound_secret") or "").strip(),
+        "allowed_user_ids": _as_list(signal.get("allowed_user_ids")),
+        "default_recipient": str(signal.get("default_recipient") or "").strip(),
+    }
+
+    teams = raw_for("teams")
+    teams_configured = bool(
+        teams.get("webhook_url")
+        or teams.get("inbound_secret")
+        or teams.get("verification_token")
+    )
+    teams_cfg = {
+        "name": "teams",
+        "enabled": bool(teams.get("enabled", teams_configured)),
+        "webhook_url": str(teams.get("webhook_url") or "").strip(),
+        "inbound_secret": str(teams.get("inbound_secret") or "").strip(),
+        "verification_token": str(teams.get("verification_token") or "").strip(),
+        "allowed_user_ids": _as_list(teams.get("allowed_user_ids")),
+        "allowed_conversation_ids": _as_list(
+            teams.get("allowed_conversation_ids")
+        ),
+        "default_conversation_id": str(
+            teams.get("default_conversation_id") or ""
+        ).strip(),
+    }
+
+    matrix = raw_for("matrix")
+    matrix_configured = bool(
+        (matrix.get("homeserver") and matrix.get("access_token"))
+        or matrix.get("inbound_secret")
+    )
+    try:
+        sync_timeout = int(matrix.get("sync_timeout", 20))
+    except (TypeError, ValueError):
+        sync_timeout = 20
+    matrix_cfg = {
+        "name": "matrix",
+        "enabled": bool(matrix.get("enabled", matrix_configured)),
+        "homeserver": str(matrix.get("homeserver") or "").strip().rstrip("/"),
+        "access_token": str(matrix.get("access_token") or "").strip(),
+        "user_id": str(matrix.get("user_id") or "").strip(),
+        "allowed_room_ids": _as_list(matrix.get("allowed_room_ids")),
+        "allowed_user_ids": _as_list(matrix.get("allowed_user_ids")),
+        "default_room_id": str(matrix.get("default_room_id") or "").strip(),
+        "inbound_secret": str(matrix.get("inbound_secret") or "").strip(),
+        "poll": bool(matrix.get("poll", True)),
+        "sync_timeout": max(0, min(60, sync_timeout)),
+    }
+
     return {
         "telegram": telegram_cfg,
         "slack": slack_cfg,
         "discord": discord_cfg,
         "webhook": webhook_cfg,
+        "whatsapp": whatsapp_cfg,
+        "signal": signal_cfg,
+        "teams": teams_cfg,
+        "matrix": matrix_cfg,
     }
 
 
@@ -209,6 +334,13 @@ class GatewayHub:
         schedule_command: Optional[Callable[[str, str, str], str]] = None,
         transport: Optional[Callable[[str, Dict[str, Any], float], Dict[str, Any]]] = None,
         telegram_transport: Optional[Callable[[str, Dict[str, Any]], Dict[str, Any]]] = None,
+        request_transport: Optional[
+            Callable[
+                [str, str, Dict[str, str], Optional[Dict[str, Any]], float],
+                Dict[str, Any],
+            ]
+        ] = None,
+        audio_dir: str = "",
     ):
         self.config = config if isinstance(config, dict) else {}
         self.channels = parse_channels(self.config)
@@ -217,22 +349,38 @@ class GatewayHub:
         self._schedule_command = schedule_command
         self._transport = transport or _http_post_json
         self._telegram_transport = telegram_transport
+        self._request = request_transport or _http_request_json
+        self._audio_dir = (
+            Path(audio_dir)
+            if audio_dir
+            else Path(os.environ.get("GRID_WORKDIR") or os.getcwd())
+            / "refs"
+            / "gateway"
+            / "voice"
+        )
         self._conversation_versions: Dict[Tuple[str, str], int] = {}
         self._lock = threading.Lock()
         self._telegram_bot: Optional[TelegramBot] = None
         self._telegram_thread: Optional[threading.Thread] = None
+        self._matrix_thread: Optional[threading.Thread] = None
+        self._matrix_since: str = ""
+        self._matrix_lock = threading.Lock()
+        self._matrix_last_error = ""
         self._stop = threading.Event()
 
     def reload(self, config: Dict[str, Any]) -> None:
-        """Apply updated channel config; restarts Telegram polling if running."""
+        """Apply updated channel config; restarts polling loops if running."""
         was_running = bool(
             self._telegram_thread is not None and self._telegram_thread.is_alive()
         )
-        if was_running:
+        matrix_running = bool(
+            self._matrix_thread is not None and self._matrix_thread.is_alive()
+        )
+        if was_running or matrix_running:
             self.stop()
         self.config = config if isinstance(config, dict) else {}
         self.channels = parse_channels(self.config)
-        if was_running:
+        if was_running or matrix_running:
             self.start()
 
     # -- status / lifecycle ------------------------------------------------
@@ -280,6 +428,111 @@ class GatewayHub:
                     "allowed_channel_ids": len(cfg.get("allowed_channel_ids") or []),
                     "allowed_user_ids": len(cfg.get("allowed_user_ids") or []),
                 }
+            elif name == "whatsapp":
+                configured = bool(
+                    (cfg.get("access_token") and cfg.get("phone_number_id"))
+                    or cfg.get("inbound_secret")
+                    or cfg.get("verify_token")
+                )
+                can_send = bool(
+                    enabled
+                    and cfg.get("access_token")
+                    and cfg.get("phone_number_id")
+                )
+                can_receive = bool(
+                    enabled
+                    and cfg.get("allowed_user_ids")
+                    and (
+                        cfg.get("inbound_secret")
+                        or cfg.get("verify_token")
+                        or cfg.get("app_secret")
+                    )
+                )
+                details = {
+                    "access_token": bool(cfg.get("access_token")),
+                    "phone_number_id": bool(cfg.get("phone_number_id")),
+                    "verify_token": bool(cfg.get("verify_token")),
+                    "inbound_secret": bool(cfg.get("inbound_secret")),
+                    "app_secret": bool(cfg.get("app_secret")),
+                    "allowed_user_ids": len(cfg.get("allowed_user_ids") or []),
+                }
+            elif name == "signal":
+                configured = bool(
+                    cfg.get("number") or cfg.get("inbound_secret") or cfg.get("api_url")
+                )
+                can_send = bool(enabled and cfg.get("number") and cfg.get("api_url"))
+                can_receive = bool(
+                    enabled
+                    and cfg.get("inbound_secret")
+                    and cfg.get("allowed_user_ids")
+                )
+                details = {
+                    "api_url": bool(cfg.get("api_url")),
+                    "number": bool(cfg.get("number")),
+                    "api_token": bool(cfg.get("api_token")),
+                    "inbound_secret": bool(cfg.get("inbound_secret")),
+                    "allowed_user_ids": len(cfg.get("allowed_user_ids") or []),
+                }
+            elif name == "teams":
+                configured = bool(
+                    cfg.get("webhook_url")
+                    or cfg.get("inbound_secret")
+                    or cfg.get("verification_token")
+                )
+                can_send = bool(enabled and cfg.get("webhook_url"))
+                can_receive = bool(
+                    enabled
+                    and (cfg.get("inbound_secret") or cfg.get("verification_token"))
+                    and (
+                        cfg.get("allowed_user_ids")
+                        or cfg.get("allowed_conversation_ids")
+                    )
+                )
+                details = {
+                    "webhook": bool(cfg.get("webhook_url")),
+                    "inbound_secret": bool(cfg.get("inbound_secret")),
+                    "verification_token": bool(cfg.get("verification_token")),
+                    "allowed_user_ids": len(cfg.get("allowed_user_ids") or []),
+                    "allowed_conversation_ids": len(
+                        cfg.get("allowed_conversation_ids") or []
+                    ),
+                }
+            elif name == "matrix":
+                polling = bool(
+                    self._matrix_thread is not None
+                    and self._matrix_thread.is_alive()
+                )
+                configured = bool(
+                    (cfg.get("homeserver") and cfg.get("access_token"))
+                    or cfg.get("inbound_secret")
+                )
+                can_send = bool(
+                    enabled and cfg.get("homeserver") and cfg.get("access_token")
+                )
+                can_receive = bool(
+                    enabled
+                    and (
+                        (
+                            cfg.get("poll")
+                            and cfg.get("homeserver")
+                            and cfg.get("access_token")
+                            and cfg.get("allowed_room_ids")
+                        )
+                        or (
+                            cfg.get("inbound_secret")
+                            and cfg.get("allowed_room_ids")
+                        )
+                    )
+                )
+                details = {
+                    "homeserver": bool(cfg.get("homeserver")),
+                    "access_token": bool(cfg.get("access_token")),
+                    "user_id": bool(cfg.get("user_id")),
+                    "polling": polling,
+                    "inbound_secret": bool(cfg.get("inbound_secret")),
+                    "allowed_room_ids": len(cfg.get("allowed_room_ids") or []),
+                    "allowed_user_ids": len(cfg.get("allowed_user_ids") or []),
+                }
             else:
                 configured = bool(cfg.get("url") or cfg.get("inbound_secret"))
                 can_send = bool(enabled and cfg.get("url"))
@@ -306,6 +559,11 @@ class GatewayHub:
         }
 
     def start(self) -> None:
+        self._stop.clear()
+        self._start_telegram()
+        self._start_matrix()
+
+    def _start_telegram(self) -> None:
         telegram = self.channels.get("telegram") or {}
         if not telegram.get("enabled") or not telegram.get("token"):
             return
@@ -313,7 +571,6 @@ class GatewayHub:
             return
         if self._telegram_thread is not None and self._telegram_thread.is_alive():
             return
-        self._stop.clear()
         try:
             bot = TelegramBot(
                 str(telegram["token"]),
@@ -327,11 +584,34 @@ class GatewayHub:
         self._telegram_thread = threading.Thread(
             target=bot.run,
             args=(self._handle_telegram_message,),
-            kwargs={"poll_timeout": 30, "idle_sleep": 0.4},
+            kwargs={
+                "poll_timeout": 30,
+                "idle_sleep": 0.4,
+                "voice_handler": self._telegram_voice_text,
+            },
             name="grid-gateway-telegram",
             daemon=True,
         )
         self._telegram_thread.start()
+
+    def _start_matrix(self) -> None:
+        matrix = self.channels.get("matrix") or {}
+        if not (
+            matrix.get("enabled")
+            and matrix.get("homeserver")
+            and matrix.get("access_token")
+            and matrix.get("allowed_room_ids")
+            and matrix.get("poll")
+        ):
+            return
+        if self._matrix_thread is not None and self._matrix_thread.is_alive():
+            return
+        self._matrix_thread = threading.Thread(
+            target=self._matrix_loop,
+            name="grid-gateway-matrix",
+            daemon=True,
+        )
+        self._matrix_thread.start()
 
     def stop(self) -> None:
         self._stop.set()
@@ -346,6 +626,215 @@ class GatewayHub:
         if thread is not None and thread.is_alive():
             thread.join(timeout=3)
         self._telegram_thread = None
+        matrix_thread = self._matrix_thread
+        if matrix_thread is not None and matrix_thread.is_alive():
+            matrix_thread.join(timeout=3)
+        self._matrix_thread = None
+
+    # -- voice notes -------------------------------------------------------
+    @staticmethod
+    def _extract_voice_spec(payload: Dict[str, Any]) -> Optional[Dict[str, str]]:
+        """Return {path/url, kind} from common inbound voice-note shapes."""
+        payload = payload if isinstance(payload, dict) else {}
+        for key in ("audio_path", "voice_path", "file_path"):
+            value = str(payload.get(key) or "").strip()
+            if value:
+                return {"path": value, "url": "", "caption": str(payload.get("caption") or payload.get("text") or "").strip()}
+        for key in ("audio_url", "voice_url", "media_url"):
+            value = str(payload.get(key) or "").strip()
+            if value:
+                return {"path": "", "url": value, "caption": str(payload.get("caption") or payload.get("text") or "").strip()}
+        for key in ("voice", "audio", "attachment", "media"):
+            value = payload.get(key)
+            if isinstance(value, dict):
+                path = str(
+                    value.get("path")
+                    or value.get("file_path")
+                    or value.get("local_path")
+                    or ""
+                ).strip()
+                url = str(
+                    value.get("url")
+                    or value.get("link")
+                    or value.get("media_url")
+                    or ""
+                ).strip()
+                caption = str(
+                    value.get("caption")
+                    or payload.get("caption")
+                    or payload.get("text")
+                    or ""
+                ).strip()
+                if path or url:
+                    return {"path": path, "url": url, "caption": caption}
+        return None
+
+    def _download_audio(self, url: str) -> Path:
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme not in ("http", "https"):
+            raise GatewayError("voice note URL must be http(s)")
+        self._audio_dir.mkdir(parents=True, exist_ok=True)
+        suffix = Path(parsed.path).suffix.lower()
+        if suffix not in (".ogg", ".oga", ".opus", ".mp3", ".m4a", ".wav", ".aac", ".flac", ".mp4", ".webm"):
+            suffix = ".ogg"
+        name = hashlib.sha256(url.encode("utf-8")).hexdigest()[:16] + suffix
+        target = self._audio_dir / name
+        if target.is_file() and target.stat().st_size > 0:
+            return target
+        request = urllib.request.Request(
+            url, headers={"User-Agent": "GRID-Gateway"}
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                chunks = []
+                total = 0
+                while True:
+                    chunk = response.read(65536)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_VOICE_BYTES:
+                        raise GatewayError("voice note is too large")
+                    chunks.append(chunk)
+        except GatewayError:
+            raise
+        except Exception as exc:
+            raise GatewayError(
+                f"voice note download failed ({exc.__class__.__name__})"
+            ) from exc
+        target.write_bytes(b"".join(chunks))
+        return target
+
+    def _transcribe_voice_file(self, path: Path) -> str:
+        from grid_core.stt import SttError, transcribe_audio
+
+        try:
+            result = transcribe_audio(str(path), self.config)
+        except SttError as exc:
+            raise GatewayError(f"local speech-to-text unavailable: {exc}") from exc
+        except Exception as exc:
+            raise GatewayError(f"speech-to-text failed: {exc.__class__.__name__}") from exc
+        text = str((result or {}).get("text") or "").strip()
+        if not text:
+            raise GatewayError("no speech detected in the voice note")
+        return text
+
+    def _voice_text_for_payload(
+        self, payload: Dict[str, Any]
+    ) -> Tuple[str, Optional[Dict[str, str]]]:
+        spec = self._extract_voice_spec(payload)
+        if not spec:
+            return "", None
+        path = Path(spec["path"]).expanduser() if spec.get("path") else None
+        if path is not None and not path.is_file():
+            path = None
+        downloaded = ""
+        if path is None and spec.get("url"):
+            downloaded_path = self._download_audio(spec["url"])
+            path = downloaded_path
+            downloaded = str(downloaded_path)
+        if path is None:
+            raise GatewayError("voice note file was not found")
+        transcript = self._transcribe_voice_file(path)
+        caption = str(spec.get("caption") or "").strip()
+        text = f"{caption}\n[Voice note transcript]: {transcript}" if caption else f"[Voice note transcript]: {transcript}"
+        return text, {
+            "audio_path": str(path),
+            "downloaded": downloaded,
+            "transcript": transcript,
+        }
+
+    def _telegram_voice_text(self, voice: Dict[str, Any]) -> str:
+        file_id = str((voice or {}).get("file_id") or "").strip()
+        bot = self._telegram_bot
+        if not file_id or bot is None:
+            return "[Voice note received but could not be downloaded.]"
+        try:
+            path = bot.download_file(file_id, self._audio_dir)
+            transcript = self._transcribe_voice_file(path)
+            return f"[Voice note transcript]: {transcript}"
+        except Exception as exc:
+            return f"[Voice note received; transcription unavailable: {exc}]"
+
+    def poll_matrix_once(self, timeout: int = 0) -> int:
+        """One Matrix /sync pass (testable; uses the configured request transport)."""
+        cfg = self.channel_config("matrix")
+        if not cfg.get("homeserver") or not cfg.get("access_token"):
+            raise GatewayError("matrix is not configured")
+        homeserver = str(cfg["homeserver"]).rstrip("/")
+        params: Dict[str, str] = {"timeout": str(max(0, int(timeout)) * 1000)}
+        with self._matrix_lock:
+            since = self._matrix_since
+        if since:
+            params["since"] = since
+        url = f"{homeserver}/_matrix/client/v3/sync?{urllib.parse.urlencode(params)}"
+        headers = {"Authorization": f"Bearer {cfg.get('access_token')}"}
+        data = self._request(
+            "GET", url, headers, None, max(5.0, float(timeout) + 5.0)
+        )
+        if not isinstance(data, dict):
+            return 0
+        next_batch = str(data.get("next_batch") or "").strip()
+        if next_batch:
+            with self._matrix_lock:
+                self._matrix_since = next_batch
+        allowed_rooms = cfg.get("allowed_room_ids") or []
+        allowed_users = cfg.get("allowed_user_ids") or []
+        bot_user = str(cfg.get("user_id") or "")
+        rooms = ((data.get("rooms") or {}).get("join") or {})
+        handled = 0
+        if not isinstance(rooms, dict):
+            return 0
+        for room_id, room in rooms.items():
+            if allowed_rooms and room_id not in allowed_rooms:
+                continue
+            events = (((room or {}).get("timeline") or {}).get("events") or [])
+            for event in events:
+                if not isinstance(event, dict):
+                    continue
+                if event.get("type") != "m.room.message":
+                    continue
+                sender = str(event.get("sender") or "")
+                if bot_user and sender == bot_user:
+                    continue
+                if allowed_users and sender not in allowed_users:
+                    continue
+                content = event.get("content") if isinstance(event.get("content"), dict) else {}
+                msgtype = str(content.get("msgtype") or "")
+                text = str(content.get("body") or "").strip()
+                if not text:
+                    continue
+                if msgtype == "m.audio":
+                    path = content.get("url") or content.get("file_path") or ""
+                    if isinstance(path, str) and path.startswith(("http://", "https://")):
+                        try:
+                            text, _info = self._voice_text_for_payload(
+                                {"audio_url": path}
+                            )
+                        except GatewayError as exc:
+                            text = f"[Voice note received; transcription unavailable: {exc}]"
+                    else:
+                        text = f"[Voice note received: {text}]"
+                reply = self.handle_text("matrix", sender or room_id, text)
+                if reply:
+                    try:
+                        self.send("matrix", reply, recipient=room_id)
+                    except GatewayError as exc:
+                        self._matrix_last_error = str(exc)
+                handled += 1
+        return handled
+
+    def _matrix_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                cfg = self.channels.get("matrix") or {}
+                timeout = int(cfg.get("sync_timeout", 20))
+                handled = self.poll_matrix_once(timeout=timeout)
+                if handled == 0:
+                    self._stop.wait(0.5)
+            except Exception as exc:
+                self._matrix_last_error = str(exc)
+                self._stop.wait(3.0)
 
     def poll_telegram_once(self, timeout: int = 0) -> int:
         """Testable Telegram polling pass using the configured transport."""
@@ -359,7 +848,11 @@ class GatewayHub:
             transport=self._telegram_transport,
         )
         self._telegram_bot = bot
-        return bot.poll_once(self._handle_telegram_message, timeout=timeout)
+        return bot.poll_once(
+            self._handle_telegram_message,
+            timeout=timeout,
+            voice_handler=self._telegram_voice_text,
+        )
 
     # -- sending -----------------------------------------------------------
     def _telegram_allowed(self, chat_id: Any) -> bool:
@@ -427,6 +920,115 @@ class GatewayHub:
                 "recipient": target or str(cfg.get("default_channel_id") or ""),
                 "messages": len(parts),
             }
+        if name == "whatsapp":
+            token = str(cfg.get("access_token") or "")
+            phone_id = str(cfg.get("phone_number_id") or "")
+            if not token or not phone_id:
+                raise GatewayError("whatsapp access_token and phone_number_id are required")
+            recipient = target or str(cfg.get("default_recipient") or "")
+            allowed = {str(item) for item in (cfg.get("allowed_user_ids") or [])}
+            if not recipient:
+                raise GatewayError("whatsapp recipient phone number is required")
+            if allowed and recipient not in allowed:
+                raise GatewayError("whatsapp recipient is not in allowed_user_ids")
+            api_base = str(cfg.get("api_base") or "https://graph.facebook.com/v21.0").rstrip("/")
+            url = f"{api_base}/{phone_id}/messages"
+            headers = {"Authorization": f"Bearer {token}"}
+            for part in parts:
+                self._request(
+                    "POST",
+                    url,
+                    headers,
+                    {
+                        "messaging_product": "whatsapp",
+                        "recipient_type": "individual",
+                        "to": recipient,
+                        "type": "text",
+                        "text": {"preview_url": False, "body": part},
+                    },
+                    20.0,
+                )
+            return {"ok": True, "channel": name, "recipient": recipient, "messages": len(parts)}
+        if name == "signal":
+            api_url = str(cfg.get("api_url") or "").rstrip("/")
+            number = str(cfg.get("number") or "")
+            if not api_url or not number:
+                raise GatewayError("signal api_url and number are required")
+            recipient = target or str(cfg.get("default_recipient") or "")
+            allowed = {str(item) for item in (cfg.get("allowed_user_ids") or [])}
+            if not recipient:
+                raise GatewayError("signal recipient number is required")
+            if allowed and recipient not in allowed:
+                raise GatewayError("signal recipient is not in allowed_user_ids")
+            headers = {}
+            if cfg.get("api_token"):
+                headers["Authorization"] = f"Bearer {cfg.get('api_token')}"
+            for part in parts:
+                self._request(
+                    "POST",
+                    f"{api_url}/v2/send",
+                    headers,
+                    {"message": part, "number": number, "recipients": [recipient]},
+                    20.0,
+                )
+            return {"ok": True, "channel": name, "recipient": recipient, "messages": len(parts)}
+        if name == "teams":
+            url = str(cfg.get("webhook_url") or "")
+            if not url:
+                raise GatewayError("teams webhook_url is not configured")
+            recipient = target or str(cfg.get("default_conversation_id") or "")
+            for part in parts:
+                self._transport(
+                    url,
+                    {
+                        "type": "message",
+                        "attachments": [
+                            {
+                                "contentType": "application/vnd.microsoft.card.adaptive",
+                                "content": {
+                                    "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                                    "type": "AdaptiveCard",
+                                    "version": "1.4",
+                                    "body": [
+                                        {
+                                            "type": "TextBlock",
+                                            "text": part,
+                                            "wrap": True,
+                                        }
+                                    ],
+                                },
+                            }
+                        ],
+                    },
+                    15.0,
+                )
+            return {"ok": True, "channel": name, "recipient": recipient, "messages": len(parts)}
+        if name == "matrix":
+            homeserver = str(cfg.get("homeserver") or "").rstrip("/")
+            token = str(cfg.get("access_token") or "")
+            if not homeserver or not token:
+                raise GatewayError("matrix homeserver and access_token are required")
+            room_id = target or str(cfg.get("default_room_id") or "")
+            if not room_id:
+                raise GatewayError("matrix room id is required")
+            allowed_rooms = {str(item) for item in (cfg.get("allowed_room_ids") or [])}
+            if allowed_rooms and room_id not in allowed_rooms:
+                raise GatewayError("matrix room is not in allowed_room_ids")
+            headers = {"Authorization": f"Bearer {token}"}
+            for part in parts:
+                txn = uuid.uuid4().hex
+                url = (
+                    f"{homeserver}/_matrix/client/v3/rooms/"
+                    f"{urllib.parse.quote(room_id, safe='')}/send/m.room.message/{txn}"
+                )
+                self._request(
+                    "PUT",
+                    url,
+                    headers,
+                    {"msgtype": "m.text", "body": part},
+                    20.0,
+                )
+            return {"ok": True, "channel": name, "recipient": room_id, "messages": len(parts)}
         url = str(cfg.get("url") or "")
         if not url:
             raise GatewayError("webhook url is not configured")
@@ -538,6 +1140,67 @@ class GatewayHub:
             return False, "gateway callback authentication failed", 403
         return True, "", 200
 
+    def verify_inbound(
+        self, channel: str, query: Optional[Dict[str, str]] = None
+    ) -> Tuple[int, str]:
+        """Handle webhook GET verification challenges (e.g. WhatsApp hub)."""
+        name = str(channel or "").strip().lower()
+        try:
+            cfg = self.channel_config(name)
+        except GatewayError as exc:
+            return 404, str(exc)
+        query = {str(k): str(v) for k, v in (query or {}).items()}
+        if name == "whatsapp":
+            mode = query.get("hub.mode") or query.get("hub_mode") or ""
+            token = query.get("hub.verify_token") or query.get("hub_verify_token") or ""
+            challenge = query.get("hub.challenge") or query.get("hub_challenge") or ""
+            expected = str(cfg.get("verify_token") or "")
+            if (
+                cfg.get("enabled")
+                and expected
+                and mode == "subscribe"
+                and hmac.compare_digest(expected, token)
+            ):
+                return 200, challenge
+            return 403, "webhook verification failed"
+        return 400, "webhook verification is only supported for whatsapp"
+
+    def _inbound_text_or_voice(
+        self, payload: Dict[str, Any], text: str
+    ) -> Tuple[str, Optional[Dict[str, str]]]:
+        if text:
+            return text, None
+        text, voice = self._voice_text_for_payload(payload)
+        return text, voice
+
+    def _deliver_inbound_reply(
+        self,
+        channel: str,
+        cfg: Dict[str, Any],
+        reply: str,
+        recipient: str,
+    ) -> Tuple[bool, str]:
+        can_send = bool(
+            cfg.get("enabled")
+            and (
+                (channel == "whatsapp" and cfg.get("access_token") and cfg.get("phone_number_id"))
+                or (channel == "signal" and cfg.get("number") and cfg.get("api_url"))
+                or (channel == "teams" and cfg.get("webhook_url"))
+                or (
+                    channel == "matrix"
+                    and cfg.get("homeserver")
+                    and cfg.get("access_token")
+                )
+            )
+        )
+        if not reply or not can_send or not recipient:
+            return False, ""
+        try:
+            self.send(channel, reply, recipient=recipient)
+            return True, ""
+        except GatewayError as exc:
+            return False, str(exc)
+
     def process_inbound(
         self,
         channel: str,
@@ -554,7 +1217,7 @@ class GatewayHub:
             cfg = self.channel_config(name)
         except GatewayError as exc:
             return 404, {"ok": False, "error": str(exc)}
-        if name not in ("slack", "discord", "webhook"):
+        if name not in ("slack", "discord", "webhook", "whatsapp", "signal", "teams", "matrix"):
             return 404, {"ok": False, "error": "unsupported inbound channel"}
         payload = payload if isinstance(payload, dict) else {}
         ok, error, status = self._authorize_inbound(name, cfg, payload, headers)
@@ -589,6 +1252,12 @@ class GatewayHub:
                 return 403, {"ok": False, "error": "slack allowlists are empty"}
             text = re.sub(r"<@[^>]+>", " ", str(event.get("text") or ""))
             text = " ".join(text.split())
+            voice = None
+            if not text:
+                try:
+                    text, voice = self._inbound_text_or_voice(payload, "")
+                except GatewayError as exc:
+                    return 415, {"ok": False, "error": str(exc)}
             if not text:
                 return 200, {"ok": True, "ignored": True}
             reply = self.handle_text(name, sender or channel_id, text)
@@ -601,9 +1270,13 @@ class GatewayHub:
                     return 502, {
                         "ok": True,
                         "reply": reply,
+                        "delivered": False,
                         "delivery_error": str(exc),
                     }
-            return 200, {"ok": True, "reply": reply, "delivered": delivered}
+            result = {"ok": True, "reply": reply, "delivered": delivered}
+            if voice:
+                result["voice"] = voice
+            return 200, result
 
         if name == "discord":
             sender = str(
@@ -630,6 +1303,12 @@ class GatewayHub:
                 }
             if not allowed_users and not allowed_channels:
                 return 403, {"ok": False, "error": "discord allowlists are empty"}
+            voice = None
+            if not text:
+                try:
+                    text, voice = self._inbound_text_or_voice(payload, "")
+                except GatewayError as exc:
+                    return 415, {"ok": False, "error": str(exc)}
             if not text:
                 return 400, {"ok": False, "error": "text is required"}
             reply = self.handle_text(name, sender or channel_id, text)
@@ -642,9 +1321,200 @@ class GatewayHub:
                     return 502, {
                         "ok": True,
                         "reply": reply,
+                        "delivered": False,
                         "delivery_error": str(exc),
                     }
-            return 200, {"ok": True, "reply": reply, "delivered": delivered}
+            result = {"ok": True, "reply": reply, "delivered": delivered}
+            if voice:
+                result["voice"] = voice
+            return 200, result
+
+        if name == "whatsapp":
+            msg: Dict[str, Any] = {}
+            entries = payload.get("entry")
+            if isinstance(entries, list) and entries and isinstance(entries[0], dict):
+                changes = entries[0].get("changes")
+                if isinstance(changes, list) and changes and isinstance(changes[0], dict):
+                    value = changes[0].get("value")
+                    if isinstance(value, dict):
+                        messages = value.get("messages")
+                        if isinstance(messages, list) and messages and isinstance(messages[0], dict):
+                            msg = messages[0]
+            sender = str(
+                msg.get("from")
+                or payload.get("sender")
+                or payload.get("user_id")
+                or payload.get("from")
+                or ""
+            ).strip()
+            allowed_users = cfg.get("allowed_user_ids") or []
+            if not allowed_users:
+                return 403, {"ok": False, "error": "whatsapp allowed_user_ids are empty"}
+            if sender not in allowed_users:
+                return 403, {"ok": False, "error": "sender is not in whatsapp allowed_user_ids"}
+            text_value = msg.get("text")
+            if isinstance(text_value, dict):
+                text_value = text_value.get("body")
+            text = str(
+                text_value
+                or payload.get("text")
+                or payload.get("body")
+                or payload.get("message")
+                or ""
+            ).strip()
+            voice_payload = dict(payload)
+            if isinstance(msg.get("audio"), dict):
+                voice_payload["audio"] = msg["audio"]
+            elif isinstance(msg.get("voice"), dict):
+                voice_payload["voice"] = msg["voice"]
+            try:
+                text, voice = self._inbound_text_or_voice(voice_payload, text)
+            except GatewayError as exc:
+                return 415, {"ok": False, "error": str(exc)}
+            if not text:
+                return 400, {"ok": False, "error": "text is required"}
+            reply = self.handle_text(name, sender, text)
+            delivered, delivery_error = self._deliver_inbound_reply(
+                name, cfg, reply, sender
+            )
+            result = {"ok": True, "reply": reply, "delivered": delivered}
+            if delivery_error:
+                result["delivery_error"] = delivery_error
+            if voice:
+                result["voice"] = voice
+            return (200 if delivered or not delivery_error else 502), result
+
+        if name == "signal":
+            envelope = payload.get("envelope") if isinstance(payload.get("envelope"), dict) else {}
+            data_message = (
+                envelope.get("dataMessage")
+                if isinstance(envelope.get("dataMessage"), dict)
+                else {}
+            )
+            sender = str(
+                payload.get("sender")
+                or payload.get("user_id")
+                or payload.get("from")
+                or envelope.get("source")
+                or envelope.get("sourceNumber")
+                or ""
+            ).strip()
+            text = str(
+                payload.get("text")
+                or payload.get("message")
+                or data_message.get("message")
+                or ""
+            ).strip()
+            allowed_users = cfg.get("allowed_user_ids") or []
+            if not allowed_users:
+                return 403, {"ok": False, "error": "signal allowed_user_ids are empty"}
+            if sender not in allowed_users:
+                return 403, {"ok": False, "error": "sender is not in signal allowed_user_ids"}
+            voice_payload = dict(payload)
+            if isinstance(data_message.get("attachments"), list) and data_message["attachments"]:
+                first = data_message["attachments"][0]
+                if isinstance(first, dict):
+                    voice_payload["audio"] = first
+            try:
+                text, voice = self._inbound_text_or_voice(voice_payload, text)
+            except GatewayError as exc:
+                return 415, {"ok": False, "error": str(exc)}
+            if not text:
+                return 400, {"ok": False, "error": "text is required"}
+            reply = self.handle_text(name, sender, text)
+            delivered, delivery_error = self._deliver_inbound_reply(
+                name, cfg, reply, sender
+            )
+            result = {"ok": True, "reply": reply, "delivered": delivered}
+            if delivery_error:
+                result["delivery_error"] = delivery_error
+            if voice:
+                result["voice"] = voice
+            return (200 if delivered or not delivery_error else 502), result
+
+        if name == "teams":
+            from_value = payload.get("from")
+            sender = str(
+                payload.get("user_id")
+                or payload.get("sender")
+                or (
+                    from_value.get("id") or from_value.get("user_id")
+                    if isinstance(from_value, dict)
+                    else from_value
+                )
+                or ""
+            ).strip()
+            conversation_value = payload.get("conversation")
+            conversation_id = str(
+                payload.get("conversation_id")
+                or payload.get("channel_id")
+                or (
+                    conversation_value.get("id")
+                    if isinstance(conversation_value, dict)
+                    else conversation_value
+                )
+                or ""
+            ).strip()
+            allowed_users = cfg.get("allowed_user_ids") or []
+            allowed_conversations = cfg.get("allowed_conversation_ids") or []
+            if not allowed_users and not allowed_conversations:
+                return 403, {"ok": False, "error": "teams allowlists are empty"}
+            if allowed_users and sender not in allowed_users:
+                return 403, {"ok": False, "error": "sender is not in teams allowed_user_ids"}
+            if allowed_conversations and conversation_id not in allowed_conversations:
+                return 403, {
+                    "ok": False,
+                    "error": "conversation is not in teams allowed_conversation_ids",
+                }
+            text = str(payload.get("text") or payload.get("message") or "").strip()
+            try:
+                text, voice = self._inbound_text_or_voice(payload, text)
+            except GatewayError as exc:
+                return 415, {"ok": False, "error": str(exc)}
+            if not text:
+                return 400, {"ok": False, "error": "text is required"}
+            reply = self.handle_text(name, sender or conversation_id, text)
+            delivered, delivery_error = self._deliver_inbound_reply(
+                name, cfg, reply, conversation_id
+            )
+            result = {"ok": True, "reply": reply, "delivered": delivered}
+            if delivery_error:
+                result["delivery_error"] = delivery_error
+            if voice:
+                result["voice"] = voice
+            return (200 if delivered or not delivery_error else 502), result
+
+        if name == "matrix":
+            sender = str(payload.get("sender") or payload.get("user_id") or "").strip()
+            room_id = str(payload.get("room_id") or payload.get("room") or "").strip()
+            content = payload.get("content") if isinstance(payload.get("content"), dict) else {}
+            text = str(payload.get("text") or content.get("body") or "").strip()
+            allowed_rooms = cfg.get("allowed_room_ids") or []
+            allowed_users = cfg.get("allowed_user_ids") or []
+            if not allowed_rooms and not allowed_users:
+                return 403, {"ok": False, "error": "matrix allowlists are empty"}
+            if allowed_rooms and room_id not in allowed_rooms:
+                return 403, {"ok": False, "error": "room is not in matrix allowed_room_ids"}
+            if allowed_users and sender not in allowed_users:
+                return 403, {"ok": False, "error": "sender is not in matrix allowed_user_ids"}
+            if str(content.get("msgtype") or "") == "m.audio" and isinstance(content.get("url"), str):
+                payload = {**payload, "audio_url": content["url"]}
+            try:
+                text, voice = self._inbound_text_or_voice(payload, text)
+            except GatewayError as exc:
+                return 415, {"ok": False, "error": str(exc)}
+            if not text:
+                return 400, {"ok": False, "error": "text is required"}
+            reply = self.handle_text(name, sender or room_id, text)
+            delivered, delivery_error = self._deliver_inbound_reply(
+                name, cfg, reply, room_id
+            )
+            result = {"ok": True, "reply": reply, "delivered": delivered}
+            if delivery_error:
+                result["delivery_error"] = delivery_error
+            if voice:
+                result["voice"] = voice
+            return (200 if delivered or not delivery_error else 502), result
 
         # Generic webhook inbound: local integrations / bridges.
         sender = str(
@@ -657,10 +1527,17 @@ class GatewayHub:
                 "ok": False,
                 "error": "sender is not in webhook allowed_user_ids",
             }
+        try:
+            text, voice = self._inbound_text_or_voice(payload, text)
+        except GatewayError as exc:
+            return 415, {"ok": False, "error": str(exc)}
         if not text:
             return 400, {"ok": False, "error": "text is required"}
         reply = self.handle_text(name, sender, text)
-        return 200, {"ok": True, "reply": reply}
+        result = {"ok": True, "reply": reply}
+        if voice:
+            result["voice"] = voice
+        return 200, result
 
     def conversation_id(self, channel: str, sender_id: str) -> str:
         return self._conversation_key(str(channel or ""), str(sender_id or "unknown"))

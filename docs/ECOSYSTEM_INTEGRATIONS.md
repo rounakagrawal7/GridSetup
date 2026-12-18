@@ -14,10 +14,12 @@ repository and installer.
 
 ## Tools
 
-Tool registry count: **89** (86 built-in + 3 new: `video`, `last30days`,
-`cli_harness`), reachable conversationally, from the Tools tab/dock, and from
-slash commands `/video`, `/last30days`, `/cli_harness` in the classic CLI, TUI
-host, Desktop, Android and Web Command Deck.
+Tool registry count: **92** (86 built-in + 6: `video`, `last30days`,
+`cli_harness`, `machines`, `catalog`, `ops`), reachable conversationally, from
+the Tools tab/dock, and from slash commands in the classic CLI, TUI host,
+Desktop, Android and Web Command Deck. See
+[RESILIENCE_AND_OPS.md](RESILIENCE_AND_OPS.md) for `machines`, `catalog` and
+`ops` plus channel/automation resilience details.
 
 ### `video`
 

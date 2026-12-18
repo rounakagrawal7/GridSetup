@@ -414,6 +414,12 @@ def apply_package(
         shutil.copytree(package_root, dest)
         if hasattr(tools, "skilldocs") and tools.skilldocs is not None:
             tools.skilldocs.discover()
+        try:
+            from grid_core.skill_usage import record_skill_usage
+
+            record_skill_usage(name, "dna_applied")
+        except Exception:
+            pass
     except Exception:
         if created_tool and tools is not None and getattr(tools, "skills", None):
             try:

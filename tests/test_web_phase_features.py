@@ -656,7 +656,12 @@ class WebPhaseFeatureTests(unittest.TestCase):
             timeout=8.0,
             message="schedule run should show the reply",
         )
-        self.assertTrue(any(p["text"] == "echo: Morning brief" for _u, p in sent))
+        self.assertTrue(
+            any(
+                p["text"].endswith("echo: Morning brief") and "Morning brief" in p["text"]
+                for _u, p in sent
+            )
+        )
         page.locator(".schedule-row").first.locator(".schedule-remove-btn").click()
         page.wait_for_selector(".schedule-row", state="detached", timeout=5000)
         self.assertEqual(self.errors, [])

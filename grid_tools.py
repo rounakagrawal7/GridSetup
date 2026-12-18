@@ -38,9 +38,12 @@ from grid_docs import document_read as document_read_tool
 from grid_flight import flight_search, flight_tracker
 from grid_game import game_main as game_tool
 from grid_google import google_calendar
+from grid_machines import machines_main
 from grid_micro import micro_main
 from grid_optional import nuclei_scan, pio_build, sherlock_scan
+from grid_ops import ops_main
 from grid_osint import OSINT
+from grid_plugin_catalog import catalog_main
 from grid_radio import radio_main
 from grid_research30 import research30_main
 from grid_satellite import satellite_main
@@ -329,7 +332,8 @@ class Tools:
 
     @staticmethod
     def _run_command(command: str) -> str:
-        policy = sandbox_policy(load_config())
+        config = load_config()
+        policy = sandbox_policy(config)
         if policy.get("mode") in ("docker", "auto"):
             return run_sandboxed(
                 command,
@@ -337,6 +341,7 @@ class Tools:
                 policy,
                 timeout=30,
                 cancel_token=Tools.cancel_token,
+                config=config,
             )
         if os.name == 'nt':
             cmd = command.strip().lower()
@@ -3440,13 +3445,31 @@ Comment Data:
     def _skill_load(name: str) -> str:
         if not Tools.skilldocs:
             return "SKILL.md skills are not initialized."
-        return Tools.skilldocs.load_text(name)
+        text = Tools.skilldocs.load_text(name)
+        if text.startswith("Skill: "):
+            try:
+                from grid_core.skill_usage import record_skill_usage
+
+                record_skill_usage(str(name or "").strip(), "load")
+            except Exception:
+                pass
+        return text
 
     @staticmethod
     def _skill_read(spec: str) -> str:
         if not Tools.skilldocs:
             return "SKILL.md skills are not initialized."
-        return Tools.skilldocs.read_text(spec)
+        text = Tools.skilldocs.read_text(spec)
+        if "/" in str(spec or "") and not text.startswith(
+            ("Skill '", "Usage:", "Error:", "Could not")
+        ):
+            try:
+                from grid_core.skill_usage import record_skill_usage
+
+                record_skill_usage(str(spec).split("/", 1)[0].strip(), "read")
+            except Exception:
+                pass
+        return text
 
     @staticmethod
     def _mcp_servers(_unused: str = "") -> str:
@@ -3966,6 +3989,9 @@ def register_tools() -> None:
     Tools._reg("youtube_transcript", Tools._youtube_transcript, "Fetch transcript from a YouTube video, clean it, and analyze it with the LLM for summary and insights. Accepts any YouTube URL (youtube.com, youtu.be).", "YouTube video URL")
     Tools._reg("last30days",        research30_main,         "Research what people said about a topic in the last 30 days across Reddit, X, YouTube, TikTok, Hacker News, Polymarket, GitHub, arXiv, news and more (network required; bundled MIT engine; optional API keys via env). Commands: <topic> [flags], diagnose, help.", "'AI video tools --quick' or 'nvidia earnings reaction --emit json' or 'diagnose' or 'help'")
     Tools._reg("cli_harness",       cli_harness_main,        "CLI-Anything harness catalog and runner: find, inspect, install (user-approved) and run CLI harnesses for desktop apps (GIMP, Blender, Inkscape, LibreOffice, Audacity, OBS, ...) and public CLIs. Commands: list, search, categories, info, installed, install, run, help.", "'list' or 'search image' or 'info gimp' or 'installed' or 'run gimp --json project list' or 'help'")
+    Tools._reg("machines",          machines_main,           "Run commands on named remote machines / sandbox profiles declared in security.machines (SSH via local OpenSSH client, or Docker profiles). Commands: list, info, doctor, run <name> | <command>, sandbox, help. Approval required; arbitrary hosts are rejected.", "'list' or 'doctor' or 'info home-server' or 'run home-server | ls -la' or 'sandbox'")
+    Tools._reg("catalog",           catalog_main,            "License-vetted plugin/skill catalog browser and pinned importer. Commands: list [query], info <id>, installed, import <id>, help. Imports only permissive (MIT/Apache/CC-BY) pinned skills into gitignored skill_library/external/; never executes scripts; reference-only (AGPL/ELv2/unlicensed) entries are listed but refused for import.", "'list security' or 'info superpowers-using-git-worktrees' or 'installed' or 'import superpowers-using-git-worktrees' or 'help'")
+    Tools._reg("ops",               ops_main,                "GRID operations & hygiene: security/config audit, storage retention, redacted diagnostics bundle. Commands: audit [--fix], storage, prune, diagnostics [output_path], help. Approval required for changes.", "'audit' or 'audit --fix' or 'storage' or 'prune' or 'diagnostics' or 'help'")
     Tools._reg("save_skill",         Tools._save_skill,       "Create a new reusable skill from Python code. Input format: name: <name>\\ndescription: <desc>\\ninput_desc: <input_desc>\\ncode: <Python code with def run(input):>. The code must have a `def run(input: str) -> str:` function. Optionally add `schema: <JSON>` for typed parameters.", "'name: my_skill\\ndescription: ...\\ninput_desc: ...\\ncode: ...'")
     Tools._reg("delete_skill",       Tools._delete_skill,     "Delete a skill by name. Input: the skill name to remove.", "skill_name")
     Tools._reg("list_skills",        Tools._list_skills,      "List all user-created skills with status.", "(ignored)")

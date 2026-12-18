@@ -2027,6 +2027,7 @@ SLASH_COMMANDS = {
     "/apikey": "Configure API keys",
     "/back": "Return to main menu",
     "/clear": "Clear conversation history",
+    "/catalog": "License-vetted plugin/skill catalog and importer",
     "/cli_harness": "CLI-Anything app harness catalog and runner",
     "/comms": "Communication channels (Telegram, etc.)",
     "/ctf": "Local CTF sandbox",
@@ -2038,6 +2039,7 @@ SLASH_COMMANDS = {
     "/help": "Show this help (also /?)",
     "/jobs": "Manage dynamic skills",
     "/last30days": "Recent social/web research (last 30 days)",
+    "/machines": "Remote execution on named SSH/Docker machines",
     "/life": "Start autopilot (Esc twice returns to manual)",
     "/security": "Security preset and network rules",
     "/subagents": "Isolated subagents: status, roles, history, run",
@@ -2046,6 +2048,7 @@ SLASH_COMMANDS = {
     "/memory": "View, recall or clear layered memory",
     "/menu": "Return to main menu",
     "/model": "Switch LLM model (`/model <name>` or picker)",
+    "/ops": "Ops hygiene: audit --fix, storage, prune, diagnostics",
     "/pb": "PocketBase: start/stop/install/sync",
     "/persona": "Set/view/clear your GRID identity",
     "/plan": "Toggle planner mode (step-by-step)",
@@ -2058,11 +2061,14 @@ SLASH_COMMANDS = {
 }
 
 SLASH_SUBCOMMANDS = {
+    "/catalog": ["list", "info", "installed", "import", "help"],
     "/cli_harness": [
         "list", "search", "categories", "info", "installed", "install", "run", "help",
     ],
     "/ctf": ["start", "status", "hint", "submit", "score", "list", "reset"],
     "/last30days": ["diagnose", "help"],
+    "/machines": ["list", "info", "doctor", "run", "sandbox", "help"],
+    "/ops": ["audit", "storage", "prune", "diagnostics", "help"],
     "/video": [
         "list", "doctor", "contract", "mcp", "probe", "cut", "fit", "join",
         "caption", "loudness", "silence", "audio", "export", "check", "verify",
@@ -2072,7 +2078,7 @@ SLASH_SUBCOMMANDS = {
     "/game": ["world", "minigrid"],
     "/gcal": ["setup", "calendars", "events", "create", "search"],
     "/gsheet": ["list", "read", "new", "stats", "plot"],
-    "/jobs": ["list", "new", "show", "edit", "toggle", "delete"],
+    "/jobs": ["list", "new", "show", "edit", "toggle", "delete", "usage", "suggest"],
     "/life": [
         "status", "show", "help", "log", "goals", "goal",
         "commitments", "commitment", "pause", "resume", "identity",
@@ -2083,8 +2089,11 @@ SLASH_SUBCOMMANDS = {
         "forget-item", "edit", "tombstones", "build-profile",
         "clear-profile", "clear",
     ],
-    "/security": ["status", "safe", "trusted_local", "allow", "deny", "remove"],
-    "/subagents": ["status", "roles", "history", "run"],
+    "/security": [
+        "status", "safe", "trusted_local", "doctor", "storage", "prune",
+        "diagnostics", "allow", "deny", "remove",
+    ],
+    "/subagents": ["status", "roles", "history", "run", "start", "jobs", "steer", "cancel", "resume"],
     "/browser": [
         "status", "install", "open", "newtab", "tabs", "tab", "closetab",
         "close", "back", "forward", "reload", "info", "text", "html",
@@ -3625,7 +3634,7 @@ def main(argv=None):
                         console.print()
                         continue
 
-                    if cmd in ("/security", "/security show") or cmd.startswith("/security "):
+                    if cmd == "/security" or cmd.startswith("/security "):
                         from grid_core.security import apply_preset, security_status
 
                         parts = cmd.split(maxsplit=1)
@@ -3635,6 +3644,32 @@ def main(argv=None):
                         arg = sub_parts[1].strip() if len(sub_parts) > 1 else ""
                         cfg = load_config()
                         security = dict(cfg.get("security") or {})
+                        if action in ("doctor", "audit", "storage", "retention", "prune", "diagnostics"):
+                            from grid_ops import ops_main
+
+                            mapping = {
+                                "doctor": "audit",
+                                "audit": "audit",
+                                "storage": "storage",
+                                "retention": "storage",
+                                "prune": "prune",
+                                "diagnostics": "diagnostics",
+                            }
+                            ops_rest = arg
+                            if mapping[action] == "audit" and "--fix" in sub.split()[1:]:
+                                ops_rest = "--fix"
+                            elif mapping[action] == "diagnostics":
+                                ops_rest = arg
+                            else:
+                                ops_rest = ""
+                            console.print(
+                                Text(
+                                    "  " + ops_main(f"{mapping[action]} {ops_rest}".strip()),
+                                    style=M,
+                                )
+                            )
+                            console.print()
+                            continue
                         if action in ("safe", "trusted_local"):
                             security = apply_preset(security, action)
                             save_config({"security": security})
@@ -3940,6 +3975,33 @@ def main(argv=None):
                         console.print()
                         continue
 
+                    if cmd == "/ops" or cmd.startswith("/ops "):
+                        parts = cmd.split(maxsplit=1)
+                        sub = parts[1].strip() if len(parts) > 1 else "help"
+                        from grid_ops import ops_main
+
+                        console.print(Text("  " + ops_main(sub), style=M))
+                        console.print()
+                        continue
+
+                    if cmd == "/machines" or cmd.startswith("/machines "):
+                        parts = cmd.split(maxsplit=1)
+                        sub = parts[1].strip() if len(parts) > 1 else "list"
+                        from grid_machines import machines_main
+
+                        console.print(Text("  " + machines_main(sub), style=M))
+                        console.print()
+                        continue
+
+                    if cmd == "/catalog" or cmd.startswith("/catalog "):
+                        parts = cmd.split(maxsplit=1)
+                        sub = parts[1].strip() if len(parts) > 1 else "list"
+                        from grid_plugin_catalog import catalog_main
+
+                        console.print(Text("  " + catalog_main(sub), style=M))
+                        console.print()
+                        continue
+
                     if cmd == "/jobs" or cmd.startswith("/jobs "):
                         parts = cmd.split(maxsplit=1)
                         sub = parts[1].strip() if len(parts) > 1 else ""
@@ -4027,6 +4089,18 @@ def main(argv=None):
                             name = sub.split(maxsplit=1)[1].strip().lower().replace(" ", "_")
                             result = mgr.toggle(name)
                             console.print(f"  [{M}]{result}[/]\n")
+                            continue
+                        if sub in ("usage", "stats"):
+                            from grid_core.skill_usage import usage_report_text
+
+                            console.print(Text("  " + usage_report_text(), style=M))
+                            console.print()
+                            continue
+                        if sub in ("suggest", "suggestions"):
+                            from grid_core.skill_usage import suggestions_text
+
+                            console.print(Text("  " + suggestions_text(), style=M))
+                            console.print()
                             continue
                         if sub.startswith("show "):
                             name = sub.split(maxsplit=1)[1].strip().lower().replace(" ", "_")

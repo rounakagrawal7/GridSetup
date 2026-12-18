@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import threading
 import time
+import uuid
+from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
 try:
@@ -102,10 +104,31 @@ class TelegramBot:
             self._offset = max(self._offset, int(update.get("update_id", 0)) + 1)
         return updates
 
+    def download_file(self, file_id: str, dest_dir: str | Path) -> Path:
+        """Download a Telegram file (e.g. a voice note) into dest_dir."""
+        info = self._call("getFile", file_id=str(file_id))
+        result = info.get("result") or {}
+        file_path = str(result.get("file_path") or "").strip()
+        if not file_path:
+            raise TelegramError("Telegram did not return a file path")
+        if _requests is None:
+            raise TelegramError("requests package is required for Telegram")
+        url = f"{self.api_base}/file/bot{self.token}/{file_path}"
+        response = _requests.get(url, timeout=40)
+        if getattr(response, "status_code", 200) >= 400:
+            raise TelegramError("Telegram file download failed")
+        suffix = Path(file_path).suffix.lower() or ".ogg"
+        target_dir = Path(dest_dir)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / f"tg-{uuid.uuid4().hex[:12]}{suffix}"
+        target.write_bytes(response.content)
+        return target
+
     def poll_once(
         self,
         handler: Callable[[str], str],
         timeout: int = 30,
+        voice_handler: Optional[Callable[[Dict[str, Any]], str]] = None,
     ) -> int:
         updates = self.get_updates(timeout=timeout)
         handled = 0
@@ -114,6 +137,12 @@ class TelegramBot:
             chat = message.get("chat") or {}
             chat_id = chat.get("id")
             text = str(message.get("text") or "").strip()
+            voice = message.get("voice") or message.get("audio")
+            if not text and isinstance(voice, dict) and callable(voice_handler):
+                try:
+                    text = str(voice_handler(voice) or "").strip()
+                except Exception as exc:
+                    text = f"[Voice note transcription failed: {exc}]"
             if chat_id is None or not text:
                 continue
             if not self.allowed(chat_id):
@@ -145,10 +174,15 @@ class TelegramBot:
         handler: Callable[[str], str],
         poll_timeout: int = 30,
         idle_sleep: float = 0.2,
+        voice_handler: Optional[Callable[[Dict[str, Any]], str]] = None,
     ) -> None:
         while not self._stop.is_set():
             try:
-                handled = self.poll_once(handler, timeout=poll_timeout)
+                handled = self.poll_once(
+                    handler,
+                    timeout=poll_timeout,
+                    voice_handler=voice_handler,
+                )
                 if not handled:
                     time.sleep(idle_sleep)
             except TelegramError:
@@ -160,6 +194,7 @@ class TelegramBot:
         self,
         handler: Callable[[str], str],
         poll_timeout: int = 30,
+        voice_handler: Optional[Callable[[Dict[str, Any]], str]] = None,
     ) -> None:
         if self._thread is not None and self._thread.is_alive():
             return
@@ -167,6 +202,7 @@ class TelegramBot:
         self._thread = threading.Thread(
             target=self.run,
             args=(handler, poll_timeout),
+            kwargs={"voice_handler": voice_handler},
             name="grid-telegram",
             daemon=True,
         )

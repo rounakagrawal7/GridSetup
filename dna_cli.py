@@ -118,6 +118,21 @@ def main() -> int:
 
     sub.add_parser("generations", help="list recorded generations")
 
+    sub.add_parser("drafts", help="list auto-drafted DNA proposals (human review)")
+
+    draft = sub.add_parser("draft", help="show one auto-drafted DNA proposal")
+    draft.add_argument("--id", required=True)
+
+    draft_approve = sub.add_parser(
+        "draft-approve", help="approve and apply a reviewed auto-draft"
+    )
+    draft_approve.add_argument("--id", required=True)
+    draft_approve.add_argument("--approver", default="user")
+
+    draft_reject = sub.add_parser("draft-reject", help="reject an auto-drafted proposal")
+    draft_reject.add_argument("--id", required=True)
+    draft_reject.add_argument("--notes", default="")
+
     diff = sub.add_parser("diff", help="show a proposal's file diff")
     diff.add_argument("--proposal", required=True)
 
@@ -397,7 +412,69 @@ def main() -> int:
             print(
                 payload.get("correlation", "")
                 + (" woke" if payload.get("woke") else " queued")
+                + (
+                    " draft=" + str((payload.get("draft") or {}).get("id"))
+                    if payload.get("draft")
+                    else ""
+                )
             )
+        return 0
+
+    if args.command == "drafts":
+        payload = _request("GET", "/api/v1/dna/drafts", base_url, token)
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            drafts = payload.get("drafts") or []
+            if not drafts:
+                print("No auto-drafted DNA proposals yet.")
+            for row in drafts:
+                print(
+                    f"{row.get('id')}  {str(row.get('status', '?')):<15} "
+                    f"{row.get('source', '?'):<12} {row.get('name', '?')} — "
+                    f"{row.get('description', '')[:100]}"
+                )
+        return 0
+
+    if args.command == "draft":
+        payload = _request(
+            "GET", f"/api/v1/dna/drafts/{args.id}", base_url, token
+        )
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            row = payload.get("draft") or {}
+            print(
+                f"{row.get('id')} [{row.get('status')}] {row.get('name')} "
+                f"({row.get('source')})"
+            )
+            print(row.get("description", ""))
+            if row.get("errors"):
+                print("Errors:", "; ".join(row["errors"]))
+            if payload.get("skill_md"):
+                print()
+                print(payload["skill_md"])
+        return 0
+
+    if args.command in ("draft-approve", "draft-reject"):
+        action = "approve" if args.command == "draft-approve" else "reject"
+        body = (
+            {"approver": args.approver}
+            if action == "approve"
+            else {"notes": args.notes}
+        )
+        payload = _request(
+            "POST",
+            f"/api/v1/dna/drafts/{args.id}/{action}",
+            base_url,
+            token,
+            body,
+        )
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            row = payload.get("draft") or {}
+            print(f"{row.get('id', args.id)} -> {row.get('status', payload.get('ok'))}")
         return 0
 
     if args.command in ("approve", "reject", "request-changes"):
