@@ -30,7 +30,7 @@
 
 > **New to GRID?** The **[GRID Tools Test Guide](GRID_Tools_Test_Guide.docx)** is the full manual with tool descriptions, command reference and examples.
 
-> **Latest — Dec 19, 2026:** memory depth pass and Web/Desktop polish — every host chat turn (Desktop, Web, Android, host-connected TUI, gateway) now feeds `memory.md`, transcript indexing and the every-5-turn distillation; new transcript FTS5 search with LLM session summaries; a confidence-scored **user model**; reviewable **memory nudges** + duplicate consolidation; and a live **CONTEXT** meter in chat with **User model** and **Nudges** tabs in the Memory workspace. See [CHANGELOG.md](CHANGELOG.md) and the refreshed [Hermes / OpenClaw comparison & ecosystem research](docs/ECOSYSTEM_RESEARCH_2026-12-18.md).
+> **Latest — Dec 19, 2026:** memory depth pass and Web/Desktop polish — every host chat turn (Desktop, Web, Android, host-connected TUI, gateway) now feeds `memory.md`, transcript indexing and the every-5-turn distillation; new transcript FTS5 search with LLM session summaries; a confidence-scored **user model**; reviewable **memory nudges** + duplicate consolidation; and a live **CONTEXT** meter in chat with **User model** and **Nudges** tabs in the Memory workspace. See [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -55,7 +55,6 @@
 - [Security and privacy](#security-and-privacy)
 - [Automation: subagents, browser, voice, skills and MCP](#automation-subagents-browser-voice-skills-and-mcp)
 - [Local API and integrations](#local-api-and-integrations)
-- [GRID vs Hermes vs OpenClaw](#grid-vs-hermes-vs-openclaw)
 - [Validation](#validation)
 - [Repository guide](#repository-guide)
 - [Documentation](#documentation)
@@ -77,15 +76,16 @@ One Python host owns the runtime, the database and the tool policy. Every client
 | **Android companion** | `.\gradlew.bat :androidApp:assembleDebug` | Chat, Life controls and DNA review over your LAN |
 | **Classic terminal host** | `python grid_agent.py` | Lightweight CLI, `--api` host, `--resident`, `--autopilot` |
 
-What makes GRID different from a general chat wrapper:
+**Design principles:**
 
+- **Local-first for one operator** — a single Python host owns the runtime, DuckDB state, tool policy and audit log; every client attaches to it, and cloud models stay optional (BYOK).
 - **GRID Life** — a persistent agent layer with identity, goals, commitments, heartbeat, quiet hours, iLog and a first-person diary.
-- **Layered memory** - user profile, confidence-scored user model, DuckDB atoms and scenarios, searchable transcript FTS5 with session summaries, offloaded refs, provenance, tombstones, memory nudges with duplicate consolidation, hybrid semantic + keyword recall and a live context-window breakdown.
-- **DNA evolution** — a human-approved skill pipeline where GRID and OpenCode stage, test, diff and propose new skills; nothing is adopted without your decision.
+- **Layered memory with governance** — user profile, confidence-scored user model, DuckDB atoms and scenarios, searchable transcript FTS5 with session summaries, offloaded refs, provenance, tombstones, memory nudges with duplicate consolidation, hybrid semantic + keyword recall and a live context-window breakdown.
+- **Human-approved DNA evolution** — a staged skill pipeline where GRID and OpenCode test, diff and propose new skills; nothing is adopted without your decision.
 - **Field toolkit** — 89 tools in a default checkout covering OSINT, network recon, authorized passive REA, SDR/radio, satellites, microcontrollers, computer vision, flight/weather, documents, browser automation and more.
 - **Safe-by-default security** — network allowlist, fail-closed Docker shell sandbox, permission modes, approval gates, redacted audit log, scoped DNA token, and cookie/CSP-protected web sessions.
+- **Four clients, one host** — Terminal workspace (TUI), Compose Desktop, Android companion and the browser-based Web Command Deck, with an AG-UI 1.0 HTTP/SSE API.
 - **Your choice of brain** — Ollama, LM Studio, OpenRouter or OpenAI, switchable without restarting the host from TUI, Desktop, Android or Web.
-
 ---
 
 ## Highlights
@@ -918,52 +918,6 @@ For phone access set `"host": "0.0.0.0"` and pair only on a trusted LAN.
 
 ---
 
-## GRID vs Hermes vs OpenClaw
-
-Last checked: **December 18, 2026**. Hermes Agent is at [v1.0.7](https://github.com/NousResearch/hermes-agent/releases/tag/v1.0.7) (Dec 17, after the v1.0.5/v1.0.6 patches) and OpenClaw is at [v2026.12.15](https://github.com/openclaw/openclaw/releases/tag/v2026.12.15) (Dec 18; [v2026.12.18-beta.1](https://github.com/openclaw/openclaw/releases/tag/v2026.12.18-beta.1) is in canary). All three projects move quickly; this is a point-in-time comparison of what each is built for. The detailed research note — including this week's deltas and a GitHub weekly/monthly scan of tools GRID could adopt — lives in [docs/ECOSYSTEM_RESEARCH_2026-12-18.md](docs/ECOSYSTEM_RESEARCH_2026-12-18.md).
-
-**Deltas since December 16:** Hermes shipped v1.0.5–v1.0.7 (hundreds of PRs), adding named SSH machines as agent devices (`hermes machines`), plugins that call Nous Portal through a credentialed provider request, more media plugin entries (Kling 4.5 Preview, HappyWan reference audio, video end frames, camera controls), next-prompt ghost text in the Desktop composer, mobile push notifications on Hermes Cloud and crash-recovery notices. OpenClaw shipped v2026.12.13–v2026.12.15: iPhone Side Chat, mid-turn steering corrections for ACP agents, local model download from Settings (`llmman` or Ollama), subagent results and automation retries that survive Gateway restarts, trusted-agent worker-chat delegation with its own tool limits, unattended-run test reminders, context-window/diff breakdown on iPhone, plugin background work via a host utility model, and `openclaw security audit --fix`.
-
-| Capability | **GRID v3** | **Hermes Agent v1.0.7** | **OpenClaw v2026.12.15** |
-|---|---|---|---|
-| **Primary focus** | Local-first **life + recon/field-ops** host with desktop, Android and web | Self-improving generalist for coding, knowledge work and servers | Messaging-first personal assistant and Gateway |
-| **Persistent autonomy** | **GRID Life**: identity, goals, commitments, heartbeat, iLog, diary, waiting messages; Start/Pause/Resume/Stop in Desktop, Android, Web and TUI | Cron, gateway, subagents, background runs, start-at-login; SOUL.md/Bot Mode; Hermes Cloud machines; no dedicated life simulation/diary layer | Heartbeat, cron/automations (retry once after Gateway restart and announce which job produced a result), proactive sessions, idle compaction and automatic memory summaries; soul/personality files |
-| **Memory** | Profile + user model + DuckDB atoms/scenarios/refs + provenance/tombstones + hybrid semantic recall + transcript FTS5 + LLM session summaries + nudges/consolidation + context breakdown + Life diary/iLog | Agent-curated memory with nudges, FTS5 session search with LLM summarization, Honcho dialectic user modeling, SQLite | Knowledge/Active Memory, embeddings, session/Gateway memory and compaction |
-| **Skill evolution** | **DNA Level 2**: staged, tested, diffed, Request changes, human Approve/Reject, generation audit | **Strongest built-in learning loop** — auto-created and self-improving skills, agentskills.io compatible, 2,900+ plugin catalog entries; plugins can call Nous Portal | Skills, plugins and ClawHub; plugin background work and host utility model; no equivalent staged proposal/approval loop documented |
-| **Subagents, delegation & automations** | 5 bounded roles (researcher/coder/reviewer/planner/general) stored in DuckDB; host scheduler with gateway delivery; no per-role model/provider, background resume or worker-chat delegation yet | Isolated subagents with per-role provider/model/limits in Desktop, resumable subagents, Python tool-RPC scripts, built-in cron | Background subagent results survive Gateway restart; trusted agents can start independent worker chats with their own tool limits; mid-turn steering corrections; automations retry and announce their job |
-| **Remote execution & machines** | Python host on this PC + LAN Android + optional PocketBase; local Docker shell sandbox | Six terminal backends (local, Docker, SSH, Modal, Daytona, Vercel Sandbox) + plugin backends; `hermes machines` named SSH machines; Hermes Cloud machines | Gateway nodes/companion devices (voice, Canvas, camera, screen, device-local actions); Docker/Nix, Cloudflare/multiplayer deployments |
-| **Approval / security** | Safe-by-default allowlist; fail-closed Docker shell sandbox; human approval for dangerous ops and DNA adoption; scoped `dna_token`; HttpOnly cookie + CSP web sessions | Command approval, authorization, container isolation, remote-execution approval; OS is the security boundary | Policy-as-code, pairing/roles, sandboxing available but not the default; `openclaw security audit --fix`; protected secrets' allowed hosts editable without re-entering; update/telemetry check on by default (opt-out) |
-| **OSINT / network / REA** | Built-in OSINT, Nmap/DNS/netcat suite, authorized passive REA | Browser, web search, MCP/plugins; no dedicated recon suite | Deep Research with citations + browser; no dedicated recon suite |
-| **SDR / satellite / IoT / vision** | Built-in Radio-Browser/KiwiSDR/RTL-SDR, ISS/passes/TLE, ESP32/Arduino/LoRa, OCR/faces/video forensics | Plugin/terminal/MCP only | Plugins/nodes only |
-| **Computer use & voice** | Mouse/keyboard/screenshot; local host TTS + browser TTS; web dictation via local Whisper (`faster-whisper` / `whisper` CLI) or browser speech recognition; continuous voice mode + wake word, live waveform and cinematic Core; no PSTN voice calls | Desktop/Webapp, computer use, remote execution with approval; voice calls, dictation, live mic words/waveforms | Native apps, nodes (voice, Canvas, camera, screen), browser; Live Voice (AirPods press-to-mute on iPhone, Android Talk cues); voice notes TTS/STT |
-| **Messaging** | Telegram, Slack, Discord + generic webhook gateway with scheduled delivery; email; Moltbook social agent | Telegram, Discord, Slack, WhatsApp, Signal, Email, Home Assistant and more; voice memo transcription; OpenClaw import | **20+ channels** — WhatsApp, Telegram, Slack, Discord, Google Chat, Signal, iMessage, Teams, Matrix, Feishu, …; shared/multiplayer chats |
-| **LLM providers** | Ollama, LM Studio, OpenRouter, OpenAI with provider/base URL/key/model selection in every client | 300+ via Nous Portal/OpenRouter/OpenAI/custom endpoints and plugins; Inkling 2 Mini local-runtime option; Nous Portal Tool Gateway | Many hosted and local providers (Ollama, LM Studio, llama.cpp, vLLM, SGLang) + Claude/Codex harnesses; local model download from Settings (`llmman`/Ollama) |
-| **Clients** | Classic CLI + TUI + Compose Desktop + Android + **Web Command Deck** (animated avatar, Life/DNA/Canvas/Memory/Settings workspaces, attachments, dictation, voice mode/wake word, updates, gateway/schedules, cinematic mode, provider modal) + AG-UI API | Redesigned Desktop (next-prompt ghost text, faster session switching, crash-recovery notice) + Webapp, CLI/TUI, messaging gateway, Hermes Cloud machines | Native macOS/iOS/Android/Windows/Linux apps (iPhone Side Chat, citations sheet, chat-info diffs/context breakdown) + Control UI + TUI + channels/nodes |
-| **Deployment** | Python host, local-first Windows + LAN Android + same-origin web; standalone Windows installer (`GRID-Setup.exe`) + GitHub Releases auto-update; portable bundle | Self-updating desktop installers, MSIX/Microsoft Store, Docker, Hermes Cloud, Termux, Python/Node gateway, native Windows (Python 3.14/Node bootstrap) | Node Gateway + native apps + Docker/Nix + Cloudflare/multiplayer deployments |
-| **Best fit** | One operator who wants a local life agent, field tools and governed evolution | An always-on generalist that learns skills and lives in chat apps | A chat-first personal/team assistant with a broad plugin ecosystem |
-
-### Where GRID fits
-
-- **Hermes** is the strongest **self-improving generalist** with the widest reach across machines: redesigned Desktop + Webapp, Hermes Cloud machines, named SSH machines, six terminal backends, resumable subagents with per-role models, a Tool Gateway subscription and a huge plugin catalog.
-- **OpenClaw** is the strongest **messaging-first personal assistant**: Gateway, native apps on every major platform, 20+ channels, nodes, plugin SDK/ClawHub, iPhone Side Chat, restart-resilient subagents/automations and a large contributor community.
-- **GRID** is the **local-first life and field-ops specialist**: persistent Life with a diary, a purpose-built OSINT/network/REA/SDR/satellite/IoT/vision stack, a human-approved DNA evolution loop, safe-by-default security, and four clients including an animated Web Command Deck. It is not trying to out-skill Hermes or out-message OpenClaw — it is trying to be the local agent that lives, works the field and grows only with your approval.
-
-### What GRID still needs
-
-- **Reach (channels + voice notes):** add WhatsApp, Signal, Teams and Matrix channels next to Telegram/Slack/Discord/webhook/email, preserve per-channel conversation continuity/threading, handle inbound voice-note transcription, and add an OpenClaw/Hermes config/persona/skill import path.
-- **Remote execution:** named SSH machines and pluggable sandbox backends (SSH, serverless/cloud sandboxes) behind the existing approval gates, so GRID Life can run beyond this PC without losing local-first defaults.
-- **Subagent + automation upgrades:** per-role provider/model/limits and custom roles, background/resumable subagent runs whose results survive a host restart, mid-turn steering/redirect, Python tool-RPC batch scripts, and scheduler retries with job-identified announcements after restarts.
-- **Learning loop:** auto-draft DNA skill proposals from repeated capability gaps or complex tasks (adoption remains human-approved), surface skill usage/effectiveness suggestions, and support a plugin catalog + host utility model for plugin completions.
-- **Memory polish:** deepen the user model beyond rule-based trait grouping with LLM-assisted synthesis, and add a session-summary browser to the Memory workspace (summaries and transcript FTS search already work via `/memory summarize-session` and `/memory history`).
-- **Client polish:** push notifications to Android, crash-recovery notices, long-chat scroll stability, Side-Chat-style "ask about this thread without interrupting the run", in-chat file diffs and context breakdown, next-prompt suggestions, and richer Workspace Canvas interactions (connectors, grouping, export).
-- **Providers and local runtimes:** more provider presets (Anthropic/Gemini/DeepSeek/Groq and OpenAI-compatible local servers), model pull/manage from Settings, optional low-VRAM local runtime, and an optional managed tool gateway (web search/image/TTS/browser via one subscription) that never weakens BYOK.
-- **Security & ops:** a `security audit --fix`-style doctor, storage budgets/retention for refs/run history/trajectories, health diagnostics, and code-signed installer/notarization (unsigned per-user Windows installer + auto-update now ship).
-- **Platforms and scale:** iOS client, native macOS/Linux desktop, Microsoft Store/winget packaging, PSTN voice calls, native multimodal image/audio understanding beyond host tool paths, lip-sync/blink avatar polish, real-model acceptance evals, and optional shared/multiplayer sessions later (single-operator local-first stays the default).
-
-*Sources: official Hermes Agent and OpenClaw repositories, release notes and READMEs checked December 18, 2026; GitHub Trending weekly/monthly pages (see [docs/ECOSYSTEM_RESEARCH_2026-12-18.md](docs/ECOSYSTEM_RESEARCH_2026-12-18.md)).*
-
----
-
 ## Validation
 
 ```powershell
@@ -1029,7 +983,6 @@ CI runs on every push and pull request: a Windows job (web build, syntax checks,
 - **[ADR-0001: GRID v3](docs/ADR-0001-grid-v3.md)** — architecture and autonomy decisions.
 - **[ADR-0002: KMP agent UI](docs/ADR-0002-kmp-agent-ui.md)** — desktop/Android protocol, pairing and storage.
 - **[ADR-0003: DNA evolution](docs/ADR-0003-dna-evolution.md)** — staged skill evolution and approval model.
-- **[Ecosystem research — Dec 18, 2026](docs/ECOSYSTEM_RESEARCH_2026-12-18.md)** — Hermes Agent / OpenClaw deltas, GRID gap analysis and GitHub weekly/monthly scan.
 - **[CHANGELOG.md](CHANGELOG.md)** — release history.
 - **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)** — third-party components and licenses.
 
