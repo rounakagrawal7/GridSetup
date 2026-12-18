@@ -441,7 +441,10 @@ class SubagentJobTests(unittest.TestCase):
                 job_dir=str(Path(tmp) / "jobs"),
             )
             self.assertIn("Steer failed", steer)
-            self.assertEqual(default_job_dir(tmp), Path(tmp).resolve() / "run" / "subagent_jobs")
+            self.assertEqual(
+                default_job_dir(tmp).resolve(),
+                (Path(tmp) / "run" / "subagent_jobs").resolve(),
+            )
 
 
 if __name__ == "__main__":
