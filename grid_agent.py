@@ -1,6 +1,6 @@
 """
 GRID v3 — System Manager Agent
-Ollama, LM Studio, OpenRouter & OpenAI backends. Web, network, system tools, streaming, planner, config, export.
+Ollama, LM Studio, Magnitude, OpenRouter & OpenAI backends. Web, network, system tools, streaming, planner, config, export.
 """
 
 import argparse
@@ -130,6 +130,9 @@ except ImportError:
 OLLAMA_PORT = 11434
 OLLAMA_NUM_CTX = 16384
 LMSTUDIO_PORT = 1234
+MAGNITUDE_PORT = 10100
+MAGNITUDE_DEFAULT_URL = "http://127.0.0.1:10100/inference/v1"
+OPENAI_COMPATIBLE_BACKENDS = ("lm_studio", "magnitude", "openrouter", "openai")
 CAPABILITY_GROUPS = [
     "Computer Use", "Files", "Shell", "Web", "Network", "Netcat",
     "System", "Data & Code", "DB", "OSINT", "Comms", "Vision",
@@ -174,7 +177,7 @@ def _pip_install(pip_name: str) -> bool:
 def ensure_deps(install_missing: bool = False):
     required = [("rich", "rich", "UI framework")]
     optional = [
-        ("openai", "openai", "LM Studio backend"),
+        ("openai", "openai", "OpenAI-compatible backends (LM Studio / Magnitude)"),
         ("ollama", "ollama", "Ollama backend"),
         ("requests", "requests", "Web fetching & search"),
         ("bs4", "beautifulsoup4", "Better HTML parsing"),
@@ -281,6 +284,17 @@ def ensure_deps(install_missing: bool = False):
 # 1. LLM Backend Abstraction
 # ═══════════════════════════════════════════════════════════════
 
+def _magnitude_reasoning_effort_from_config(cfg: dict) -> str:
+    """Magnitude defaults thinking to high; GRID sends ``none`` unless opted in."""
+    raw = cfg.get("magnitude_reasoning_effort", "none")
+    effort = str("none" if raw is None else raw).strip().lower()
+    if effort in ("off", "false", "disabled", "no"):
+        return "none"
+    if effort in ("", "auto", "default", "provider-default"):
+        return ""
+    return effort
+
+
 class LLMBackend:
     def __init__(self, backend_type: str, model: str, base_url: str):
         self.type = backend_type
@@ -296,6 +310,14 @@ class LLMBackend:
         # normal turn past the stream timeout. Off by default; opt in with
         # "think": true.
         self.think = bool(cfg.get("think", False))
+        # Magnitude defaults some models (Gemma 4 12B, Bonsai 27B) to high
+        # hidden reasoning that can consume the entire reply budget. GRID
+        # explicitly sends reasoning_effort="none" unless configured otherwise.
+        self.reasoning_effort = (
+            _magnitude_reasoning_effort_from_config(cfg)
+            if backend_type == "magnitude"
+            else ""
+        )
         try:
             self.stream_timeout = max(
                 30, int(cfg.get("stream_timeout_seconds", 900))
@@ -314,7 +336,7 @@ class LLMBackend:
             self.last_usage["output"] += int(output_tokens)
 
     def _init_client(self):
-        if self.type in ("lm_studio", "openrouter", "openai"):
+        if self.type in OPENAI_COMPATIBLE_BACKENDS:
             if not HAS_OPENAI:
                 console.print("[red][x] 'openai' package required. Install: pip install openai[/red]")
                 sys.exit(1)
@@ -345,6 +367,10 @@ class LLMBackend:
                             f"Get one at {key_url}[/red]"
                         )
                         sys.exit(1)
+            elif self.type == "magnitude":
+                # Local Magnitude ignores the key; remote Magnitude requires
+                # its network.apiKey. Never prompt here.
+                api_key = str(cfg.get("magnitude_api_key") or "").strip() or "magnitude-local"
             else:
                 api_key = "lm-studio"
             self._client = OpenAI(base_url=self.base_url, api_key=api_key)
@@ -359,15 +385,23 @@ class LLMBackend:
                     os.environ["OLLAMA_HOST"] = self.base_url
                 self._client = _ollama
 
+    def _openai_request_extras(self) -> Dict[str, Any]:
+        if self.type == "magnitude" and self.reasoning_effort:
+            # extra_body merges this at the JSON request top level and works
+            # with older openai SDK releases that lack a reasoning_effort arg.
+            return {"extra_body": {"reasoning_effort": self.reasoning_effort}}
+        return {}
+
     def chat(self, messages: List[Dict], temperature: float = 0.7) -> str:
         messages, compression_info = compress_messages_with_info(
             messages, self.model, self.compress_context
         )
         self.last_compression = compression_info
         try:
-            if self.type in ("lm_studio", "openrouter", "openai"):
+            if self.type in OPENAI_COMPATIBLE_BACKENDS:
                 resp = self._client.chat.completions.create(
                     model=self.model, messages=messages, temperature=temperature,
+                    **self._openai_request_extras(),
                 )
                 usage = getattr(resp, "usage", None)
                 if usage is not None:
@@ -387,7 +421,8 @@ class LLMBackend:
             )
             return resp["message"]["content"]
         except Exception as e:
-            return f"[Error] LLM call failed: {e}"
+            hint = _magnitude_error_hint(self.type, self.base_url, e)
+            return f"[Error] LLM call failed: {e}{hint}"
 
     def chat_stream(self, messages: List[Dict], temperature: float = 0.7):
         import queue
@@ -401,10 +436,11 @@ class LLMBackend:
 
         def _run():
             try:
-                if self.type in ("lm_studio", "openrouter", "openai"):
+                if self.type in OPENAI_COMPATIBLE_BACKENDS:
                     stream = self._client.chat.completions.create(
                         model=self.model, messages=messages, temperature=temperature,
                         stream=True,
+                        **self._openai_request_extras(),
                     )
                     for chunk in stream:
                         if Tools.cancel_token is not None and Tools.cancel_token.is_set():
@@ -437,7 +473,9 @@ class LLMBackend:
                             chunks.put(delta)
                     self._add_usage(prompt_tokens, output_tokens)
             except Exception as e:
-                state["error"] = str(e)
+                state["error"] = str(e) + _magnitude_error_hint(
+                    self.type, self.base_url, e
+                )
             finally:
                 state["done"] = True
                 chunks.put(None)
@@ -469,7 +507,7 @@ class LLMBackend:
     @staticmethod
     def fetch_models(backend_type: str, base_url: str) -> List[str]:
         models = []
-        if backend_type in ("lm_studio", "openrouter", "openai"):
+        if backend_type in OPENAI_COMPATIBLE_BACKENDS:
             if not HAS_OPENAI:
                 return []
             try:
@@ -479,11 +517,14 @@ class LLMBackend:
                     ak = cfg.get("openrouter_api_key", "")
                 elif backend_type == "openai":
                     ak = cfg.get("openai_api_key", "")
+                elif backend_type == "magnitude":
+                    ak = str(cfg.get("magnitude_api_key") or "").strip() or "magnitude-local"
                 client = OpenAI(base_url=base_url, api_key=ak)
                 for m in client.models.list():
                     models.append(m.id)
             except Exception as e:
-                console.print(f"  [dim red]{backend_type} error: {e}[/dim red]")
+                hint = _magnitude_error_hint(backend_type, base_url, e)
+                console.print(f"  [dim red]{backend_type} error: {e}{hint}[/dim red]")
             return models
 
         # ── Ollama ────────────────────────────────────────────────────
@@ -552,6 +593,74 @@ def _port_open(host: str, port: int) -> bool:
         return False
 
 
+def _local_port_from_url(url: str) -> Optional[Tuple[str, int]]:
+    """Return (host, port) when a URL targets loopback, else None."""
+    try:
+        from urllib.parse import urlsplit
+
+        parsed = urlsplit(url if "://" in url else f"http://{url}")
+        host = (parsed.hostname or "").lower()
+        if host in ("localhost", "127.0.0.1", "::1"):
+            if parsed.port:
+                return "127.0.0.1", parsed.port
+            return "127.0.0.1", 443 if parsed.scheme == "https" else 80
+    except Exception:
+        pass
+    return None
+
+
+def _magnitude_hint(base_url: str = "") -> str:
+    url = (base_url or MAGNITUDE_DEFAULT_URL).rstrip("/")
+    return (
+        f"Magnitude is not reachable at {url}. Start it manually with "
+        "'magnitude serve'; GRID never auto-starts, installs, or updates Magnitude."
+    )
+
+
+def _magnitude_error_hint(backend_type: str, base_url: str, exc: Exception) -> str:
+    if backend_type != "magnitude":
+        return ""
+    text = str(exc).lower()
+    if any(
+        word in text
+        for word in (
+            "connection",
+            "connect",
+            "refused",
+            "timed out",
+            "timeout",
+            "unreachable",
+        )
+    ):
+        return f" ({_magnitude_hint(base_url)})"
+    return ""
+
+
+def _probe_models_http(
+    base_url: str, api_key: str = "", timeout: float = 4.0
+) -> Tuple[bool, List[str], str]:
+    """Lightweight GET /models probe used by --check (no OpenAI import needed)."""
+    import urllib.request
+
+    url = base_url.rstrip("/") + "/models"
+    headers = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    request = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8", errors="replace"))
+    except Exception as exc:
+        return False, [], str(exc)
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    models = [
+        str(row.get("id"))
+        for row in (rows or [])
+        if isinstance(row, dict) and row.get("id")
+    ]
+    return True, models, ""
+
+
 def ensure_server(backend_type: str) -> str:
     if backend_type == "ollama":
         host, port = "127.0.0.1", OLLAMA_PORT
@@ -601,6 +710,9 @@ def ensure_server(backend_type: str) -> str:
     elif backend_type == "lm_studio":
         host, port = "127.0.0.1", LMSTUDIO_PORT
         base_url = f"http://localhost:{port}/v1"
+    elif backend_type == "magnitude":
+        host, port = "127.0.0.1", MAGNITUDE_PORT
+        base_url = MAGNITUDE_DEFAULT_URL
     else:
         console.print(f"  [red][x] Unknown backend: {backend_type}[/]")
         return ""
@@ -643,7 +755,7 @@ def ensure_server(backend_type: str) -> str:
             console.print(f"  [red][x][/] Server did not start in time. Start it manually and retry.")
         except Exception as e:
             console.print(f"  [red][x][/] Failed to start Ollama: {e}")
-    else:
+    elif backend_type == "lm_studio":
         console.print(f"  [{M}]  -> Please open LM Studio -> 'Local Server' tab -> click Start Server[/]")
         console.print(f"  [{M}]  -> Then press Enter to retry.[/]")
         input(f"     [{M}]Press Enter after starting LM Studio server...[/]")
@@ -651,6 +763,12 @@ def ensure_server(backend_type: str) -> str:
             console.print(f"  [{M}][+] LM Studio server detected on {base_url}")
             return base_url
         console.print(f"  [red][x][/] Still not reachable. You can enter a custom URL below.")
+    else:
+        console.print(f"  [{M}][!] Magnitude is not running at {base_url}.[/]")
+        console.print(f"  [{M_DIM}]  -> Start it manually with: magnitude serve[/]")
+        console.print(
+            f"  [{M_DIM}]  -> GRID never auto-starts, installs, or updates Magnitude.[/]"
+        )
 
     return ""
 
@@ -1694,6 +1812,11 @@ def _pick_model(backend_type: str, base_url: str) -> str:
         console.print(f"  [{M_DIM}][!] Could not fetch model list.[/]")
         if backend_type == "openrouter":
             console.print(f"  [{M_DIM}]  Set your API key first with /apikey[/]")
+        elif backend_type == "magnitude":
+            console.print(
+                f"  [{M_DIM}]  Start Magnitude manually with: magnitude serve"
+                f" (default {base_url.rstrip('/')})[/]"
+            )
         else:
             console.print(f"  [{M_DIM}]  Make sure the server is running.[/]")
         model = Prompt.ask(f"  [{M}]Enter model name manually[/]")
@@ -1830,6 +1953,7 @@ def _choose_backend_from_config(cfg: dict) -> LLMBackend:
     defaults = {
         "ollama": "http://localhost:11434",
         "lm_studio": "http://localhost:1234/v1",
+        "magnitude": MAGNITUDE_DEFAULT_URL,
         "openrouter": "https://openrouter.ai/api/v1",
         "openai": "https://api.openai.com/v1",
     }
@@ -1839,7 +1963,7 @@ def _choose_backend_from_config(cfg: dict) -> LLMBackend:
     if backend_type == "ollama" and not HAS_OLLAMA:
         console.print("[red][x] Ollama selected, but the 'ollama' package is missing: pip install ollama[/red]")
         sys.exit(2)
-    if backend_type in ("lm_studio", "openrouter", "openai") and not HAS_OPENAI:
+    if backend_type in OPENAI_COMPATIBLE_BACKENDS and not HAS_OPENAI:
         console.print("[red][x] OpenAI-compatible backend selected, but the 'openai' package is missing: pip install openai[/red]")
         sys.exit(2)
     if not model:
@@ -1867,6 +1991,14 @@ def _choose_backend_from_config(cfg: dict) -> LLMBackend:
         if not _port_open("127.0.0.1", LMSTUDIO_PORT):
             console.print(f"[red][x] LM Studio is not listening on {base_url}.[/red]")
             sys.exit(2)
+    elif backend_type == "magnitude":
+        local = _local_port_from_url(base_url)
+        if local and not _port_open(*local):
+            console.print(
+                f"[red][x] Magnitude is not listening on {base_url}. "
+                "Start it with: magnitude serve[/red]"
+            )
+            sys.exit(2)
 
     console.print(f"  [{M}][+][/] Backend: [bold]{backend_type}[/]  |  Model: [bold]{model}[/]")
     return LLMBackend(backend_type, model, base_url)
@@ -1881,7 +2013,7 @@ def choose_backend(non_interactive: bool = False) -> LLMBackend:
     console.print()
     console.print(Panel.fit(
         f"[bold {M}]GRID v3 — Setup[/]\n"
-        f"[{M_DIM}]Connect to Ollama or LM Studio and select your model[/]",
+        f"[{M_DIM}]Connect to a model provider and select your model[/]",
         border_style=M, box=box.HEAVY,
     ))
     console.print()
@@ -1893,6 +2025,7 @@ def choose_backend(non_interactive: bool = False) -> LLMBackend:
         backends.append(("ollama", "Ollama", "Local LLM server (default port 11434)"))
     if HAS_OPENAI:
         backends.append(("lm_studio", "LM Studio", "OpenAI-compatible server (default port 1234)"))
+        backends.append(("magnitude", "Magnitude", "Optional local server (run magnitude serve)"))
         backends.append(("openrouter", "OpenRouter", "Cloud LLM API (openrouter.ai)"))
         backends.append(("openai", "OpenAI", "OpenAI API (platform.openai.com)"))
 
@@ -1933,6 +2066,7 @@ def choose_backend(non_interactive: bool = False) -> LLMBackend:
         saved_url = cfg.get("base_url", "")
         default_hint = saved_url or {
             "ollama": "http://localhost:11434",
+            "magnitude": MAGNITUDE_DEFAULT_URL,
             "openrouter": "https://openrouter.ai/api/v1",
             "openai": "https://api.openai.com/v1",
         }.get(choice_key, "http://localhost:1234/v1")
@@ -2379,6 +2513,8 @@ def run_checks(args) -> int:
     base_url = (cfg.get("base_url") or "").rstrip("/")
     if backend_type == "ollama" and not base_url:
         base_url = "http://localhost:11434"
+    if backend_type == "magnitude" and not base_url:
+        base_url = MAGNITUDE_DEFAULT_URL
     model = (cfg.get("model") or "").strip()
     checks = []
 
@@ -2467,6 +2603,23 @@ def run_checks(args) -> int:
         add("OpenAI key", bool(key), "set" if key else "missing")
     elif backend_type == "lm_studio":
         add("LM Studio reachable", _port_open("127.0.0.1", LMSTUDIO_PORT), base_url)
+    elif backend_type == "magnitude":
+        key = str(cfg.get("magnitude_api_key") or "").strip()
+        reachable, available, probe_error = _probe_models_http(base_url, key)
+        if reachable:
+            add("Magnitude reachable", True, base_url)
+            add(
+                f"model {model}",
+                model in available,
+                ", ".join(available[:6]) if available else "no models",
+            )
+        else:
+            detail = base_url
+            if _local_port_from_url(base_url):
+                detail += " (start with: magnitude serve)"
+            elif probe_error:
+                detail += f" ({probe_error})"
+            add("Magnitude reachable", False, detail)
     else:
         add("backend type", False, backend_type)
 
@@ -3173,6 +3326,7 @@ def main(argv=None):
                         console.print(f"[bold {M}]── API Keys ──[/]")
                         known_keys = {
                             "openrouter_api_key": "OpenRouter — cloud LLM API access",
+                            "magnitude_api_key": "Magnitude — optional remote server key (network-enabled servers)",
                             "youtube_api_key": "YouTube Data API v3 — full comment text extraction",
                             "shodan_api_key": "Shodan — OSINT device/service enumeration",
                             "virustotal_api_key": "VirusTotal — domain/IP reputation & threat intel",

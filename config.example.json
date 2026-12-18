@@ -22,6 +22,8 @@
   },
   "openai_api_key": "",
   "openrouter_api_key": "",
+  "magnitude_api_key": "",
+  "magnitude_reasoning_effort": "none",
   "telegram_bot_token": "",
   "telegram_chat_id": "",
   "life": {

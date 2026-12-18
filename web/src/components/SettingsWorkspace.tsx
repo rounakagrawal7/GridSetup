@@ -143,7 +143,7 @@ export function SettingsWorkspace({
 
   const backend =
     providerInfo?.provider || modelInfo?.backend || health?.backend || "";
-  const isLocal = ["ollama", "lm_studio"].includes(backend);
+  const isLocal = ["ollama", "lm_studio", "magnitude"].includes(backend);
   const providerName =
     providerInfo?.providers?.find((item) => item.id === backend)?.name ||
     providerLabel(backend);
@@ -728,8 +728,9 @@ export function SettingsWorkspace({
         </header>
         <p className="settings-help">
           Keys are saved to the host&apos;s local <code>config.json</code> and
-          never shown back in the browser. Provider keys (OpenRouter / OpenAI)
-          can also be entered from the Model &amp; provider modal.
+          never shown back in the browser. Provider keys (OpenRouter / OpenAI /
+          optional Magnitude remote) can also be entered from the Model &amp;
+          provider modal.
         </p>
         {keys.length === 0 && loadingKeys ? (
           <div className="workspace-empty">Reading key status…</div>

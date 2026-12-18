@@ -366,17 +366,19 @@ export function ProviderModal({
                 </div>
               </div>
 
-              {option.needs_key ? (
+              {option.needs_key || option.key_optional ? (
                 <div className="provider-field">
                   <label htmlFor="provider-api-key">
                     API key{" "}
                     {option.key_set ? (
                       <span className="provider-key-state">saved on host</span>
-                    ) : (
+                    ) : option.needs_key ? (
                       <span className="provider-key-state missing">
                         required
                       </span>
-                    )}
+                    ) : option.key_optional ? (
+                      <span className="provider-key-state">optional (remote)</span>
+                    ) : null}
                   </label>
                   <div className="provider-inline-field">
                     <div className="provider-key-input">
@@ -391,7 +393,9 @@ export function ProviderModal({
                         placeholder={
                           option.key_set
                             ? "•••••••• saved — leave blank to keep or paste a new key"
-                            : `Paste ${option.name} API key`
+                            : option.needs_key
+                              ? `Paste ${option.name} API key`
+                              : `Paste ${option.name} API key (optional)`
                         }
                         disabled={applying}
                         onChange={(event) => setApiKey(event.target.value)}
@@ -426,6 +430,9 @@ export function ProviderModal({
                     </button>
                   </div>
                   <p className="field-help">
+                    {option.key_optional
+                      ? "Optional for local Magnitude; required only for remote servers with network access enabled. "
+                      : ""}
                     Keys are stored only on the local GRID host config and are
                     never written to browser storage.
                   </p>
@@ -492,9 +499,19 @@ export function ProviderModal({
                   </div>
                 ) : !modelsAreForSelection || models.length === 0 ? (
                   <div className="provider-model-empty">
-                    No models loaded yet. Check the base URL
-                    {option.needs_key ? " and key" : ""}, then press{" "}
-                    <strong>Refresh</strong>.
+                    {option.id === "magnitude" ? (
+                      <>
+                        Start Magnitude manually with{" "}
+                        <code>magnitude serve</code>, check the base URL, then
+                        press <strong>Refresh</strong>.
+                      </>
+                    ) : (
+                      <>
+                        No models loaded yet. Check the base URL
+                        {option.needs_key ? " and key" : ""}, then press{" "}
+                        <strong>Refresh</strong>.
+                      </>
+                    )}
                   </div>
                 ) : filteredModels.list.length === 0 ? (
                   <div className="provider-model-empty">

@@ -1223,6 +1223,9 @@ class WebWorkspaceBrowserTests(unittest.TestCase):
                     model_lists = {
                         "ollama": ["gemma4:e4b", "gemma4:12b-it-qat"],
                         "lm_studio": ["qwen2.5-7b-instruct"],
+                        "magnitude": [
+                            "local:12b-qat-it-dequant-safetensors-q4_0:ca73d27ba30a"
+                        ],
                         "openrouter": [
                             "openai/gpt-4o-mini",
                             "openai/gpt-4o",
@@ -1239,6 +1242,7 @@ class WebWorkspaceBrowserTests(unittest.TestCase):
                     provider_names = {
                         "ollama": "Ollama",
                         "lm_studio": "LM Studio",
+                        "magnitude": "Magnitude",
                         "openrouter": "OpenRouter",
                         "openai": "OpenAI",
                     }
@@ -1265,6 +1269,16 @@ class WebWorkspaceBrowserTests(unittest.TestCase):
                                 "needs_key": False,
                                 "available": True,
                                 "key_set": True,
+                            },
+                            {
+                                "id": "magnitude",
+                                "name": "Magnitude",
+                                "description": "Optional local server (run `magnitude serve`)",
+                                "default_url": "http://127.0.0.1:10100/inference/v1",
+                                "needs_key": False,
+                                "key_optional": True,
+                                "available": True,
+                                "key_set": False,
                             },
                             {
                                 "id": "openrouter",
@@ -1408,7 +1422,11 @@ class WebWorkspaceBrowserTests(unittest.TestCase):
                     page.locator(".sidebar .provider-select-btn").click()
                     modal = page.locator(".provider-panel")
                     modal.wait_for(timeout=5000)
-                    self.assertEqual(modal.locator(".provider-option").count(), 4)
+                    self.assertEqual(modal.locator(".provider-option").count(), 5)
+                    self.assertIn(
+                        "Magnitude",
+                        " ".join(modal.locator(".provider-option").all_inner_texts()),
+                    )
                     self.assertIn(
                         "ACTIVE",
                         modal.locator(".provider-option", has_text="Ollama").inner_text(),
@@ -1423,6 +1441,21 @@ class WebWorkspaceBrowserTests(unittest.TestCase):
                         "ACTIVE",
                         modal.locator(".provider-model-row.current").inner_text(),
                     )
+
+                    # Magnitude exposes an optional remote API key field.
+                    modal.locator(".provider-option", has_text="Magnitude").click()
+                    self.assertEqual(
+                        modal.locator("#provider-api-key").get_attribute("placeholder"),
+                        "Paste Magnitude API key (optional)",
+                    )
+                    self.assertIn(
+                        "Optional for local Magnitude",
+                        modal.locator(".field-help").inner_text(),
+                    )
+                    modal.locator(".provider-option", has_text="Ollama").click()
+                    modal.locator(
+                        ".provider-model-row", has_text="gemma4:e4b"
+                    ).wait_for(timeout=5000)
 
                     # Quick model switch within the current provider uses /model.
                     modal.locator(

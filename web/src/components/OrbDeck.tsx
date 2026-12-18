@@ -54,7 +54,7 @@ export function OrbDeck({
   const copy = STATE_COPY[orbState];
   const backend =
     providerInfo?.provider || modelInfo?.backend || health?.backend || "";
-  const isLocal = ["ollama", "lm_studio"].includes(backend);
+  const isLocal = ["ollama", "lm_studio", "magnitude"].includes(backend);
   const providerName =
     providerInfo?.providers?.find((item) => item.id === backend)?.name ||
     (backend

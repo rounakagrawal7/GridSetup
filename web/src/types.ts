@@ -289,6 +289,7 @@ export interface ProviderOption {
   description: string;
   default_url: string;
   needs_key: boolean;
+  key_optional?: boolean;
   available: boolean;
   key_set: boolean;
 }

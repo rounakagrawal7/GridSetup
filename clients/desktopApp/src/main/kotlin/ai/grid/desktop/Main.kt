@@ -672,6 +672,7 @@ private fun App(
         setupKeySet = when (savedProvider) {
             "openrouter" -> !cfg["openrouter_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
             "openai" -> !cfg["openai_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+            "magnitude" -> !cfg["magnitude_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
             else -> true
         }
     }
@@ -1812,14 +1813,21 @@ private fun ProviderForm(
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
-    if (selected.needsKey) {
+    if (selected.needsKey || selected.keyOptional) {
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(
             value = apiKey,
             onValueChange = onApiKey,
             label = { Text("API key") },
             placeholder = {
-                Text(if (keySet) "Saved — leave blank to keep" else "Required", color = Muted)
+                Text(
+                    when {
+                        keySet -> "Saved — leave blank to keep"
+                        selected.needsKey -> "Required"
+                        else -> "Optional (remote)"
+                    },
+                    color = Muted,
+                )
             },
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
@@ -5739,6 +5747,7 @@ private data class ProviderOption(
     val needsKey: Boolean,
     val available: Boolean = true,
     val keySet: Boolean = false,
+    val keyOptional: Boolean = false,
 )
 
 private val DEFAULT_PROVIDERS = listOf(
@@ -5755,6 +5764,14 @@ private val DEFAULT_PROVIDERS = listOf(
         "Local OpenAI-compatible server",
         "http://localhost:1234/v1",
         needsKey = false,
+    ),
+    ProviderOption(
+        "magnitude",
+        "Magnitude",
+        "Optional local server (run `magnitude serve`)",
+        "http://127.0.0.1:10100/inference/v1",
+        needsKey = false,
+        keyOptional = true,
     ),
     ProviderOption(
         "openrouter",
@@ -6152,6 +6169,7 @@ private fun fetchProviderInfo(baseUrl: String, token: String): ProviderInfo? {
                         needsKey = item["needs_key"]?.jsonPrimitive?.booleanOrNull ?: false,
                         available = item["available"]?.jsonPrimitive?.booleanOrNull ?: true,
                         keySet = item["key_set"]?.jsonPrimitive?.booleanOrNull ?: false,
+                        keyOptional = item["key_optional"]?.jsonPrimitive?.booleanOrNull ?: false,
                     )
                 } ?: DEFAULT_PROVIDERS
                 ProviderInfo(
@@ -6925,6 +6943,7 @@ private fun hasProviderKey(root: File, provider: String): Boolean {
     return when (provider) {
         "openrouter" -> !cfg["openrouter_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
         "openai" -> !cfg["openai_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+        "magnitude" -> !cfg["magnitude_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
         else -> true
     }
 }
@@ -6944,6 +6963,7 @@ private fun writeConfig(
         when (provider) {
             "openrouter" -> existing["openrouter_api_key"] = JsonPrimitive(apiKey)
             "openai" -> existing["openai_api_key"] = JsonPrimitive(apiKey)
+            "magnitude" -> existing["magnitude_api_key"] = JsonPrimitive(apiKey)
         }
     }
     val file = File(root, "config.json")

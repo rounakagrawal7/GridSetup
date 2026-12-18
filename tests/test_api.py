@@ -6,6 +6,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import requests
@@ -882,9 +883,19 @@ class APITestCase(unittest.TestCase):
     def test_provider_info_and_switch(self):
         info = requests.get(f"{self.base}/provider", headers=self.headers).json()
         self.assertTrue(info["ok"])
-        self.assertEqual(len(info["providers"]), 4)
-        ids = {row["id"] for row in info["providers"]}
-        self.assertEqual(ids, {"ollama", "lm_studio", "openrouter", "openai"})
+        self.assertEqual(len(info["providers"]), 5)
+        rows = {row["id"]: row for row in info["providers"]}
+        ids = set(rows)
+        self.assertEqual(
+            ids, {"ollama", "lm_studio", "magnitude", "openrouter", "openai"}
+        )
+        self.assertEqual(rows["magnitude"]["name"], "Magnitude")
+        self.assertFalse(rows["magnitude"]["needs_key"])
+        self.assertTrue(rows["magnitude"]["key_optional"])
+        self.assertEqual(
+            rows["magnitude"]["default_url"],
+            "http://127.0.0.1:10100/inference/v1",
+        )
 
         class FakeLLM:
             def __init__(self, backend_type, model, base_url):
@@ -927,6 +938,144 @@ class APITestCase(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["models"], ["model-a", "model-b"])
+
+    def test_provider_info_reports_magnitude_key_without_secret(self):
+        with mock.patch.object(
+            grid_agent,
+            "load_config",
+            return_value={"magnitude_api_key": "secret-magnitude-token"},
+        ):
+            response = requests.get(
+                f"{self.base}/provider", headers=self.headers, timeout=5
+            )
+        self.assertEqual(response.status_code, 200)
+        rows = {row["id"]: row for row in response.json()["providers"]}
+        self.assertTrue(rows["magnitude"]["key_set"])
+        self.assertTrue(rows["magnitude"]["key_optional"])
+        self.assertNotIn("secret-magnitude-token", response.text)
+
+    def test_magnitude_provider_models_optional_key_and_remote_key(self):
+        seen = {}
+
+        class FakeOpenAI:
+            def __init__(self, base_url, api_key):
+                seen["base_url"] = base_url
+                seen["api_key"] = api_key
+                self.models = SimpleNamespace(list=self._list)
+
+            def _list(self):
+                return [SimpleNamespace(id="local:bonsai-27b-q1_0:abc")]
+
+        saved = {}
+        with mock.patch.object(grid_agent, "HAS_OPENAI", True), \
+                mock.patch.object(grid_agent, "OpenAI", FakeOpenAI), \
+                mock.patch.object(grid_agent, "load_config", return_value={}), \
+                mock.patch.object(
+                    grid_agent,
+                    "save_config",
+                    side_effect=lambda update: saved.update(update),
+                ):
+            response = requests.post(
+                f"{self.base}/provider/models",
+                json={"provider": "magnitude"},
+                headers=self.headers,
+                timeout=5,
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["models"], ["local:bonsai-27b-q1_0:abc"]
+        )
+        self.assertEqual(
+            seen,
+            {
+                "base_url": "http://127.0.0.1:10100/inference/v1",
+                "api_key": "magnitude-local",
+            },
+        )
+        self.assertEqual(saved, {})
+
+        saved.clear()
+        seen.clear()
+        with mock.patch.object(grid_agent, "HAS_OPENAI", True), \
+                mock.patch.object(grid_agent, "OpenAI", FakeOpenAI), \
+                mock.patch.object(grid_agent, "load_config", return_value={}), \
+                mock.patch.object(
+                    grid_agent,
+                    "save_config",
+                    side_effect=lambda update: saved.update(update),
+                ):
+            response = requests.post(
+                f"{self.base}/provider/models",
+                json={
+                    "provider": "magnitude",
+                    "base_url": "http://10.0.0.5:10100/inference/v1",
+                    "api_key": "remote-key",
+                },
+                headers=self.headers,
+                timeout=5,
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(seen["base_url"], "http://10.0.0.5:10100/inference/v1")
+        self.assertEqual(seen["api_key"], "remote-key")
+        self.assertEqual(saved, {"magnitude_api_key": "remote-key"})
+
+    def test_magnitude_provider_models_offline_hint(self):
+        class FailingOpenAI:
+            def __init__(self, base_url, api_key):
+                self.models = SimpleNamespace(list=self._list)
+
+            def _list(self):
+                raise RuntimeError("Connection error.")
+
+        with mock.patch.object(grid_agent, "HAS_OPENAI", True), \
+                mock.patch.object(grid_agent, "OpenAI", FailingOpenAI), \
+                mock.patch.object(grid_agent, "load_config", return_value={}):
+            response = requests.post(
+                f"{self.base}/provider/models",
+                json={"provider": "magnitude"},
+                headers=self.headers,
+                timeout=5,
+            )
+        self.assertEqual(response.status_code, 502)
+        error = response.json()["error"]
+        self.assertIn("magnitude serve", error)
+        self.assertIn("never auto-starts", error)
+
+    def test_provider_switch_magnitude_saves_optional_key(self):
+        class FakeLLM:
+            def __init__(self, backend_type, model, base_url):
+                self.type = backend_type
+                self.model = model
+                self.base_url = base_url
+
+        with mock.patch.object(grid_agent, "HAS_OPENAI", True), \
+                mock.patch.object(grid_agent, "LLMBackend", FakeLLM), \
+                mock.patch.object(grid_agent, "load_config", return_value={}), \
+                mock.patch.object(grid_agent, "save_config") as save:
+            response = requests.post(
+                f"{self.base}/provider",
+                json={
+                    "provider": "magnitude",
+                    "model": "local:model-a",
+                    "base_url": "http://127.0.0.1:10100/inference/v1",
+                    "api_key": "remote-key",
+                },
+                headers=self.headers,
+                timeout=5,
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.orch.backend.type, "magnitude")
+        self.assertEqual(self.orch.backend.model, "local:model-a")
+        saved_updates = {}
+        for call in save.call_args_list:
+            if call.args and isinstance(call.args[0], dict):
+                saved_updates.update(call.args[0])
+        self.assertEqual(saved_updates.get("magnitude_api_key"), "remote-key")
+        self.assertEqual(saved_updates.get("backend_type"), "magnitude")
+        self.assertEqual(
+            saved_updates.get("base_url"),
+            "http://127.0.0.1:10100/inference/v1",
+        )
 
     def test_model_info_and_switch(self):
         info = requests.get(f"{self.base}/model", headers=self.headers).json()

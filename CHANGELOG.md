@@ -1,6 +1,7 @@
 ﻿# Changelog
 
 ## v3.2 - authorized reverse-engineering (in progress)
+- Optional Magnitude provider preset (Dec 19): new `magnitude` backend at `http://127.0.0.1:10100/inference/v1` (OpenAI-compatible, local placeholder key, optional `magnitude_api_key` for network-enabled remote servers) selectable in TUI `/provider`, first-run setup, Web/Desktop modals and host API; sends `reasoning_effort: "none"` by default (`magnitude_reasoning_effort`, since Gemma 4 12B/Bonsai 27B otherwise spend the reply on hidden reasoning); `--check` and `/api/v1/provider/models` report a clear `magnitude serve` setup hint when offline; GRID never bundles, auto-installs, auto-starts, updates or downloads models for Magnitude, and docs record the CPU-only Ollama-vs-Magnitude benchmark honestly (`docs/MAGNITUDE.md`).
 - Memory depth pass (Dec 19):
   - Host API chat wiring: `GridAPIServer._record_turn` appends every `/api/v1/agent` and gateway turn to `memory.md`, saves it, indexes the transcript, detects memory nudges, syncs the user model and advances `Recaller.tick()` so 5-turn distillation runs for Desktop/Web/Android/host-connected TUI/gateway (classic CLI and local TUI already did this inline).
   - Transcript FTS5 + session summaries: new `grid_core/transcript_index.py` (`refs/transcript_index.db`, SQLite FTS5) indexes past turns from `memory.md` and host threads; `Recaller.build_context` injects `PAST SESSION MATCHES`; `/memory history <q>`, `/memory sessions`, `/memory summarize-session [id]` (LLM summary stored as searchable row).

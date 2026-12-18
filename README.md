@@ -64,7 +64,7 @@
 
 ## What is GRID?
 
-**GRID is a local-first AI agent for one operator.** It runs on your machine, talks to a local model (Ollama or LM Studio) or a cloud model (OpenRouter or OpenAI), remembers you across sessions, keeps its own goals and diary, and carries a purpose-built toolkit for reconnaissance, field hardware, media, automation and development.
+**GRID is a local-first AI agent for one operator.** It runs on your machine, talks to a local model (Ollama, LM Studio or optional Magnitude) or a cloud model (OpenRouter or OpenAI), remembers you across sessions, keeps its own goals and diary, and carries a purpose-built toolkit for reconnaissance, field hardware, media, automation and development.
 
 One Python host owns the runtime, the database and the tool policy. Every client attaches to that same host:
 
@@ -85,7 +85,7 @@ One Python host owns the runtime, the database and the tool policy. Every client
 - **Field toolkit** — 92 tools in a default checkout covering OSINT, network recon, authorized passive REA, SDR/radio, satellites, microcontrollers, computer vision, local video editing, recent social/web research, CLI-Anything app harnesses, remote SSH/Docker machines, skill catalog and ops hygiene, flight/weather, documents, browser automation and more.
 - **Safe-by-default security** — network allowlist, fail-closed Docker shell sandbox, permission modes, approval gates, redacted audit log, scoped DNA token, and cookie/CSP-protected web sessions.
 - **Four clients, one host** — Terminal workspace (TUI), Compose Desktop, Android companion and the browser-based Web Command Deck, with an AG-UI 1.0 HTTP/SSE API.
-- **Your choice of brain** — Ollama, LM Studio, OpenRouter or OpenAI, switchable without restarting the host from TUI, Desktop, Android or Web.
+- **Your choice of brain** — Ollama, LM Studio, Magnitude, OpenRouter or OpenAI, switchable without restarting the host from TUI, Desktop, Android or Web.
 ---
 
 ## Highlights
@@ -122,7 +122,7 @@ One Python host owns the runtime, the database and the tool policy. Every client
                     Python host (grid_agent.py)
         orchestrator · tool registry · permission policy · Life · DNA
                                   │
-             Ollama / LM Studio / OpenRouter / OpenAI
+             Ollama / LM Studio / Magnitude / OpenRouter / OpenAI
                                   │
         DuckDB (memory, logs, DNA refs) + optional PocketBase mirror
 ```
@@ -149,7 +149,7 @@ Only **one GRID process can own `grid_data.duckdb` at a time**. Run the host wit
 | Requirement | Needed for |
 |---|---|
 | **Python 3.10+** | Core host, TUI and CLI |
-| **Ollama** (recommended) or **LM Studio / OpenRouter / OpenAI** | Model backend. Tool-capable models need at least a 16k context; GRID sets `num_ctx=16384` for Ollama |
+| **Ollama** (recommended) or **LM Studio / Magnitude / OpenRouter / OpenAI** | Model backend. Tool-capable models need at least a 16k context; GRID sets `num_ctx=16384` for Ollama |
 | **Docker** *(optional)* | Fail-closed shell sandbox; without it shell commands are blocked in the default `auto` mode |
 | **Java 21** | Building/running Compose Desktop and Android clients |
 | **Android SDK** | Building the Android companion |
@@ -174,7 +174,7 @@ ollama serve
 ollama pull gemma4:e2b
 ```
 
-You can also use LM Studio, OpenRouter or OpenAI — pick the provider on first launch or with `/provider`.
+You can also use LM Studio, Magnitude, OpenRouter or OpenAI — pick the provider on first launch or with `/provider`. Magnitude is optional and never auto-started, installed or updated by GRID: start it yourself with `magnitude serve` (default `http://127.0.0.1:10100/inference/v1`); see [docs/MAGNITUDE.md](docs/MAGNITUDE.md).
 
 ### 2. Clone and run the one-command installer
 
@@ -251,7 +251,7 @@ On Linux/macOS use `.venv/bin/python` and `.venv/bin/pip`.
 
 | Flag | What it does |
 |---|---|
-| `--check` | Verify Python, imports, config, Ollama, model and tool registry; exits without starting anything |
+| `--check` | Verify Python, imports, config, Ollama/Magnitude reachability (with a `magnitude serve` hint), model and tool registry; exits without starting anything |
 | `--no-input` | Use `config.json` without prompting for backend/model |
 | `--no-banner` | Skip the Matrix intro banner |
 | `--install-missing` | Install optional Python packages (RTL-SDR, MiniGrid, UPnP, MarkItDown, etc.) |
@@ -359,8 +359,8 @@ Open **http://127.0.0.1:8771/**.
 - **Animation preview** — click the **Play** icon in the deck or **Preview anim** in fullscreen to cycle live → Idle → Thinking → Tool → Approval → Speaking → Error without sending a prompt.
 - **Streaming chat** — Markdown, threads/replay, approval cards, `grid.ui` cards, artifacts, tool dock with quick runner, slash command palette, stop-run, token/latency chips.
 - **Model & provider routing** — the sidebar **Provider // Switch** button and clickable deck brain chip open the **Model & provider** modal:
-  - lists Ollama, LM Studio, OpenRouter and OpenAI with availability and key status (`ACTIVE`, `READY`, `KEY SAVED`, `KEY MISSING`, `UNAVAILABLE`);
-  - edits base URL, accepts a cloud API key in a masked field (stored only on the host), loads and filters models;
+  - lists Ollama, LM Studio, Magnitude, OpenRouter and OpenAI with availability and key status (`ACTIVE`, `READY`, `KEY SAVED`, `KEY MISSING`, `UNAVAILABLE`);
+  - edits base URL, accepts a cloud API key (or optional Magnitude remote key) in a masked field (stored only on the host), loads and filters models;
   - switches provider via `POST /api/v1/provider`, or model within the current provider via `POST /api/v1/model`.
 - **Workspaces** — topbar/sidebar tabs for **Chat**, **Life**, **DNA**, **Canvas**, **Memory** and **Settings** (persisted locally; `/life`, `/dna`, `/canvas`, `/memory` and `/settings` in chat jump directly):
   - **Life:** Start with optional focus, Pause/Resume, Stop, 2.5s live activity feed, Status / Goals / Diary tabs.
@@ -733,8 +733,11 @@ Every reply, comment and post is secret-scanned and API keys live in gitignored 
 |---|---|---|---|
 | **Ollama** | Local HTTP | none | `http://localhost:11434` |
 | **LM Studio** | Local OpenAI-compatible | none | `http://localhost:1234/v1` |
+| **Magnitude** *(optional)* | Local OpenAI-compatible (start `magnitude serve` yourself) | none locally; optional key for remote network access | `http://127.0.0.1:10100/inference/v1` |
 | **OpenRouter** | HTTPS | API key required | `https://openrouter.ai/api/v1` |
 | **OpenAI** | HTTPS | API key required | `https://api.openai.com/v1` |
+
+**Magnitude notes:** GRID never bundles, auto-installs, auto-starts, updates or downloads models for Magnitude. `magnitude_reasoning_effort` defaults to `"none"` so Gemma 4 12B/Bonsai 27B do not spend the whole reply on hidden reasoning; set `"high"`/`"low"` (or `""` to omit the field) as needed. `magnitude_api_key` is optional and only for remote Magnitude with network access enabled. If Magnitude is offline, `--check` and the provider modal show a `magnitude serve` setup hint. See [docs/MAGNITUDE.md](docs/MAGNITUDE.md) for setup and the live benchmark notes.
 
 Switching provider rebuilds the backend without restarting the host and persists to `config.json`. Switching model stays on the current provider.
 

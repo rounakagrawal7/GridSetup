@@ -88,6 +88,14 @@ _PROVIDER_FALLBACK = [    {
         "needs_key": False,
     },
     {
+        "id": "magnitude",
+        "name": "Magnitude",
+        "description": "Optional local server (run `magnitude serve`)",
+        "default_url": "http://127.0.0.1:10100/inference/v1",
+        "needs_key": False,
+        "key_optional": True,
+    },
+    {
         "id": "openrouter",
         "name": "OpenRouter",
         "description": "Cloud models via openrouter.ai",
@@ -182,6 +190,7 @@ TUI_SUBCOMMANDS = {
     "/provider": [
         ("ollama", "Local models on this machine"),
         ("lm_studio", "Local OpenAI-compatible server"),
+        ("magnitude", "Optional local server (run `magnitude serve`)"),
         ("openrouter", "Cloud models via openrouter.ai"),
         ("openai", "OpenAI or OpenAI-compatible API"),
     ],
@@ -2909,7 +2918,7 @@ class GridTuiApp(App):
             ("tools-run", "Tools: run selected", "tools run execute"),
             ("tools-refresh", "Tools: refresh", "tools registry"),
             ("model-list", "Model: list installed", "model switch ollama"),
-            ("provider-pick", "Provider: change", "provider switch openai ollama lm studio openrouter"),
+            ("provider-pick", "Provider: change", "provider switch openai ollama lm studio magnitude openrouter"),
             ("apikey", "API keys: configure", "apikey token credentials"),
             ("host-start", "Host: start API server", "host api server start remote"),
             ("host-stop", "Host: stop API server", "host api server stop"),
@@ -5274,7 +5283,7 @@ class GridTuiApp(App):
             else ("(set)" if value else "(cleared)")
         )
         self.write_chat(f"\n[{M_DIM}]API key saved:[/] {key} {masked}\n")
-        if key in ("openrouter_api_key", "openai_api_key"):
+        if key in ("openrouter_api_key", "openai_api_key", "magnitude_api_key"):
             self.write_chat(
                 f"[{M_DIM}]Restart GRID or switch provider to use the new key.[/]\n"
             )
@@ -6096,7 +6105,7 @@ class GridTuiApp(App):
             "  /new       start a new host thread (host mode)\n"
             "  /threads   list host threads (host mode)\n"
             "  /thread <id> resume a host thread (host mode)\n"
-            "  /provider  change provider (Ollama, LM Studio, OpenRouter, OpenAI)\n"
+            "  /provider  change provider (Ollama, LM Studio, Magnitude, OpenRouter, OpenAI)\n"
             "  /copy      copy the last response; /copy prompt copies your question\n"
             "  /attach    attach a text or image file to the next message\n"
             "  /cwd       show the working directory\n"

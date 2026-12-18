@@ -93,7 +93,7 @@ Android explicitly does **not** get:
 - React + TypeScript + Vite; static bundle served same-origin by `grid_api.py`
 - Pairing-code login exchanged for an HttpOnly SameSite=Strict session cookie
 - Streaming chat, threads/replay, approvals, tool cards, artifacts, tool dock + quick runner, slash command palette
-- Brain provider + model routing: sidebar provider selector and deck brain chip open a Model & provider modal (Ollama, LM Studio, OpenRouter, OpenAI; availability/key status, base URL, cloud API key input, model list + filter, per-provider switch via `/provider` and same-provider model switch via `/model`)
+- Brain provider + model routing: sidebar provider selector and deck brain chip open a Model & provider modal (Ollama, LM Studio, Magnitude, OpenRouter, OpenAI; availability/key status, base URL, cloud/optional Magnitude remote API key input, model list + filter, per-provider switch via `/provider` and same-provider model switch via `/model`)
 - Browser speech synthesis default + host `/voice` mode + gender/voice/rate settings
 - **Life workspace:** Start (optional focus) / Pause / Resume / Stop, 2.5s live activity feed, Status / Goals / Diary views, graceful host-unavailable state, `/life` slash shortcut
 - **DNA workspace:** room create / archive / restore / delete, archived filter, SSE live transcript with polling fallback, Send and Ask GRID, Record gap form, Level 2 Propose skill request, proposal cards with Approve / Reject / Request changes, expandable details (files, SKILL.md preview, test output, errors) and colored diffs, generations history, `/dna` slash shortcut

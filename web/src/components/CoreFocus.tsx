@@ -73,7 +73,7 @@ export function CoreFocus({
   if (!open) return null;
   const copy = STATE_COPY[orbState];
   const backend = modelInfo?.backend || health?.backend || "";
-  const isLocal = ["ollama", "lm_studio"].includes(backend);
+  const isLocal = ["ollama", "lm_studio", "magnitude"].includes(backend);
   const model = modelInfo?.model || health?.model || "unknown";
   const statusTone = orbState === "error" ? "error" : orbState === "approval" ? "warn" : "live";
 

@@ -1777,5 +1777,23 @@ class HostModeTests(unittest.IsolatedAsyncioTestCase):
             )
 
 
+class ProviderMetadataTests(unittest.TestCase):
+    def test_magnitude_provider_in_tui_definition_and_subcommands(self):
+        from grid_tui import TUI_SUBCOMMANDS, provider_definitions
+
+        providers = {row["id"]: row for row in provider_definitions()}
+        self.assertIn("magnitude", providers)
+        self.assertFalse(providers["magnitude"]["needs_key"])
+        self.assertTrue(providers["magnitude"].get("key_optional"))
+        self.assertEqual(
+            providers["magnitude"]["default_url"],
+            "http://127.0.0.1:10100/inference/v1",
+        )
+        self.assertIn(
+            "magnitude",
+            [row[0] for row in TUI_SUBCOMMANDS["/provider"]],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

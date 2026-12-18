@@ -277,15 +277,23 @@ def resolve_role_backend(
     defaults = {
         "ollama": "http://localhost:11434",
         "lm_studio": "http://localhost:1234/v1",
+        "magnitude": "http://127.0.0.1:10100/inference/v1",
         "openrouter": "https://openrouter.ai/api/v1",
         "openai": "https://api.openai.com/v1",
     }
-    base_url = (
-        role.base_url
-        or str(cfg.get("base_url") or "").strip()
-        or defaults.get(target_provider, "")
-        or str(getattr(base_backend, "base_url", "") or "")
-    ).rstrip("/")
+    if str(role.base_url or "").strip():
+        base_url = str(role.base_url).strip()
+    elif provider and provider != base_type:
+        # A role's provider override must not inherit the active provider's
+        # base_url from config.json (e.g. Ollama's port for Magnitude).
+        base_url = defaults.get(target_provider, "")
+    else:
+        base_url = (
+            str(cfg.get("base_url") or "").strip()
+            or defaults.get(target_provider, "")
+            or str(getattr(base_backend, "base_url", "") or "")
+        )
+    base_url = base_url.rstrip("/")
     try:
         backend = factory(target_provider, target_model, base_url)
     except Exception as exc:

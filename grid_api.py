@@ -131,6 +131,15 @@ PROVIDERS = (    {
         "package": "openai",
     },
     {
+        "id": "magnitude",
+        "name": "Magnitude",
+        "description": "Optional local server (run `magnitude serve`)",
+        "default_url": "http://127.0.0.1:10100/inference/v1",
+        "needs_key": False,
+        "key_optional": True,
+        "package": "openai",
+    },
+    {
         "id": "openrouter",
         "name": "OpenRouter",
         "description": "Cloud models via openrouter.ai",
@@ -152,6 +161,7 @@ PROVIDERS = (    {
 API_KEY_FIELDS = {
     "openrouter_api_key": "OpenRouter cloud models",
     "openai_api_key": "OpenAI cloud models",
+    "magnitude_api_key": "Magnitude remote server (optional; only for network-enabled servers)",
     "youtube_api_key": "YouTube comments and metadata",
     "shodan_api_key": "Shodan device search",
     "virustotal_api_key": "VirusTotal reputation",
@@ -3175,6 +3185,8 @@ class GridAPIServer:
                 row["key_set"] = bool(cfg.get("openrouter_api_key"))
             elif provider["id"] == "openai":
                 row["key_set"] = bool(cfg.get("openai_api_key"))
+            elif provider["id"] == "magnitude":
+                row["key_set"] = bool(str(cfg.get("magnitude_api_key") or "").strip())
             else:
                 row["key_set"] = True
             rows.append(row)
@@ -3204,8 +3216,10 @@ class GridAPIServer:
         key_name = {
             "openrouter": "openrouter_api_key",
             "openai": "openai_api_key",
+            "magnitude": "magnitude_api_key",
         }.get(provider, "")
-        if key_name and not api_key and not cfg.get(key_name):
+        key_required = provider in ("openrouter", "openai")
+        if key_required and not api_key and not cfg.get(key_name):
             return 400, {
                 "ok": False,
                 "error": f"{info['name']} API key is required",
@@ -3220,7 +3234,11 @@ class GridAPIServer:
         backend_cls = getattr(self.runtime, "LLMBackend", None)
         if backend_cls is None:
             return 500, {"ok": False, "error": "LLM backend is unavailable"}
-        key = api_key or (cfg.get(key_name, "") if key_name else "lm-studio")
+        key = (
+            api_key
+            or (str(cfg.get(key_name) or "") if key_name else "")
+            or ("magnitude-local" if provider == "magnitude" else "lm-studio")
+        )
         try:
             if provider == "ollama":
                 models = list(backend_cls.fetch_models(provider, base_url) or [])
@@ -3237,9 +3255,16 @@ class GridAPIServer:
             detail = str(exc)
             if key and len(key) > 8:
                 detail = detail.replace(key, "***")
+            hint = ""
+            if provider == "magnitude":
+                hint = (
+                    " Start Magnitude manually with: magnitude serve "
+                    f"(default {info['default_url']}). GRID never auto-starts, "
+                    "installs, or updates Magnitude."
+                )
             return 502, {
                 "ok": False,
-                "error": f"{info['name']} model list failed: {detail}",
+                "error": f"{info['name']} model list failed: {detail}{hint}",
             }
         return 200, {
             "ok": True,
@@ -3269,12 +3294,14 @@ class GridAPIServer:
         key_name = {
             "openrouter": "openrouter_api_key",
             "openai": "openai_api_key",
+            "magnitude": "magnitude_api_key",
         }.get(provider, "")
+        key_required = provider in ("openrouter", "openai")
         key_update: Dict[str, Any] = {}
         if key_name:
             if api_key:
                 key_update[key_name] = api_key
-            elif not cfg.get(key_name):
+            elif key_required and not cfg.get(key_name):
                 return 400, {
                     "ok": False,
                     "error": f"{info['name']} API key is required",

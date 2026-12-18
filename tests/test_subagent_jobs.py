@@ -176,6 +176,38 @@ class SubagentRoleConfigTests(unittest.TestCase):
         self.assertIs(same, base)
         self.assertEqual(error, "")
 
+    def test_magnitude_role_override_uses_magnitude_default_url(self):
+        base = ScriptedBackend([])
+        resolved = roles_for(
+            {
+                "subagents": {
+                    "roles": {
+                        "researcher": {
+                            "provider": "magnitude",
+                            "model": "local:model-a",
+                        }
+                    }
+                }
+            }
+        )
+        FakeBackendClass.created.clear()
+        backend, error = resolve_role_backend(
+            resolved["researcher"],
+            base,
+            {
+                "backend_type": "ollama",
+                "base_url": "http://localhost:11434",
+                "model": "base-model",
+            },
+            backend_factory=FakeBackendClass,
+        )
+        self.assertEqual(error, "")
+        self.assertEqual(backend.type, "magnitude")
+        self.assertEqual(backend.model, "local:model-a")
+        self.assertEqual(
+            backend.base_url, "http://127.0.0.1:10100/inference/v1"
+        )
+
     def test_run_subagent_uses_role_model_override_and_limits(self):
         config = {
             "subagents": {
