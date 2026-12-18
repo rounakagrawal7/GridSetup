@@ -53,7 +53,17 @@ class InstallerBuilderTests(unittest.TestCase):
             self.assertTrue((stage / "grid_agent.py").is_file())
             self.assertTrue((stage / "grid_core" / "gateway.py").is_file())
             self.assertTrue((stage / "grid_core" / "updater.py").is_file())
+            self.assertTrue((stage / "grid_core" / "transcript_index.py").is_file())
+            self.assertTrue((stage / "grid_core" / "user_model.py").is_file())
+            self.assertTrue((stage / "docs" / "ECOSYSTEM_RESEARCH_2026-12-18.md").is_file())
             self.assertTrue((stage / "web" / "dist" / "index.html").is_file())
+            web_bundles = list((stage / "web" / "dist" / "assets").glob("index-*.js"))
+            self.assertTrue(web_bundles)
+            web_js = "\n".join(
+                path.read_text(encoding="utf-8", errors="ignore") for path in web_bundles
+            )
+            for needle in ("User model", "Save to profile", "CONTEXT"):
+                self.assertIn(needle, web_js)
             self.assertTrue((stage / "uninstall.ps1").is_file())
             self.assertTrue((stage / "launch_grid.cmd").is_file())
             self.assertEqual(

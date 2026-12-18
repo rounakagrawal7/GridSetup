@@ -30,6 +30,8 @@
 
 > **New to GRID?** The **[GRID Tools Test Guide](GRID_Tools_Test_Guide.docx)** is the full manual with tool descriptions, command reference and examples.
 
+> **Latest — Dec 19, 2026:** memory depth pass and Web/Desktop polish — every host chat turn (Desktop, Web, Android, host-connected TUI, gateway) now feeds `memory.md`, transcript indexing and the every-5-turn distillation; new transcript FTS5 search with LLM session summaries; a confidence-scored **user model**; reviewable **memory nudges** + duplicate consolidation; and a live **CONTEXT** meter in chat with **User model** and **Nudges** tabs in the Memory workspace. See [CHANGELOG.md](CHANGELOG.md) and the refreshed [Hermes / OpenClaw comparison & ecosystem research](docs/ECOSYSTEM_RESEARCH_2026-12-18.md).
+
 ---
 
 ## Table of contents
@@ -78,7 +80,7 @@ One Python host owns the runtime, the database and the tool policy. Every client
 What makes GRID different from a general chat wrapper:
 
 - **GRID Life** — a persistent agent layer with identity, goals, commitments, heartbeat, quiet hours, iLog and a first-person diary.
-- **Layered memory** — user profile, DuckDB atoms and scenarios, transcript, offloaded refs, provenance, tombstones and hybrid semantic + keyword recall.
+- **Layered memory** - user profile, confidence-scored user model, DuckDB atoms and scenarios, searchable transcript FTS5 with session summaries, offloaded refs, provenance, tombstones, memory nudges with duplicate consolidation, hybrid semantic + keyword recall and a live context-window breakdown.
 - **DNA evolution** — a human-approved skill pipeline where GRID and OpenCode stage, test, diff and propose new skills; nothing is adopted without your decision.
 - **Field toolkit** — 89 tools in a default checkout covering OSINT, network recon, authorized passive REA, SDR/radio, satellites, microcontrollers, computer vision, flight/weather, documents, browser automation and more.
 - **Safe-by-default security** — network allowlist, fail-closed Docker shell sandbox, permission modes, approval gates, redacted audit log, scoped DNA token, and cookie/CSP-protected web sessions.
@@ -194,7 +196,7 @@ The installer creates `.venv`, installs dependencies, creates `config.json`, and
 
 ### 2b. Standalone Windows installer (no Python required)
 
-Download the latest `GRID-Setup-<version>.exe` from [GitHub Releases](https://github.com/rounakagrawal7/GridSetup/releases), run it and open **GRID** from the Start Menu/Desktop shortcut. The installer is per-user (no admin) into `%LOCALAPPDATA%\GRID\app`, bundles a private Python runtime, the Compose Desktop `GRID.exe`, `web/dist`, skills and an uninstaller, and preserves local config/memory on update. Optional tray-at-sign-in and background-Life checkboxes are **off by default**.
+When an installer asset is attached to a [GitHub Release](https://github.com/rounakagrawal7/GridSetup/releases) (the Release workflow builds `GRID-Setup-<version>.exe` on `v*` tags and can be run manually from the Actions tab), download it, run it and open **GRID** from the Start Menu/Desktop shortcut. The installer is per-user (no admin) into `%LOCALAPPDATA%\GRID\app`, bundles a private Python runtime, the Compose Desktop `GRID.exe`, `web/dist`, skills, the latest memory modules and docs plus an uninstaller, and preserves local config/memory on update. Optional tray-at-sign-in and background-Life checkboxes are **off by default**.
 
 ```powershell
 # Build locally (downloads embeddable Python + pip wheels, compiles bootstrapper with csc.exe)
@@ -284,7 +286,7 @@ powershell -ExecutionPolicy Bypass -File .\install_launchers.ps1
 
 # Portable source bundle for sharing without local state
 .\.venv\Scripts\python.exe tools\build_bundle.py
-# → dist/GRID-3.0.0.zip (tracked files only; no config/refs/run/logs)
+# → dist/GRID-3.2.0.zip (tracked files only; no config/refs/run/logs)
 ```
 
 ---
