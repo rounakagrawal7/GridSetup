@@ -968,7 +968,7 @@ class APITestCase(unittest.TestCase):
 
         saved = {}
         with mock.patch.object(grid_agent, "HAS_OPENAI", True), \
-                mock.patch.object(grid_agent, "OpenAI", FakeOpenAI), \
+                mock.patch.object(grid_agent, "OpenAI", FakeOpenAI, create=True), \
                 mock.patch.object(grid_agent, "load_config", return_value={}), \
                 mock.patch.object(
                     grid_agent,
@@ -997,7 +997,7 @@ class APITestCase(unittest.TestCase):
         saved.clear()
         seen.clear()
         with mock.patch.object(grid_agent, "HAS_OPENAI", True), \
-                mock.patch.object(grid_agent, "OpenAI", FakeOpenAI), \
+                mock.patch.object(grid_agent, "OpenAI", FakeOpenAI, create=True), \
                 mock.patch.object(grid_agent, "load_config", return_value={}), \
                 mock.patch.object(
                     grid_agent,
@@ -1028,7 +1028,7 @@ class APITestCase(unittest.TestCase):
                 raise RuntimeError("Connection error.")
 
         with mock.patch.object(grid_agent, "HAS_OPENAI", True), \
-                mock.patch.object(grid_agent, "OpenAI", FailingOpenAI), \
+                mock.patch.object(grid_agent, "OpenAI", FailingOpenAI, create=True), \
                 mock.patch.object(grid_agent, "load_config", return_value={}):
             response = requests.post(
                 f"{self.base}/provider/models",

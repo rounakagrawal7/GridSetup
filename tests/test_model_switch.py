@@ -218,7 +218,7 @@ class MagnitudePresetTests(unittest.TestCase):
                     return SimpleNamespace()
 
                 with mock.patch("grid_agent.load_config", return_value=cfg), \
-                        mock.patch("grid_agent.OpenAI", side_effect=factory), \
+                        mock.patch("grid_agent.OpenAI", side_effect=factory, create=True), \
                         mock.patch("grid_agent.HAS_OPENAI", True):
                     LLMBackend("magnitude", "local:model", MAGNITUDE_DEFAULT_URL)
                 self.assertEqual(captured["base_url"], MAGNITUDE_DEFAULT_URL)
@@ -238,7 +238,7 @@ class MagnitudePresetTests(unittest.TestCase):
                     return client
 
                 with mock.patch("grid_agent.load_config", return_value=cfg), \
-                        mock.patch("grid_agent.OpenAI", side_effect=factory), \
+                        mock.patch("grid_agent.OpenAI", side_effect=factory, create=True), \
                         mock.patch("grid_agent.HAS_OPENAI", True):
                     models = LLMBackend.fetch_models(
                         "magnitude", MAGNITUDE_DEFAULT_URL
