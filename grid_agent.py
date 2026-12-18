@@ -30,7 +30,7 @@ from rich.table import Table
 from grid_db import GridDB
 from grid_pb import PocketBaseManager
 from grid_skills import SkillManager
-from grid_context import compress_messages
+from grid_context import compress_messages, compress_messages_with_info
 from grid_core.config import (
     CONFIG_FILE,
     MEMORY_FILE,
@@ -42,6 +42,8 @@ from grid_core.refs import RefIndex
 from grid_core.planner import Planner
 from grid_core.memory import Memory
 from grid_core.memory_search import hybrid_recall
+from grid_core.transcript_index import TranscriptIndex
+from grid_core.user_model import UserModel
 from grid_core.text import (
     estimate_tokens,
     strip_markdown,
@@ -358,7 +360,10 @@ class LLMBackend:
                 self._client = _ollama
 
     def chat(self, messages: List[Dict], temperature: float = 0.7) -> str:
-        messages = compress_messages(messages, self.model, self.compress_context)
+        messages, compression_info = compress_messages_with_info(
+            messages, self.model, self.compress_context
+        )
+        self.last_compression = compression_info
         try:
             if self.type in ("lm_studio", "openrouter", "openai"):
                 resp = self._client.chat.completions.create(
@@ -387,7 +392,10 @@ class LLMBackend:
     def chat_stream(self, messages: List[Dict], temperature: float = 0.7):
         import queue
         import threading
-        messages = compress_messages(messages, self.model, self.compress_context)
+        messages, compression_info = compress_messages_with_info(
+            messages, self.model, self.compress_context
+        )
+        self.last_compression = compression_info
         chunks = queue.Queue()
         state = {"error": "", "done": False}
 
@@ -668,6 +676,338 @@ class Recaller:
         os.makedirs(REFS_DIR, exist_ok=True)
         self.turn = 0
         self._persona = self._load_persona()
+        self._transcript_path = ""
+        self._transcript_obj = None
+        self._model_path = ""
+        self._model_obj = None
+
+    # -- transcript index, user model & nudges (lazy, refs-relative) -----
+    def _transcript(self) -> TranscriptIndex:
+        path = os.path.join(REFS_DIR, "transcript_index.db")
+        if getattr(self, "_transcript_obj", None) is None or self._transcript_path != path:
+            self._transcript_path = path
+            self._transcript_obj = TranscriptIndex(REFS_DIR)
+            history = getattr(self.memory, "history", None) or []
+            if history:
+                try:
+                    self._transcript_obj.index_history(
+                        history, session_id="local", source="terminal"
+                    )
+                except Exception:
+                    pass
+        return self._transcript_obj
+
+    def ensure_transcript(self) -> None:
+        """Initialize the transcript index now (before adding a new turn)."""
+        try:
+            self._transcript()
+        except Exception:
+            pass
+
+    def _user_model(self) -> UserModel:
+        path = os.path.join(REFS_DIR, "user_model.json")
+        if getattr(self, "_model_obj", None) is None or self._model_path != path:
+            self._model_path = path
+            self._model_obj = UserModel(path)
+        return self._model_obj
+
+    def _fact_lines(self) -> List[str]:
+        facts = []
+        skip = False
+        for line in (self._persona or "").splitlines():
+            if line.startswith("## "):
+                skip = line.strip().lower() == "## boundaries & notes"
+            stripped = line.strip()
+            if skip or not stripped.startswith("-"):
+                continue
+            fact = stripped.lstrip("- ").strip()
+            if fact:
+                facts.append(fact)
+        return facts
+
+    def _sync_user_model_from_profile(self) -> None:
+        try:
+            facts = self._fact_lines()
+            model = self._user_model()
+            if facts:
+                model.sync_facts(facts, source="profile")
+        except Exception:
+            pass
+
+    def _record_user_model_fact(self, fact: str, source: str = "profile") -> None:
+        try:
+            self._user_model().observe(fact, source=source)
+            self._sync_user_model_from_profile()
+        except Exception:
+            pass
+
+    # -- memory nudges (candidate durable facts awaiting confirmation) ---
+    CANDIDATE_FACT_RE = re.compile(
+        r"\b(?:i\s+(?:prefer|like|love|use|work\s+on|live\s+in|am\s+based\s+in|"
+        r"am\s+learning|am\s+building|am\s+working\s+on)|"
+        r"i(?:'m|\s+am)\s+(?:based\s+in|living\s+in|building|working\s+on|learning|"
+        r"from|a\s+fan\s+of)|my\s+name\s+is|call\s+me)\b",
+        re.IGNORECASE,
+    )
+    _NUDGE_PII_RE = re.compile(r"@|\+?\d[\d -]{7,}\d")
+    MAX_PENDING_NUDGES = 8
+
+    def _nudges_file(self) -> str:
+        return os.path.join(REFS_DIR, "memory_nudges.json")
+
+    def _load_nudges(self) -> List[Dict[str, Any]]:
+        try:
+            with open(self._nudges_file(), "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+            items = data.get("nudges") if isinstance(data, dict) else []
+            return [item for item in (items or []) if isinstance(item, dict)]
+        except (OSError, ValueError, TypeError):
+            return []
+
+    def _save_nudges(self, items: List[Dict[str, Any]]) -> None:
+        try:
+            os.makedirs(REFS_DIR, exist_ok=True)
+            with open(self._nudges_file(), "w", encoding="utf-8") as handle:
+                json.dump({"nudges": list(items)[-20:]}, handle, indent=2)
+        except (OSError, TypeError, ValueError):
+            pass
+
+    def pending_nudges(self) -> List[Dict[str, Any]]:
+        return [
+            item for item in self._load_nudges()
+            if str(item.get("status") or "pending").lower() == "pending"
+        ]
+
+    def observe_turn(self, user_text: str) -> List[Dict[str, Any]]:
+        """Detect candidate durable facts in a user turn and queue memory nudges."""
+        text = str(user_text or "").strip()
+        if len(text) < 6:
+            return []
+        profile_keys = {
+            self._fact_key(fact.lstrip("- ")) for fact in self._fact_lines()
+        }
+        pending = self.pending_nudges()
+        pending_keys = {
+            self._fact_key(str(item.get("text") or "")) for item in pending
+        }
+        items = self._load_nudges()
+        added: List[Dict[str, Any]] = []
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+            sentence = sentence.strip()
+            if not sentence or not self.CANDIDATE_FACT_RE.search(sentence):
+                continue
+            if sentence.endswith("?"):
+                continue
+            candidate = self._clean_fact(sentence)
+            if not candidate or len(candidate) < 6 or len(candidate) > 200:
+                continue
+            if self.SECRET_RE.search(candidate) or self._NUDGE_PII_RE.search(candidate):
+                continue
+            key = self._fact_key(candidate)
+            if not key:
+                continue
+            if any(key == pk or key in pk or pk in key for pk in profile_keys if pk):
+                continue
+            if any(key == pk or key in pk or pk in key for pk in pending_keys if pk):
+                continue
+            if self.db is not None:
+                try:
+                    if self.db._is_tombstoned("profile", candidate):
+                        continue
+                except Exception:
+                    pass
+            if len(pending) >= self.MAX_PENDING_NUDGES:
+                for old in pending:
+                    old["status"] = "dismissed"
+                    old["resolved_at"] = time.time()
+                pending = []
+                pending_keys = set()
+            item = {
+                "id": "nud_" + uuid.uuid4().hex[:8],
+                "text": candidate,
+                "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "status": "pending",
+            }
+            items.append(item)
+            pending.append(item)
+            pending_keys.add(key)
+            profile_keys.add(key)
+            added.append(item)
+        if added:
+            self._save_nudges(items)
+        return added
+
+    def accept_nudge(self, nudge_id: str) -> str:
+        wanted = str(nudge_id or "").strip()
+        items = self._load_nudges()
+        target = None
+        for item in items:
+            if str(item.get("id") or "") == wanted and str(item.get("status") or "pending") == "pending":
+                target = item
+                break
+        if target is None:
+            return f"No pending memory nudge with id: {wanted}"
+        message = self.remember(str(target.get("text") or ""))
+        target["status"] = "accepted"
+        target["resolved_at"] = time.time()
+        self._save_nudges(items)
+        return message
+
+    def dismiss_nudge(self, nudge_id: str) -> str:
+        wanted = str(nudge_id or "").strip()
+        items = self._load_nudges()
+        for item in items:
+            if str(item.get("id") or "") == wanted and str(item.get("status") or "pending") == "pending":
+                item["status"] = "dismissed"
+                item["resolved_at"] = time.time()
+                self._save_nudges(items)
+                return f"Dismissed memory nudge {wanted}."
+        return f"No pending memory nudge with id: {wanted}"
+
+    def memory_nudges_text(self) -> str:
+        pending = self.pending_nudges()
+        if not pending:
+            return "No pending memory nudges."
+        lines = ["Pending memory nudges (candidate durable facts not yet saved):"]
+        for item in pending:
+            when = str(item.get("created_at") or "")[:16].replace("T", " ")
+            lines.append(
+                f"- [{item.get('id')}] {item.get('text')}"
+                + (f" ({when})" if when else "")
+            )
+        lines.append("Use /memory nudge accept <id> or /memory nudge dismiss <id>.")
+        return "\n".join(lines)
+
+    # -- transcript search / summaries / consolidation -------------------
+    def search_transcripts(self, query: str, limit: int = 5) -> List[Dict[str, Any]]:
+        query = str(query or "").strip()
+        if len(query) < 3:
+            return []
+        try:
+            return self._transcript().search(query, limit=limit)
+        except Exception:
+            return []
+
+    def transcript_history_text(self, query: str, limit: int = 5) -> str:
+        rows = self.search_transcripts(query, limit=limit)
+        return TranscriptIndex.format_rows(rows) if rows else "No matching transcript turns."
+
+    def transcript_sessions_text(self) -> str:
+        try:
+            rows = self._transcript().sessions(limit=20)
+        except Exception:
+            rows = []
+        return (
+            TranscriptIndex.format_sessions(rows)
+            if rows
+            else "No indexed conversation sessions yet."
+        )
+
+    def summarize_session(self, session_id: str = "") -> str:
+        sid = str(session_id or "").strip()
+        turns: List[Dict[str, str]] = []
+        try:
+            transcript = self._transcript()
+            if sid:
+                turns = transcript.session_turns(sid)
+            else:
+                sessions = transcript.sessions(limit=1)
+                if sessions:
+                    sid = str(sessions[0].get("session_id") or "local")
+                    turns = transcript.session_turns(sid)
+        except Exception:
+            turns = []
+        if not turns:
+            history = getattr(self.memory, "history", None) or []
+            turns = [dict(turn) for turn in history if isinstance(turn, dict)]
+            sid = sid or "local"
+        if not turns:
+            return "No conversation transcript to summarize yet."
+        lines = []
+        for turn in turns[-60:]:
+            role = "USER" if str(turn.get("role")) == "user" else "GRID"
+            content = str(turn.get("content") or "").strip().replace("\n", " ")
+            if content:
+                lines.append(f"{role}: {content[:500]}")
+        if not lines:
+            return "No conversation transcript to summarize yet."
+        prompt = (
+            "Summarize this conversation in 2-4 sentences for long-term memory search. "
+            "Focus on the user's goals, decisions, facts learned, open tasks and outcomes. "
+            "Be specific and do not invent details."
+        )
+        try:
+            summary = self.backend.chat(
+                [
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content": "\n".join(lines)[:7000]},
+                ],
+                temperature=0.2,
+            )
+        except Exception as exc:
+            return f"Could not summarize session: {exc}"
+        summary = str(summary or "").strip()
+        if not summary:
+            return "Could not summarize session (empty reply)."
+        stored = False
+        try:
+            stored = self._transcript().store_summary(sid, summary)
+        except Exception:
+            stored = False
+        suffix = "" if stored else " (not indexed)"
+        return f"Session summary saved for {sid}{suffix}:\n{summary}"
+
+    def consolidate(self) -> str:
+        db = getattr(self, "db", None)
+        if db is None:
+            return "Memory store is unavailable."
+        try:
+            counts = db.consolidate_memory()
+        except Exception as exc:
+            return f"Consolidation failed: {exc}"
+        atoms = int(counts.get("atoms", 0) or 0)
+        scenarios = int(counts.get("scenarios", 0) or 0)
+        if not atoms and not scenarios:
+            return "Memory already consolidated - no duplicate atoms or scenarios found."
+        return (
+            f"Consolidated memory: merged {atoms} duplicate atom(s) and "
+            f"{scenarios} duplicate scenario(s)."
+        )
+
+    def user_model_text(self) -> str:
+        self._sync_user_model_from_profile()
+        described = self._user_model().describe()
+        return ("User model (inferred):\n" + described) if described else "No user model traits yet."
+
+    def user_model_entries(self) -> List[Dict[str, Any]]:
+        self._sync_user_model_from_profile()
+        return self._user_model().entries()
+
+    def after_turn(self, user_text: str, assistant_text: str, session_id: str = "local") -> None:
+        """Post-turn hook: index transcript, detect nudges, sync model, advance distill."""
+        text = str(user_text or "").strip()
+        reply = str(assistant_text or "").strip()
+        if not text or not reply or reply.startswith("[Conversation error]"):
+            return
+        try:
+            transcript = self._transcript()
+            expected = (text[:4000].strip(), reply[:4000].strip())
+            if transcript.last_pair(session_id) != expected:
+                transcript.append_pair(session_id, text, reply)
+        except Exception:
+            pass
+        try:
+            self.observe_turn(text)
+        except Exception:
+            pass
+        try:
+            self._sync_user_model_from_profile()
+        except Exception:
+            pass
+        try:
+            self.tick()
+        except Exception:
+            pass
 
     def _load_persona(self) -> str:
         try:
@@ -816,6 +1156,7 @@ class Recaller:
         self._add_fact(fact)
         self._save_persona()
         self._record_profile_provenance(fact, source_kind="user")
+        self._record_user_model_fact(fact, source="user")
         return f"Saved to your profile: {fact}"
 
     def forget(self, fact: str) -> str:
@@ -852,6 +1193,11 @@ class Recaller:
                     )
                 except Exception:
                     pass
+        for removed_fact in removed_facts:
+            try:
+                self._user_model().forget(removed_fact)
+            except Exception:
+                pass
         return f"Removed {removed} profile fact(s) matching: {fact}"
 
     def profile_text(self) -> str:
@@ -878,6 +1224,10 @@ class Recaller:
     def clear_profile(self) -> str:
         self._persona = ""
         self._save_persona()
+        try:
+            self._user_model().clear()
+        except Exception:
+            pass
         return "User profile cleared."
 
     def _merge_facts(self, facts: List[str], source_kind: str = "distilled") -> int:
@@ -898,6 +1248,7 @@ class Recaller:
             self._add_fact(fact)
             existing.add(key)
             self._record_profile_provenance(fact, source_kind=source_kind)
+            self._record_user_model_fact(fact, source=source_kind)
             added += 1
         if added:
             self._save_persona()
@@ -1027,7 +1378,7 @@ class Recaller:
             return f"(ref {ref_id} not found)"
 
     def build_context(self, user_input: str) -> str:
-        """Profile + recalled facts/scenarios relevant to the current input."""
+        """Profile, inferred user model, recalled facts, past sessions and nudges."""
         blocks = []
         self._reload()
         if self._profile_lines():
@@ -1036,6 +1387,16 @@ class Recaller:
                 "Use these facts about the user; do not ask them to repeat them.\n"
                 + self._persona.strip()
             )
+        try:
+            self._sync_user_model_from_profile()
+            described = self._user_model().describe()
+            if described:
+                blocks.append(
+                    "=== USER MODEL (inferred preferences; use gently) ===\n"
+                    + described
+                )
+        except Exception:
+            pass
         if self.db is not None:
             try:
                 recalled = hybrid_recall(
@@ -1053,6 +1414,29 @@ class Recaller:
                         blocks.append("=== RECALLED MEMORY (relevant context) ===\n" + recalled)
                 except Exception:
                     pass
+        try:
+            matches = self.search_transcripts(user_input, limit=3)
+            if matches:
+                blocks.append(
+                    "=== PAST SESSION MATCHES (transcript search) ===\n"
+                    + TranscriptIndex.format_rows(matches)
+                )
+        except Exception:
+            pass
+        try:
+            pending = self.pending_nudges()[:3]
+            if pending:
+                lines = [
+                    "=== MEMORY NUDGES (candidate durable facts from recent turns) ===",
+                ]
+                for item in pending:
+                    lines.append(f"- [{item.get('id')}] {item.get('text')}")
+                lines.append(
+                    "Save with /memory nudge accept <id> or dismiss with /memory nudge dismiss <id>."
+                )
+                blocks.append("\n".join(lines))
+        except Exception:
+            pass
         return "\n\n".join(blocks)
 
     def profile_entries(self) -> List[Dict[str, Any]]:
@@ -3350,6 +3734,45 @@ def main(argv=None):
                                 f"  [{M}]{hybrid_recall(recaller.db, sub[7:].strip(), load_config(), limit=5) or 'No matching memory.'}[/]\n"
                             )
                             continue
+                        if low in ("sessions", "history", "transcripts"):
+                            console.print(f"  [{M}]{recaller.transcript_sessions_text()}[/]\n")
+                            continue
+                        if low.startswith("history ") or low.startswith("sessions "):
+                            query = sub.split(maxsplit=1)[1].strip()
+                            console.print(f"  [{M}]{recaller.transcript_history_text(query, limit=5)}[/]\n")
+                            continue
+                        if low == "summarize-session" or low.startswith("summarize-session "):
+                            sid = sub.split(maxsplit=1)[1].strip() if " " in sub else ""
+                            console.print(f"  [{M}]{recaller.summarize_session(sid)}[/]\n")
+                            continue
+                        if low in ("usermodel", "user-model"):
+                            console.print(f"  [{M}]{recaller.user_model_text()}[/]\n")
+                            continue
+                        if low == "nudges":
+                            console.print(f"  [{M}]{recaller.memory_nudges_text()}[/]\n")
+                            continue
+                        if low.startswith("nudge "):
+                            parts2 = sub.split(maxsplit=2)
+                            action = parts2[1].lower() if len(parts2) > 1 else ""
+                            target_id = parts2[2].strip() if len(parts2) > 2 else ""
+                            if action == "accept" and target_id:
+                                console.print(f"  [{M}]{recaller.accept_nudge(target_id)}[/]\n")
+                            elif action == "dismiss" and target_id:
+                                console.print(f"  [{M}]{recaller.dismiss_nudge(target_id)}[/]\n")
+                            else:
+                                console.print(f"  [{M_DIM}]Usage: /memory nudge accept <id> | /memory nudge dismiss <id>[/]\n")
+                            continue
+                        if low == "consolidate":
+                            console.print(f"  [{M}]{recaller.consolidate()}[/]\n")
+                            continue
+                        if low == "context":
+                            from grid_context import format_context_breakdown, merge_compression_info
+                            breakdown = merge_compression_info(
+                                getattr(orchestrator, "last_context_breakdown", None),
+                                getattr(getattr(orchestrator, "backend", None), "last_compression", None),
+                            )
+                            console.print(f"  [{M}]{format_context_breakdown(breakdown)}[/]\n")
+                            continue
                         if low.startswith("forget-item "):
                             parts2 = sub.split(maxsplit=2)
                             if len(parts2) < 3:
@@ -3669,10 +4092,19 @@ def main(argv=None):
                         voice_auto_speak(response, load_config())
                     except Exception:
                         pass
+                    if recaller is not None:
+                        try:
+                            recaller.ensure_transcript()
+                        except Exception:
+                            pass
                     memory.add_turn(user_input, response)
                     if recaller is not None:
                         try:
-                            recaller.tick()
+                            after_turn = getattr(recaller, "after_turn", None)
+                            if callable(after_turn):
+                                after_turn(user_input, response)
+                            else:
+                                recaller.tick()
                         except Exception:
                             pass
                     if Tools.pb and Tools.pb.token:

@@ -1299,12 +1299,25 @@ class AutopilotRunner(AwakeRunner):
         )
         reply = self._backend_chat(prompt, text, temperature=0.7)
         memory = getattr(self.orchestrator, "memory", None)
+        recaller = getattr(self.orchestrator, "recaller", None)
         add_turn = getattr(memory, "add_turn", None)
         if callable(add_turn) and reply and not reply.startswith("[Conversation error]"):
+            ensure = getattr(recaller, "ensure_transcript", None)
+            if callable(ensure):
+                try:
+                    ensure()
+                except Exception:
+                    pass
             try:
                 add_turn(text, reply)
             except Exception:
                 pass
+            after_turn = getattr(recaller, "after_turn", None)
+            if callable(after_turn):
+                try:
+                    after_turn(text, reply)
+                except Exception:
+                    pass
         return reply
 
     # -- work ------------------------------------------------------------

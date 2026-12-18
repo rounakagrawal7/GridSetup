@@ -12,6 +12,14 @@ Sources: GitHub REST API and raw READMEs for `NousResearch/hermes-agent` and
 `https://github.com/trending?since=monthly` read on Dec 18, 2026; candidate repo metadata,
 licenses and READMEs via the GitHub API.
 
+> **Update — Dec 19, 2026:** memory was re-audited against the full codebase (it was stronger
+> than this note's first quick scan implied) and the four memory gaps below were implemented:
+> host-API turn recording + distillation wiring, transcript FTS5 search with session summaries,
+> user-model layer with memory nudges + consolidation, and context breakdown/compression
+> visibility. Corrected memory rating: **GRID ~8.4/10** (at parity with OpenClaw ~8.2–8.5 and
+> ~0.5 behind Hermes ~9.0; GRID leads on provenance/tombstoning governance). Details in
+> P1 item 6.
+
 ---
 
 ## 1. Hermes Agent (NousResearch/hermes-agent) — v1.0.4 → v1.0.7
@@ -136,10 +144,32 @@ life/field-ops identity.
 
 ### P1 — valuable next
 
-6. **Memory depth.** Add FTS5 search across full session transcripts with LLM summaries (GRID
-   has atoms/scenarios/refs FTS5 + hybrid recall, not transcript-level session search),
-   a dialectic user-model layer, consolidation "nudges", and context-compaction/breakdown
-   visibility in chat.
+6. **Memory depth — re-audited and implemented Dec 19, 2026.** Correction to the original
+   quick scan: GRID memory was already deeper than a 7.5/10 implied (layered profile / atoms /
+   scenarios / refs, hybrid keyword + embedding recall, provenance/tombstones, FTS5 over
+   offloaded refs, a Memory browser) — composite **~8.4/10**, at parity with OpenClaw and
+   ~0.5 behind Hermes. Hermes still leads slightly on fully automatic session summarization and
+   user modeling. Fixes shipped Dec 19:
+   - **Host API wiring bug fixed:** `GridAPIServer._record_turn` now runs after every host chat
+     turn (`/api/v1/agent` and gateway replies): appends to `memory.md`, saves, indexes the
+     transcript, detects nudges, syncs the user model and calls `Recaller.after_turn()`/`tick()`
+     so the every-5-turn distillation works for Desktop, Web, Android, host-connected TUI and
+     gateway chats (previously only the classic CLI and local TUI called `add_turn()`/`tick()`).
+   - **Transcript FTS5 + session summaries:** `grid_core/transcript_index.py`
+     (`refs/transcript_index.db`) indexes past turns from `memory.md` and host threads; matches
+     are injected as `PAST SESSION MATCHES`; `/memory history <q>`, `/memory sessions` and
+     `/memory summarize-session [id]` (LLM summary stored as a searchable summary row).
+   - **User-model layer + nudges/consolidation:** `grid_core/user_model.py`
+     (`refs/user_model.json`: dimensions, confidence, evidence; injected as `USER MODEL`);
+     `Recaller.observe_turn` queues candidate durable facts (`refs/memory_nudges.json`) with
+     `/memory nudges` + `/memory nudge accept|dismiss <id>`; `GridDB.consolidate_memory()` +
+     `/memory consolidate` merge duplicate atoms/scenarios.
+   - **Context compaction visibility:** `grid_context.py` token breakdown by category and
+     `compress_messages_with_info`; `/memory context` prints it; the `grid.stats` chat event now
+     carries `context` including Headroom compression before/after tokens.
+   Remaining polish: add user-model/nudge tabs to the Web Memory workspace and a live in-chat
+   context meter in Desktop/Web chat (data already ships in `/api/v1/memory` and
+   `grid.stats.context`), and optionally deepen trait synthesis with LLM assistance.
 7. **Providers & local runtimes UX.** Add provider presets (Anthropic, Gemini, DeepSeek, Groq,
    any OpenAI-compatible server), model pull/manage from Settings (Ollama pull, server discovery),
    optional low-VRAM local runtime evaluation, and an optional managed tool gateway (web
@@ -235,3 +265,11 @@ Not relevant to GRID (skipped): `BitterSecurity/Decepticon` is borderline (watch
 9. Remote execution: named SSH machines + pluggable sandbox backends behind approvals.
 10. Client polish: Android notifications, crash-recovery notice, Side-Chat-style thread question,
     in-chat diffs + context breakdown, Desktop ghost next-prompt suggestions.
+
+**Completed (Dec 19, 2026):**
+
+11. Memory gaps fixed: host-API turn recording + distillation wiring (`grid_api._record_turn`),
+    transcript FTS5 + session summaries (`grid_core/transcript_index.py`), user model + memory
+    nudges + consolidation (`grid_core/user_model.py`, `grid_db.consolidate_memory`), and
+    context breakdown/compression visibility (`grid_context.py`, `grid.stats.context`,
+    `/memory context`), with 13 new tests in `tests/test_memory_gaps.py`.

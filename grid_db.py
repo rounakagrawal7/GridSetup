@@ -790,6 +790,78 @@ class GridDB:
         for tbl in ("memory_atoms", "memory_scenarios", "memory_refs", "memory_provenance", "memory_embeddings"):
             self.conn.execute(f"DELETE FROM {tbl}")
 
+    def consolidate_memory(self) -> dict:
+        """Merge duplicate/near-duplicate atoms and scenarios into the canonical row.
+
+        Exact normalized duplicates and near-duplicates (SequenceMatcher ratio >=
+        0.94 for texts of 12+ characters) are removed; their embeddings are
+        deleted and provenance is marked ``merged``. Returns merge counts.
+        """
+        import difflib
+
+        def norm(text):
+            return re.sub(r"[^a-z0-9 ]+", " ", str(text or "").lower()).strip()
+
+        def similar(left, right):
+            a, b = norm(left), norm(right)
+            if not a or not b:
+                return False
+            if a == b:
+                return True
+            if min(len(a), len(b)) < 12:
+                return False
+            return difflib.SequenceMatcher(None, a, b).ratio() >= 0.94
+
+        merged = {"atoms": 0, "scenarios": 0}
+        try:
+            atoms = self.conn.execute(
+                "SELECT id, fact FROM memory_atoms ORDER BY id"
+            ).fetchall()
+        except Exception:
+            atoms = []
+        kept_atoms = []
+        for atom_id, fact in atoms:
+            if any(similar(fact, kept_fact) for _kid, kept_fact in kept_atoms):
+                try:
+                    self.conn.execute(
+                        "DELETE FROM memory_atoms WHERE id = ?", [int(atom_id)]
+                    )
+                    self.delete_memory_embedding("atom", str(atom_id))
+                    self.set_memory_provenance(
+                        "atom", str(atom_id), text=fact,
+                        source_kind="merged", status="merged",
+                    )
+                    merged["atoms"] += 1
+                except Exception:
+                    pass
+            else:
+                kept_atoms.append((atom_id, fact))
+        try:
+            scenarios = self.conn.execute(
+                "SELECT id, title, body FROM memory_scenarios ORDER BY id"
+            ).fetchall()
+        except Exception:
+            scenarios = []
+        kept_scenarios = []
+        for scenario_id, title, body in scenarios:
+            combined = f"{title}: {body}"
+            if any(similar(combined, kept_combined) for _kid, kept_combined in kept_scenarios):
+                try:
+                    self.conn.execute(
+                        "DELETE FROM memory_scenarios WHERE id = ?", [int(scenario_id)]
+                    )
+                    self.delete_memory_embedding("scenario", str(scenario_id))
+                    self.set_memory_provenance(
+                        "scenario", str(scenario_id), text=combined,
+                        source_kind="merged", status="merged",
+                    )
+                    merged["scenarios"] += 1
+                except Exception:
+                    pass
+            else:
+                kept_scenarios.append((scenario_id, combined))
+        return merged
+
     def memory_status(self) -> int:
         if self.conn is None:
             return 0

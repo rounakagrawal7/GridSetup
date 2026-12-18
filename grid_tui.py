@@ -187,12 +187,20 @@ STATIC_SUBCOMMANDS = {
         ("status", "Memory status"),
         ("list", "Stored memory with provenance"),
         ("search", "Hybrid keyword + semantic search"),
+        ("history", "Search past conversation turns"),
+        ("sessions", "List indexed conversation sessions"),
+        ("summarize-session", "Summarize and index a session"),
         ("profile", "Show the user profile"),
+        ("usermodel", "Show the inferred user model"),
         ("add", "Save a durable fact to the profile"),
         ("forget", "Forget matching profile facts"),
         ("forget-item", "Forget a memory item with a tombstone"),
         ("edit", "Edit an atom and mark it edited"),
         ("tombstones", "Show recent deletion tombstones"),
+        ("nudges", "List pending memory nudges"),
+        ("nudge", "Accept or dismiss a nudge"),
+        ("consolidate", "Merge duplicate atoms and scenarios"),
+        ("context", "Show context token breakdown"),
         ("build-profile", "Mine previous chats for user facts"),
         ("clear-profile", "Clear the user profile"),
         ("clear", "Clear layered technical memory"),
@@ -5929,15 +5937,26 @@ class GridTuiApp(App):
         """Persist the turn and advance memory, like the classic terminal."""
         if not answer or not self.memory:
             return
+        recaller = getattr(self.orchestrator, "recaller", None)
+        if recaller is not None:
+            try:
+                ensure = getattr(recaller, "ensure_transcript", None)
+                if callable(ensure):
+                    ensure()
+            except Exception:
+                pass
         try:
             self.memory.add_turn(prompt, answer)
         except Exception:
             pass
         self._save_memory()
-        recaller = getattr(self.orchestrator, "recaller", None)
         if recaller is not None:
             try:
-                recaller.tick()
+                after_turn = getattr(recaller, "after_turn", None)
+                if callable(after_turn):
+                    after_turn(prompt, answer)
+                else:
+                    recaller.tick()
             except Exception:
                 pass
         try:

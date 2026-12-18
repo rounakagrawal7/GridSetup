@@ -13,6 +13,7 @@ from rich import box
 from rich.console import Console
 from rich.panel import Panel
 
+from grid_context import context_breakdown
 from grid_core.memory import Memory
 from grid_core.planner import Planner
 from grid_core.text import estimate_tokens, strip_markdown
@@ -46,6 +47,7 @@ class GridOrchestrator:
         self.memory = memory
         self.recaller = recaller
         self.plan_mode = False
+        self.last_context_breakdown: Dict[str, Any] = {}
         try:
             Tools.backend = backend
         except Exception:
@@ -279,6 +281,18 @@ class GridOrchestrator:
         recent = self.memory.get_recent()
         messages.extend(recent)
         messages.append({"role": "user", "content": user_input})
+        try:
+            backend_type = str(getattr(self.backend, "type", "") or "").lower()
+            limit = getattr(self.backend, "num_ctx", None) or getattr(
+                self.backend, "context_limit", None
+            )
+            if not limit and backend_type in ("ollama", "lm_studio"):
+                limit = 16384
+            self.last_context_breakdown = context_breakdown(
+                messages, context_limit=int(limit) if limit else None
+            )
+        except Exception:
+            self.last_context_breakdown = {}
         return messages
 
     SYNTHESIS_RE = re.compile(

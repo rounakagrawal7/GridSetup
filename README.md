@@ -9,7 +9,7 @@
 [![CI](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml/badge.svg)](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE.md)
-[![Tests](https://img.shields.io/badge/Tests-554%20passing-brightgreen.svg)](#validation)
+[![Tests](https://img.shields.io/badge/Tests-567%20passing-brightgreen.svg)](#validation)
 [![Clients](https://img.shields.io/badge/Clients-TUI%20%7C%20Desktop%20%7C%20Android%20%7C%20Web-7F52FF.svg)](#clients)
 [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00b894.svg)](docs/ADR-0002-kmp-agent-ui.md)
 [![Local-first](https://img.shields.io/badge/Local--First-No%20account%20required-green.svg)](#security-and-privacy)
@@ -103,7 +103,7 @@ What makes GRID different from a general chat wrapper:
 - **Layered memory with governance** — forget with tombstones, edit with provenance, hybrid recall, and full output search through SQLite FTS5 refs.
 - **DNA Level 2 rooms** — live SSE transcripts, `@grid` / `@opencode` mentions, Level 2 proposals with tests, diffs, Request changes, Approve/Reject and generation records.
 - **Subagents, browser automation, local TTS, Agent Skills, MCP client/server, OpenCode bridge.**
-- **Extensive verification** — 554 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
+- **Extensive verification** - 567 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
 - **Runs offline** — web bundle is prebuilt in `web/dist`; no Node.js needed to use the Web Command Deck.
 
 ---
@@ -564,15 +564,22 @@ Memory works across sessions with zero new dependencies: DuckDB for structured m
 | Layer | What it holds | Where it lives |
 |---|---|---|
 | **L3 · User profile** | Durable facts and preferences about you | `grid_persona.md` |
+| **User model** | Inferred traits by dimension (communication style, projects, context, tools, interests) with confidence + evidence counts | `refs/user_model.json` |
 | **L2 · Scenarios** | Summaries of completed tasks | DuckDB `memory_scenarios` |
 | **L1 · Atoms** | Standalone factual statements | DuckDB `memory_atoms` |
 | **L0 · Transcript** | Raw conversation history | `memory.md` |
+| **Transcript FTS5** | Searchable past turns + per-session summaries across CLI/TUI, host threads and gateway chats | `refs/transcript_index.db` (SQLite FTS5) |
 | **Refs** | Full verbatim tool outputs (offloaded) | `refs/<id>.md` + SQLite FTS5 index |
+| **Nudges** | Candidate durable facts from recent user turns awaiting accept/dismiss | `refs/memory_nudges.json` |
 
 - **Profile first:** `grid_persona.md` is injected as the `USER PROFILE` block on every turn.
-- **Automatic distillation:** every 5 turns GRID runs a local LLM pass over recent history to extract atoms, task scenarios and durable user facts (system specs, IPs and tool output are excluded from the profile).
+- **Automatic distillation:** every 5 turns GRID runs a local LLM pass over recent history to extract atoms, task scenarios and durable user facts (system specs, IPs and tool output are excluded from the profile). Turns from every client are recorded: classic CLI, local TUI, host API chat (`/api/v1/agent`, used by Desktop/Web/Android/host-connected TUI) and gateway messages all append to memory and advance the distillation counter.
 - **`REMEMBER:` lines:** when the model spots a durable fact about you it can append `REMEMBER: <fact>`; the harness stores it and hides the line.
-- **Relevant context only:** each turn injects the profile plus memories relevant to the current request instead of a blind history dump.
+- **Relevant context only:** each turn injects the profile, the inferred user model, recalled memories relevant to the current request, matching past-session turns, pending nudges and recent history instead of a blind history dump.
+- **Past-session search + summaries:** `refs/transcript_index.db` indexes user/assistant turns from `memory.md` and host threads; matching past turns are injected as `PAST SESSION MATCHES` and `/memory history <q>` searches them directly. `/memory summarize-session [id]` asks the model for a 2–4 sentence summary and stores it as a searchable summary row.
+- **User model layer:** durable facts are grouped into dimensions with confidence and evidence counts; repeats raise confidence, forgetting/clearing the profile updates the model, and the compact block is injected as `USER MODEL` so GRID adapts its style over time.
+- **Memory nudges & consolidation:** user turns that look like durable preferences/facts ("I prefer…", "I'm building…", "my name is…") queue nudges that the agent can surface and you can accept or dismiss; `/memory consolidate` merges duplicate/near-duplicate atoms and scenarios and marks merged provenance.
+- **Context breakdown:** each model call records estimated tokens by category (system prompt, profile, user model, recalled memory, past sessions, nudges, recent history, user input, tool results) against the local context window; `/memory context` prints it and the host emits it in the `grid.stats` chat event's `context` field, including whether optional Headroom compression ran and how many tokens it saved.
 - **Provenance and tombstones:** every atom, scenario, ref and profile fact records its origin (`memory_provenance`). Forgetting writes a tombstone (`memory_tombstones`), removes the embedding and blocks distillation/backfill from recreating it. Editing an atom updates provenance and clears its embedding.
 - **Hybrid recall:** semantic + keyword scoring (`memory_embeddings`), with Ollama `nomic-embed-text` auto-detected and a deterministic offline hash fallback.
 - **Tool-output offload:** verbose results (>800 chars) are stored whole in `refs/`; the model sees a short preview + reference id and pulls the full output on demand.
@@ -583,6 +590,9 @@ Memory works across sessions with zero new dependencies: DuckDB for structured m
 |---|---|
 | `/memory` | Memory stats (atoms / scenarios / refs / profile / tombstones / embeddings) |
 | `/memory list`, `/memory profile`, `/memory search <q>`, `/memory <q>` | Inspect, show profile, or recall |
+| `/memory history <q>`, `/memory sessions`, `/memory summarize-session [id]` | Search past conversation turns, list indexed sessions, summarize and index a session |
+| `/memory usermodel`, `/memory nudges`, `/memory nudge accept|dismiss <id>` | Show the inferred user model; review and resolve memory nudges |
+| `/memory consolidate`, `/memory context` | Merge duplicate atoms/scenarios; show the context token breakdown and compression state |
 | `/memory add <fact>`, `remember that ...`, `forget that ...` | Save or forget durable facts |
 | `/memory edit <atom_id> <new text>`, `/memory forget-item <layer> <id>` | Edit or tombstone items |
 | `/memory tombstones`, `/memory build-profile`, `/memory clear`, `/memory clear-profile` | Governance and maintenance |
@@ -607,7 +617,7 @@ The profile refuses credentials, API keys, passwords and secrets. Configuration 
 }
 ```
 
-The API exposes `GET /api/v1/memory`, `GET /api/v1/memory/search?q=...`, `POST /api/v1/memory/update` and `POST /api/v1/memory/forget`.
+The API exposes `GET /api/v1/memory` (items, counts, tombstones, `user_model`, pending `nudges`), `GET /api/v1/memory/search?q=...`, `POST /api/v1/memory/update` and `POST /api/v1/memory/forget`; the `grid.stats` chat event includes the estimated `context` breakdown and compression info.
 
 ---
 
@@ -916,7 +926,7 @@ Last checked: **December 18, 2026**. Hermes Agent is at [v1.0.7](https://github.
 |---|---|---|---|
 | **Primary focus** | Local-first **life + recon/field-ops** host with desktop, Android and web | Self-improving generalist for coding, knowledge work and servers | Messaging-first personal assistant and Gateway |
 | **Persistent autonomy** | **GRID Life**: identity, goals, commitments, heartbeat, iLog, diary, waiting messages; Start/Pause/Resume/Stop in Desktop, Android, Web and TUI | Cron, gateway, subagents, background runs, start-at-login; SOUL.md/Bot Mode; Hermes Cloud machines; no dedicated life simulation/diary layer | Heartbeat, cron/automations (retry once after Gateway restart and announce which job produced a result), proactive sessions, idle compaction and automatic memory summaries; soul/personality files |
-| **Memory** | Profile + DuckDB atoms/scenarios/refs + provenance/tombstones + hybrid semantic recall + transcript + **Life diary/iLog** | Agent-curated memory with nudges, FTS5 session search with LLM summarization, Honcho dialectic user modeling, SQLite | Knowledge/Active Memory, embeddings, session/Gateway memory and compaction |
+| **Memory** | Profile + user model + DuckDB atoms/scenarios/refs + provenance/tombstones + hybrid semantic recall + transcript FTS5 + LLM session summaries + nudges/consolidation + context breakdown + Life diary/iLog | Agent-curated memory with nudges, FTS5 session search with LLM summarization, Honcho dialectic user modeling, SQLite | Knowledge/Active Memory, embeddings, session/Gateway memory and compaction |
 | **Skill evolution** | **DNA Level 2**: staged, tested, diffed, Request changes, human Approve/Reject, generation audit | **Strongest built-in learning loop** — auto-created and self-improving skills, agentskills.io compatible, 2,900+ plugin catalog entries; plugins can call Nous Portal | Skills, plugins and ClawHub; plugin background work and host utility model; no equivalent staged proposal/approval loop documented |
 | **Subagents, delegation & automations** | 5 bounded roles (researcher/coder/reviewer/planner/general) stored in DuckDB; host scheduler with gateway delivery; no per-role model/provider, background resume or worker-chat delegation yet | Isolated subagents with per-role provider/model/limits in Desktop, resumable subagents, Python tool-RPC scripts, built-in cron | Background subagent results survive Gateway restart; trusted agents can start independent worker chats with their own tool limits; mid-turn steering corrections; automations retry and announce their job |
 | **Remote execution & machines** | Python host on this PC + LAN Android + optional PocketBase; local Docker shell sandbox | Six terminal backends (local, Docker, SSH, Modal, Daytona, Vercel Sandbox) + plugin backends; `hermes machines` named SSH machines; Hermes Cloud machines | Gateway nodes/companion devices (voice, Canvas, camera, screen, device-local actions); Docker/Nix, Cloudflare/multiplayer deployments |
@@ -942,7 +952,7 @@ Last checked: **December 18, 2026**. Hermes Agent is at [v1.0.7](https://github.
 - **Remote execution:** named SSH machines and pluggable sandbox backends (SSH, serverless/cloud sandboxes) behind the existing approval gates, so GRID Life can run beyond this PC without losing local-first defaults.
 - **Subagent + automation upgrades:** per-role provider/model/limits and custom roles, background/resumable subagent runs whose results survive a host restart, mid-turn steering/redirect, Python tool-RPC batch scripts, and scheduler retries with job-identified announcements after restarts.
 - **Learning loop:** auto-draft DNA skill proposals from repeated capability gaps or complex tasks (adoption remains human-approved), surface skill usage/effectiveness suggestions, and support a plugin catalog + host utility model for plugin completions.
-- **Memory:** FTS5 search over full session transcripts with LLM summaries, a dialectic user-model layer, consolidation nudges, and an in-chat context-window breakdown/compaction view.
+- **Memory polish:** surface the new user model and memory nudges as dedicated tabs in the Web Memory workspace UI, add a live in-chat context meter to Desktop/Web chat (the category data now ships in `grid.stats.context` and `/memory context`), and deepen the user model beyond rule-based trait grouping with LLM-assisted synthesis.
 - **Client polish:** push notifications to Android, crash-recovery notices, long-chat scroll stability, Side-Chat-style "ask about this thread without interrupting the run", in-chat file diffs and context breakdown, next-prompt suggestions, and richer Workspace Canvas interactions (connectors, grouping, export).
 - **Providers and local runtimes:** more provider presets (Anthropic/Gemini/DeepSeek/Groq and OpenAI-compatible local servers), model pull/manage from Settings, optional low-VRAM local runtime, and an optional managed tool gateway (web search/image/TTS/browser via one subscription) that never weakens BYOK.
 - **Security & ops:** a `security audit --fix`-style doctor, storage budgets/retention for refs/run history/trajectories, health diagnostics, and code-signed installer/notarization (unsigned per-user Windows installer + auto-update now ship).
@@ -974,7 +984,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **554 tests** (including 15 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
+Current suite: **567 tests** (including 15 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
 
 CI runs on every push and pull request: a Windows job (web build, syntax checks, secret scan, Python tests, routing evals, wheel with bundled web/skills, portable bundle) and an Ubuntu job (shared Kotlin tests, desktop compile, Android unit tests and debug APK).
 

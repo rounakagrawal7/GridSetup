@@ -733,18 +733,63 @@ class GridAPIServer:
 
     # -- messaging gateway -------------------------------------------------
 
+    def _record_turn(self, user_text: str, assistant_text: str, session_id: str = "host") -> None:
+        """Persist a host-served chat turn to memory and advance distillation.
+
+        Classic CLI and local TUI loops did this inline; Desktop/Web/Android,
+        gateway messages and host-connected clients all run through this server,
+        so recording here keeps transcript memory, nudges and the every-N-turn
+        distillation hook working for every client.
+        """
+        reply = str(assistant_text or "").strip()
+        if not reply or reply.startswith("[Conversation error]"):
+            return
+        orchestrator = self.orchestrator
+        memory = getattr(orchestrator, "memory", None)
+        recaller = getattr(orchestrator, "recaller", None)
+        if memory is not None:
+            try:
+                ensure = getattr(recaller, "ensure_transcript", None)
+                if callable(ensure):
+                    ensure()
+            except Exception:
+                pass
+            try:
+                add_turn = getattr(memory, "add_turn", None)
+                if callable(add_turn):
+                    add_turn(str(user_text or ""), reply)
+                save = getattr(memory, "save", None)
+                if callable(save):
+                    save()
+            except Exception:
+                pass
+        if recaller is not None:
+            try:
+                after_turn = getattr(recaller, "after_turn", None)
+                if callable(after_turn):
+                    after_turn(str(user_text or ""), reply, session_id=session_id)
+                else:
+                    tick = getattr(recaller, "tick", None)
+                    if callable(tick):
+                        tick()
+            except Exception:
+                pass
+
     def _gateway_reply(
         self, prompt: str, channel: str = "", sender: str = ""
     ) -> str:
         clean = str(prompt or "").strip()
         if not clean:
             return ""
+        session_id = f"gateway:{channel}" if channel else "gateway"
         try:
             if self.run_lock is None:
                 reply = self.orchestrator.process(clean, stream=False)
+                self._record_turn(clean, reply, session_id=session_id)
             else:
                 with self.run_lock:
                     reply = self.orchestrator.process(clean, stream=False)
+                    self._record_turn(clean, reply, session_id=session_id)
         except Exception as exc:
             raise RuntimeError(str(exc) or exc.__class__.__name__) from exc
         text = "" if reply is None else str(reply)
@@ -3481,11 +3526,32 @@ class GridAPIServer:
                 tombstones = db.list_memory_tombstones(50)
             except Exception:
                 pass
+        model_entries = []
+        nudges = []
+        if recaller is not None:
+            try:
+                entries_fn = getattr(recaller, "user_model_entries", None)
+                if callable(entries_fn):
+                    value = entries_fn()
+                    if isinstance(value, (list, tuple)):
+                        model_entries = list(value)
+            except Exception:
+                model_entries = []
+            try:
+                pending_fn = getattr(recaller, "pending_nudges", None)
+                if callable(pending_fn):
+                    value = pending_fn()
+                    if isinstance(value, (list, tuple)):
+                        nudges = list(value)
+            except Exception:
+                nudges = []
         return {
             "ok": True,
             "items": items,
             "counts": counts,
             "tombstones": tombstones,
+            "user_model": model_entries,
+            "nudges": nudges,
         }
 
     def _memory_search(self, query: str, limit: int = 5) -> Dict[str, Any]:
@@ -3719,7 +3785,8 @@ class GridAPIServer:
             return (
                 f"{tools._memory_status()}{counts}\n\n"
                 "Tip: /memory list shows provenance; /memory search <q> uses hybrid recall; "
-                "/memory forget-item <layer> <id> deletes with a tombstone."
+                "/memory history <q> searches past sessions; /memory context shows tokens; "
+                "/memory nudges lists suggestions; /memory consolidate merges duplicates."
             )
         if low == "list":
             return recaller.memory_list_text()
@@ -3733,6 +3800,41 @@ class GridAPIServer:
             cfg = loader() if callable(loader) else {}
             rows = hybrid_search_memory(db, sub[7:].strip(), cfg, limit=5)
             return format_memory_rows(rows) or "No matching memory."
+        if low in ("sessions", "history", "transcripts"):
+            return recaller.transcript_sessions_text()
+        if low.startswith("history ") or low.startswith("sessions "):
+            query = sub.split(maxsplit=1)[1].strip()
+            return recaller.transcript_history_text(query, limit=5)
+        if low == "summarize-session" or low.startswith("summarize-session "):
+            sid = sub.split(maxsplit=1)[1].strip() if " " in sub else ""
+            return recaller.summarize_session(sid)
+        if low in ("usermodel", "user-model"):
+            return recaller.user_model_text()
+        if low == "nudges":
+            return recaller.memory_nudges_text()
+        if low.startswith("nudge "):
+            parts = sub.split(maxsplit=2)
+            action = parts[1].lower() if len(parts) > 1 else ""
+            target_id = parts[2].strip() if len(parts) > 2 else ""
+            if action == "accept" and target_id:
+                return recaller.accept_nudge(target_id)
+            if action == "dismiss" and target_id:
+                return recaller.dismiss_nudge(target_id)
+            return "Usage: /memory nudge accept <id> | /memory nudge dismiss <id>"
+        if low == "consolidate":
+            return recaller.consolidate()
+        if low == "context":
+            from grid_context import format_context_breakdown, merge_compression_info
+
+            breakdown = merge_compression_info(
+                getattr(self.orchestrator, "last_context_breakdown", None),
+                getattr(
+                    getattr(self.orchestrator, "backend", None),
+                    "last_compression",
+                    None,
+                ),
+            )
+            return format_context_breakdown(breakdown)
         if low == "tombstones":
             db = getattr(recaller, "db", None)
             if db is None:
@@ -4593,15 +4695,22 @@ class GridAPIServer:
                 _send_delta(text)
                 stream_buffer = ""
 
-            if self.run_lock is None:
-                assistant_text = self.orchestrator.process(
+            def _run_turn() -> str:
+                reply = self.orchestrator.process(
                     prompt, stream=True, stream_cb=_stream_cb
                 ) or ""
+                self._record_turn(
+                    prompt,
+                    reply if isinstance(reply, str) else str(reply),
+                    session_id=thread_id,
+                )
+                return reply
+
+            if self.run_lock is None:
+                assistant_text = _run_turn()
             else:
                 with self.run_lock:
-                    assistant_text = self.orchestrator.process(
-                        prompt, stream=True, stream_cb=_stream_cb
-                    ) or ""
+                    assistant_text = _run_turn()
             if not isinstance(assistant_text, str):
                 assistant_text = str(assistant_text)
             display_text = assistant_text
@@ -4625,6 +4734,15 @@ class GridAPIServer:
                 input_tokens = max(1, len(prompt) // 4)
                 output_tokens = max(0, len(display_text) // 4)
                 estimated = True
+            try:
+                from grid_context import merge_compression_info
+
+                context_payload = merge_compression_info(
+                    getattr(self.orchestrator, "last_context_breakdown", None),
+                    getattr(backend, "last_compression", None),
+                )
+            except Exception:
+                context_payload = {}
             stream.send(
                 {
                     "type": "CUSTOM",
@@ -4637,6 +4755,7 @@ class GridAPIServer:
                         "model": getattr(backend, "model", ""),
                         "toolCalls": len(tool_results),
                         "estimated": estimated,
+                        "context": context_payload,
                     },
                 }
             )
