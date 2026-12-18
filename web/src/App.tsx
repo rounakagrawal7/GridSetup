@@ -50,6 +50,7 @@ import {
   webLogout,
 } from "./api";
 import { helpText, buildSlashPalette } from "./commands";
+import { contextChipLabel, contextLevel } from "./context";
 import { useDictation } from "./dictation";
 import {
   deriveOrbState,
@@ -1548,8 +1549,18 @@ export default function App() {
                     <kbd>/</kbd> commands · <kbd>Shift</kbd>+<kbd>Enter</kbd> newline ·{" "}
                     attach / mic · <kbd>F</kbd> core
                   </span>
-                  <span className="composer-voice-hint">
-                    <Volume2 size={12} /> {speech.effectiveLabel}
+                  <span className="composer-meta-right">
+                    {session.lastContext && Number(session.lastContext.total_tokens || 0) > 0 ? (
+                      <span
+                        className={`composer-context-chip level-${contextLevel(session.lastContext)}`}
+                        title="Estimated context window usage from the last turn — see the CONTEXT card in Mission feed for the full category breakdown."
+                      >
+                        {contextChipLabel(session.lastContext)}
+                      </span>
+                    ) : null}
+                    <span className="composer-voice-hint">
+                      <Volume2 size={12} /> {speech.effectiveLabel}
+                    </span>
                   </span>
                 </div>
                 <ToolDock tools={tools} onResult={handleToolResult} />

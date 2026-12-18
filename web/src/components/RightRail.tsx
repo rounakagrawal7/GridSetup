@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Copy,
   FileText,
+  Gauge,
   ShieldAlert,
   ShieldCheck,
   Wrench,
@@ -18,6 +19,16 @@ import type {
   SessionState,
 } from "../types";
 import { currentTool } from "../events";
+import {
+  CONTEXT_CATEGORIES,
+  compressionLabel,
+  contextCategoryTokens,
+  contextLevel,
+  contextLimit,
+  contextPercent,
+  contextTotal,
+  formatTokens,
+} from "../context";
 
 function formatDuration(ms: number): string {
   if (!ms) return "—";
@@ -79,6 +90,20 @@ export function RightRail({
     .reverse()
     .find((item): item is Extract<ChatItem, { kind: "activity" }> => item.kind === "activity");
   const counts = lastActivity?.counts;
+
+  const context = state.lastContext;
+  const contextTok = contextTotal(context);
+  const contextMax = contextLimit(context);
+  const contextPct = contextPercent(context);
+  const contextTone = contextLevel(context);
+  const hasContext = Boolean(context && contextTok > 0);
+  const contextCategories = CONTEXT_CATEGORIES
+    .map((category) => ({
+      ...category,
+      tokens: contextCategoryTokens(context, category.key),
+    }))
+    .filter((category) => category.tokens > 0)
+    .sort((left, right) => right.tokens - left.tokens);
 
   return (
     <aside className="right-rail panel">
@@ -223,6 +248,76 @@ export function RightRail({
               </div>
             ))}
           </div>
+        )}
+      </section>
+
+      <section className="rail-card context-card" aria-label="Context meter">
+        <div className="rail-card-head">
+          <span>CONTEXT</span>
+          <span className={`mono context-percent level-${contextTone}`}>
+            {contextPct !== null && hasContext ? `${Math.round(contextPct)}%` : "—"}
+          </span>
+        </div>
+        {!hasContext ? (
+          <div className="rail-empty">
+            <Gauge size={15} /> Context usage appears after the next reply
+          </div>
+        ) : (
+          <>
+            <div className="context-total-line">
+              <strong>{formatTokens(contextTok)}</strong>
+              <span>{contextMax > 0 ? `of ${formatTokens(contextMax)} tok` : "tok est."}</span>
+              {contextPct !== null ? <em>{contextPct.toFixed(1)}%</em> : null}
+            </div>
+            <div
+              className="context-meter"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={contextPct !== null ? Math.round(contextPct) : 0}
+              aria-label="Context window usage"
+            >
+              <i
+                className={`level-${contextTone}`}
+                style={{
+                  width: `${contextPct !== null ? Math.min(100, Math.max(2, contextPct)) : 0}%`,
+                }}
+              />
+            </div>
+            {contextMax <= 0 ? (
+              <div className="context-sub">Context limit unknown for this model</div>
+            ) : null}
+            <div className="context-stack" aria-hidden="true">
+              {contextCategories.map((category) => (
+                <i
+                  key={category.key}
+                  style={{
+                    width: `${contextTok > 0 ? (category.tokens / contextTok) * 100 : 0}%`,
+                    background: category.color,
+                  }}
+                />
+              ))}
+            </div>
+            <div className="context-legend">
+              {contextCategories.map((category) => (
+                <div className="context-legend-row" key={category.key}>
+                  <span
+                    className="context-dot"
+                    style={{ background: category.color }}
+                  />
+                  <span className="context-label">{category.label}</span>
+                  <strong>{formatTokens(category.tokens)}</strong>
+                </div>
+              ))}
+            </div>
+            <div
+              className={`context-compression ${
+                context?.compression?.compressed ? "is-compressed" : ""
+              }`}
+            >
+              {compressionLabel(context?.compression)}
+            </div>
+          </>
         )}
       </section>
 

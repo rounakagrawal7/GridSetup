@@ -113,7 +113,7 @@
 
 .memory-stats {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   flex-shrink: 0;
 }
@@ -380,6 +380,15 @@
 
 .memory-card.search-result {
   border-left-color: var(--cyan);
+}
+
+.memory-card.usermodel-trait {
+  border-left-color: var(--green-bright);
+}
+
+.memory-card.nudge-card {
+  border-left-color: var(--amber);
+  background: linear-gradient(180deg, rgba(30, 24, 10, 0.55), rgba(8, 14, 11, 0.8));
 }
 
 .memory-card-head {

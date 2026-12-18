@@ -167,9 +167,11 @@ life/field-ops identity.
    - **Context compaction visibility:** `grid_context.py` token breakdown by category and
      `compress_messages_with_info`; `/memory context` prints it; the `grid.stats` chat event now
      carries `context` including Headroom compression before/after tokens.
-   Remaining polish: add user-model/nudge tabs to the Web Memory workspace and a live in-chat
-   context meter in Desktop/Web chat (data already ships in `/api/v1/memory` and
-   `grid.stats.context`), and optionally deepen trait synthesis with LLM assistance.
+   Remaining polish: deepen trait synthesis with LLM assistance and add an optional
+   session-summary browser to the Memory workspace. *(Shipped later Dec 19: the Web/Desktop
+   Memory workspace now has **User model** and **Nudges** tabs with confidence bars and
+   one-click Save/Dismiss, and chat shows a live **CONTEXT** card in Mission feed plus a
+   `CTX n% · used/limit` composer chip fed by `grid.stats.context`.)*
 7. **Providers & local runtimes UX.** Add provider presets (Anthropic, Gemini, DeepSeek, Groq,
    any OpenAI-compatible server), model pull/manage from Settings (Ollama pull, server discovery),
    optional low-VRAM local runtime evaluation, and an optional managed tool gateway (web
@@ -273,3 +275,8 @@ Not relevant to GRID (skipped): `BitterSecurity/Decepticon` is borderline (watch
     nudges + consolidation (`grid_core/user_model.py`, `grid_db.consolidate_memory`), and
     context breakdown/compression visibility (`grid_context.py`, `grid.stats.context`,
     `/memory context`), with 13 new tests in `tests/test_memory_gaps.py`.
+12. Memory UI polish: Web Command Deck Memory workspace **User model** and **Nudges** tabs
+    (`MemoryWorkspace.tsx`, accept/dismiss via `/memory nudge`) and live chat context meter
+    (CONTEXT card in `RightRail.tsx`, composer chip in `App.tsx`, `context.ts` helpers,
+    `lastContext` in `events.ts`), rebuilt `web/dist`, verified with a new Playwright test in
+    `tests/test_web_workspaces.py`.

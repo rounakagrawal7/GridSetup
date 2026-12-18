@@ -1190,6 +1190,182 @@ body {
   color: #79a494;
 }
 
+.composer-meta-right {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+
+.composer-context-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(96, 232, 182, 0.18);
+  background: rgba(7, 24, 18, 0.65);
+  color: #79d5b4;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.composer-context-chip.level-warn {
+  color: #ffd166;
+  border-color: rgba(255, 209, 102, 0.32);
+  background: rgba(40, 30, 8, 0.55);
+}
+
+.composer-context-chip.level-high {
+  color: #ff8c9a;
+  border-color: rgba(255, 123, 138, 0.38);
+  background: rgba(45, 12, 18, 0.55);
+}
+
+/* ---- right-rail live context meter ---- */
+
+.context-card {
+  border-color: rgba(71, 230, 255, 0.18);
+}
+
+.context-percent {
+  font-size: 9px;
+  color: #79d5b4;
+}
+
+.context-percent.level-warn {
+  color: #ffd166;
+}
+
+.context-percent.level-high {
+  color: #ff8c9a;
+}
+
+.context-total-line {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin-bottom: 7px;
+}
+
+.context-total-line strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: #f0fff8;
+  letter-spacing: -0.01em;
+}
+
+.context-total-line span {
+  font-size: 8.5px;
+  color: #6f9486;
+}
+
+.context-total-line em {
+  margin-left: auto;
+  font-style: normal;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: #7fd8b9;
+}
+
+.context-meter {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+  margin-bottom: 7px;
+}
+
+.context-meter i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2ee6c8, #48ffa5);
+  transition: width 300ms ease;
+}
+
+.context-meter i.level-warn {
+  background: linear-gradient(90deg, #ffd166, #ffb347);
+}
+
+.context-meter i.level-high {
+  background: linear-gradient(90deg, #ff9f6b, #ff5c72);
+}
+
+.context-sub {
+  font-size: 8px;
+  color: #5f8879;
+  margin-bottom: 6px;
+}
+
+.context-stack {
+  display: flex;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.04);
+  margin-bottom: 8px;
+}
+
+.context-stack i {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+}
+
+.context-legend {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px 8px;
+  margin-bottom: 7px;
+}
+
+.context-legend-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 8px;
+}
+
+.context-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.context-label {
+  flex: 1;
+  min-width: 0;
+  color: #6f9486;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.context-legend-row strong {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 500;
+  color: #cdeade;
+}
+
+.context-compression {
+  border-top: 1px dashed rgba(96, 232, 182, 0.12);
+  padding-top: 6px;
+  font-size: 8px;
+  line-height: 1.35;
+  color: #6f9486;
+}
+
+.context-compression.is-compressed {
+  color: #7fd8b9;
+}
+
 .tool-dock-area {
   gap: 8px;
 }

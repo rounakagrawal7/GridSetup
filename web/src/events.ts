@@ -4,6 +4,7 @@ import type {
   ArtifactItem,
   AssistantItem,
   ChatItem,
+  ContextBreakdown,
   GridEvent,
   NoteItem,
   SessionState,
@@ -33,6 +34,7 @@ export function emptySession(): SessionState {
     lastLatency: 0,
     lastTokens: 0,
     model: "",
+    lastContext: null,
   };
 }
 
@@ -316,6 +318,7 @@ function reduceEvent(state: SessionState, event: GridEvent): SessionState {
   let lastLatency = state.lastLatency;
   let lastTokens = state.lastTokens;
   let model = state.model;
+  let lastContext = state.lastContext;
 
   if (type === "RUN_STARTED") {
     status = "Thinking";
@@ -462,6 +465,9 @@ function reduceEvent(state: SessionState, event: GridEvent): SessionState {
       lastLatency = Number(value.durationMs || 0);
       lastTokens = Number(value.totalTokens || 0);
       model = String(value.model || model);
+      if (value.context && typeof value.context === "object") {
+        lastContext = value.context as ContextBreakdown;
+      }
     } else if (name === "grid.tool") {
       const value = (rawValue || {}) as Record<string, unknown>;
       const callId = String(value.toolCallId || "");
@@ -519,6 +525,7 @@ function reduceEvent(state: SessionState, event: GridEvent): SessionState {
     lastLatency,
     lastTokens,
     model,
+    lastContext,
   };
 }
 

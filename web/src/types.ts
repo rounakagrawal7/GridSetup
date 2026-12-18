@@ -219,6 +219,31 @@ export type ChatItem =
   | UiItem
   | NoteItem;
 
+export interface ContextCompressionInfo {
+  enabled?: boolean;
+  installed?: boolean;
+  compressed?: boolean;
+  before_tokens?: number;
+  after_tokens?: number;
+}
+
+export interface ContextBreakdown {
+  system?: number;
+  profile?: number;
+  user_model?: number;
+  recalled_memory?: number;
+  past_sessions?: number;
+  memory_nudges?: number;
+  recent_history?: number;
+  user_input?: number;
+  tool_results?: number;
+  other?: number;
+  total_tokens?: number;
+  context_limit?: number | null;
+  percent?: number | null;
+  compression?: ContextCompressionInfo;
+}
+
 export interface SessionState {
   items: ChatItem[];
   currentAssistantId: string | null;
@@ -231,6 +256,7 @@ export interface SessionState {
   lastLatency: number;
   lastTokens: number;
   model: string;
+  lastContext: ContextBreakdown | null;
 }
 
 export interface GridEvent {
@@ -469,11 +495,28 @@ export interface MemoryTombstone {
   created_at?: string;
 }
 
+export interface UserModelTrait {
+  dimension: string;
+  label: string;
+  text: string;
+  confidence: number;
+  evidence: number;
+}
+
+export interface MemoryNudge {
+  id: string;
+  text: string;
+  created_at?: string;
+  status?: string;
+}
+
 export interface MemoryInfo {
   ok: boolean;
   items: MemoryItem[];
   counts: MemoryCounts;
   tombstones: MemoryTombstone[];
+  user_model?: UserModelTrait[];
+  nudges?: MemoryNudge[];
   error?: string;
 }
 

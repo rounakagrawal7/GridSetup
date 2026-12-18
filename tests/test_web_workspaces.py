@@ -11,6 +11,7 @@ from unittest import mock
 import grid_agent
 import grid_dna_skills
 from grid_api import GridAPIServer, ThreadStore
+from grid_context import context_breakdown
 from grid_db import GridDB
 from grid_dna import DnaStore
 
@@ -394,6 +395,194 @@ class WebWorkspaceBrowserTests(unittest.TestCase):
                         ".memory-card.layer-profile", has_text="Prefers concise answers"
                     ).wait_for(state="detached", timeout=5000)
                     self.assertEqual(recaller.facts, ["Likes dark mode"])
+                    self.assertEqual(errors, [])
+                finally:
+                    browser.close()
+        finally:
+            server.stop()
+            db.close()
+            tmp.cleanup()
+
+    def test_memory_usermodel_nudges_tabs_and_live_context_meter(self):
+        sync_playwright, executable = self._require_browser()
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        dna_store = DnaStore(root / "dna")
+        server = start_server(root, dna_store)
+        db = GridDB(str(root / "memory_ui2.duckdb"))
+        breakdown = context_breakdown(
+            [
+                {"role": "system", "content": "=== AWAKENING ===\nYou are GRID." + " tool" * 80},
+                {
+                    "role": "system",
+                    "content": (
+                        "=== USER PROFILE (durable facts the user shared) ===\n- Prefers concise tables\n\n"
+                        "=== USER MODEL (inferred preferences; use gently) ===\n"
+                        "- Communication style: Prefers concise tables\n\n"
+                        "=== RECALLED MEMORY (relevant context) ===\n- [atom] Raxaul 2029"
+                    ),
+                },
+                {"role": "user", "content": "hello"},
+            ],
+            context_limit=16384,
+        )
+        server.orchestrator.last_context_breakdown = breakdown
+        server.orchestrator.backend.last_compression = {
+            "enabled": True,
+            "installed": True,
+            "compressed": True,
+            "before_tokens": 1200,
+            "after_tokens": 900,
+        }
+
+        class FakeRecaller:
+            def __init__(self):
+                self.facts = ["Prefers concise tables"]
+                self.nudges = [
+                    {
+                        "id": "nud_demo1",
+                        "text": "Prefers concise tables in answers",
+                        "created_at": "2026-12-19T10:00:00",
+                        "status": "pending",
+                    }
+                ]
+
+            def profile_entries(self):
+                return [
+                    {
+                        "layer": "profile",
+                        "item_id": hashlib.sha256(fact.encode()).hexdigest()[:32],
+                        "text": fact,
+                        "provenance": {"source_kind": "user"},
+                    }
+                    for fact in self.facts
+                ]
+
+            def user_model_entries(self):
+                if not self.facts:
+                    return []
+                return [
+                    {
+                        "dimension": "communication_style",
+                        "label": "Communication style",
+                        "text": "Prefers concise tables",
+                        "confidence": 0.72,
+                        "evidence": 2,
+                    }
+                ]
+
+            def pending_nudges(self):
+                return [
+                    dict(item)
+                    for item in self.nudges
+                    if item.get("status", "pending") == "pending"
+                ]
+
+            def accept_nudge(self, nudge_id):
+                for item in self.nudges:
+                    if item["id"] == nudge_id and item.get("status", "pending") == "pending":
+                        item["status"] = "accepted"
+                        self.facts.append(item["text"])
+                        return f"Saved to your profile: {item['text']}"
+                return f"No pending memory nudge with id: {nudge_id}"
+
+            def dismiss_nudge(self, nudge_id):
+                for item in self.nudges:
+                    if item["id"] == nudge_id and item.get("status", "pending") == "pending":
+                        item["status"] = "dismissed"
+                        return f"Dismissed memory nudge {nudge_id}."
+                return f"No pending memory nudge with id: {nudge_id}"
+
+            def remember(self, fact):
+                if fact in self.facts:
+                    return f"Already in your profile: {fact}"
+                self.facts.append(fact)
+                return f"Saved to your profile: {fact}"
+
+            def forget(self, fact):
+                self.facts = [
+                    item for item in self.facts if fact.lower() not in item.lower()
+                ]
+                return "Removed"
+
+        recaller = FakeRecaller()
+        config = {"memory": {"semantic": {"provider": "hash", "enabled": True}}}
+        try:
+            with mock.patch.object(
+                grid_agent.Tools, "db", db
+            ), mock.patch.object(
+                grid_agent.Tools, "recaller", recaller
+            ), mock.patch.object(
+                grid_agent, "load_config", return_value=config
+            ), sync_playwright() as playwright:
+                browser = playwright.chromium.launch(
+                    executable_path=executable,
+                    headless=True,
+                    args=["--use-gl=angle", "--enable-webgl", "--ignore-gpu-blocklist"],
+                )
+                try:
+                    page = browser.new_context(
+                        viewport={"width": 1440, "height": 920}
+                    ).new_page()
+                    errors: list[str] = []
+                    page.on("pageerror", lambda exc: errors.append(str(exc)))
+                    page.on(
+                        "console",
+                        lambda msg: errors.append(msg.text)
+                        if msg.type == "error" and "401" not in msg.text
+                        else None,
+                    )
+                    self._login(page, server)
+
+                    # Send a chat turn so the live context meter receives grid.stats.context.
+                    page.fill(".composer-input", "hello there")
+                    page.locator(".composer-input").press("Enter")
+                    page.wait_for_selector(
+                        ".context-card .context-total-line", timeout=8000
+                    )
+                    total_line = page.locator(
+                        ".context-card .context-total-line"
+                    ).inner_text()
+                    self.assertIn("of 16.4k tok", total_line)
+                    self.assertIn("CONTEXT", page.locator(".context-card").inner_text())
+                    self.assertGreaterEqual(page.locator(".context-legend-row").count(), 3)
+                    self.assertIn(
+                        "saved 300 tok",
+                        page.locator(".context-compression").inner_text(),
+                    )
+                    chip = page.locator(".composer-context-chip")
+                    chip.wait_for(timeout=5000)
+                    self.assertIn("CTX", chip.inner_text())
+                    self.assertIn("16.4k", chip.inner_text())
+
+                    # Open Memory workspace and inspect the User model / Nudges tabs.
+                    page.fill(".composer-input", "/memory")
+                    page.locator(".composer-input").press("Enter")
+                    page.wait_for_selector(".memory-workspace", timeout=5000)
+                    page.locator(".memory-tab", has_text="User model").click()
+                    page.wait_for_selector(
+                        ".memory-card.usermodel-trait", timeout=5000
+                    )
+                    trait = page.locator(".memory-card.usermodel-trait").first.inner_text()
+                    self.assertIn("Prefers concise tables", trait)
+                    self.assertIn("72%", trait)
+
+                    page.locator(".memory-tab", has_text="Nudges").click()
+                    page.wait_for_selector(".memory-card.nudge-card", timeout=5000)
+                    nudge = page.locator(".memory-card.nudge-card").first
+                    self.assertIn("Prefers concise tables in answers", nudge.inner_text())
+                    nudge.locator("button", has_text="Save to profile").click()
+                    page.wait_for_selector(
+                        ".workspace-alert.success", timeout=5000
+                    )
+                    self.assertIn(
+                        "Saved to your profile",
+                        page.locator(".workspace-alert.success").inner_text(),
+                    )
+                    page.wait_for_selector(
+                        ".memory-card.nudge-card", state="detached", timeout=5000
+                    )
+                    self.assertIn("Prefers concise tables in answers", recaller.facts)
                     self.assertEqual(errors, [])
                 finally:
                     browser.close()

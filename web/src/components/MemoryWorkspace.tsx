@@ -20,24 +20,37 @@ import {
   addMemoryFact,
   forgetMemory,
   getMemory,
+  runCommand,
   searchMemory,
   updateMemoryAtom,
 } from "../api";
 import type {
   MemoryInfo,
   MemoryItem,
+  MemoryNudge,
   MemorySearchResult,
   MemoryTombstone,
+  UserModelTrait,
 } from "../types";
 
-type MemoryTab = "all" | "profile" | "atom" | "scenario" | "ref" | "tombstones";
+type MemoryTab =
+  | "all"
+  | "profile"
+  | "usermodel"
+  | "atom"
+  | "scenario"
+  | "ref"
+  | "nudges"
+  | "tombstones";
 
 const TABS: Array<{ id: MemoryTab; label: string }> = [
   { id: "all", label: "All" },
   { id: "profile", label: "Profile" },
+  { id: "usermodel", label: "User model" },
   { id: "atom", label: "Atoms" },
   { id: "scenario", label: "Scenarios" },
   { id: "ref", label: "Refs" },
+  { id: "nudges", label: "Nudges" },
   { id: "tombstones", label: "Tombstones" },
 ];
 
@@ -150,6 +163,8 @@ export function MemoryWorkspace({ onAuthLost }: { onAuthLost: () => void }) {
 
   const items = info?.items || [];
   const tombstones = info?.tombstones || [];
+  const userModel = info?.user_model || [];
+  const nudges = info?.nudges || [];
   const counts = info?.counts || {};
   const profileCount = useMemo(
     () => items.filter((item) => item.layer === "profile").length,
@@ -158,6 +173,7 @@ export function MemoryWorkspace({ onAuthLost }: { onAuthLost: () => void }) {
 
   const filteredItems = useMemo(() => {
     if (tab === "all") return items;
+    if (tab === "usermodel" || tab === "nudges" || tab === "tombstones") return [];
     return items.filter((item) => item.layer === tab);
   }, [items, tab]);
 
@@ -166,13 +182,15 @@ export function MemoryWorkspace({ onAuthLost }: { onAuthLost: () => void }) {
       if (id === "all") return items.length;
       if (id === "tombstones") return tombstones.length;
       if (id === "profile") return profileCount;
+      if (id === "usermodel") return userModel.length;
+      if (id === "nudges") return nudges.length;
       if (id === "atom") return counts.atoms ?? items.filter((i) => i.layer === "atom").length;
       if (id === "scenario") {
         return counts.scenarios ?? items.filter((i) => i.layer === "scenario").length;
       }
       return counts.refs ?? items.filter((i) => i.layer === "ref").length;
     },
-    [items, tombstones.length, profileCount, counts],
+    [items, tombstones.length, profileCount, userModel.length, nudges.length, counts],
   );
 
   async function runSearch(rawQuery = query) {
@@ -465,6 +483,97 @@ export function MemoryWorkspace({ onAuthLost }: { onAuthLost: () => void }) {
     );
   }
 
+  async function resolveNudge(nudge: MemoryNudge, action: "accept" | "dismiss") {
+    if (busy) return;
+    setBusy(`nudge:${action}:${nudge.id}`);
+    setError("");
+    try {
+      const res = await runCommand(`/memory nudge ${action} ${nudge.id}`);
+      setNotice(
+        res.output ||
+          (action === "accept"
+            ? `Saved to profile: ${nudge.text}`
+            : `Dismissed memory nudge ${nudge.id}.`),
+      );
+      await refreshAfterMutation();
+    } catch (exc) {
+      handleFailure(
+        exc,
+        action === "accept" ? "Could not accept nudge" : "Could not dismiss nudge",
+      );
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function renderUserModelTrait(trait: UserModelTrait, index: number) {
+    const confidence = Math.max(0, Math.min(1, Number(trait.confidence || 0)));
+    return (
+      <article
+        key={`${trait.dimension}-${index}-${trait.text}`}
+        className="memory-card usermodel-trait"
+      >
+        <header className="memory-card-head">
+          <span className="memory-layer-badge">
+            <Sparkles size={12} /> {trait.label || trait.dimension}
+          </span>
+          <span className="memory-score" title="Inferred confidence">
+            {Math.round(confidence * 100)}%
+          </span>
+          <span className="memory-id mono">{trait.evidence || 1}× observed</span>
+        </header>
+        <div className="memory-card-text">{trait.text}</div>
+        <div className="memory-score-bar" aria-hidden="true">
+          <i style={{ width: `${Math.round(confidence * 100)}%` }} />
+        </div>
+        <footer className="memory-provenance">
+          <span>inferred trait</span>
+          <span>confidence {confidence.toFixed(2)}</span>
+          <span>evidence {trait.evidence || 1}</span>
+        </footer>
+      </article>
+    );
+  }
+
+  function renderNudge(nudge: MemoryNudge) {
+    return (
+      <article key={nudge.id} className="memory-card nudge-card">
+        <header className="memory-card-head">
+          <span className="memory-layer-badge">
+            <Sparkles size={12} /> Nudge
+          </span>
+          <span className="memory-id mono">{nudge.id}</span>
+          {nudge.created_at ? (
+            <span className="memory-title">{formatWhen(nudge.created_at)}</span>
+          ) : null}
+          <div className="memory-card-actions">
+            <button
+              type="button"
+              className="ghost-btn tiny"
+              disabled={Boolean(busy)}
+              onClick={() => void resolveNudge(nudge, "dismiss")}
+            >
+              <X size={11} /> Dismiss
+            </button>
+            <button
+              type="button"
+              className="primary-btn tiny"
+              disabled={Boolean(busy)}
+              onClick={() => void resolveNudge(nudge, "accept")}
+            >
+              <Check size={11} /> Save to profile
+            </button>
+          </div>
+        </header>
+        <div className="memory-card-text">{nudge.text}</div>
+        <footer className="memory-provenance">
+          <span>candidate durable fact</span>
+          <span>not saved yet</span>
+        </footer>
+      </article>
+    );
+  }
+
   function renderTombstone(tomb: MemoryTombstone, index: number) {
     return (
       <article key={`${tomb.content_hash}-${index}`} className="memory-card tombstone">
@@ -487,6 +596,7 @@ export function MemoryWorkspace({ onAuthLost }: { onAuthLost: () => void }) {
 
   const stats = [
     { id: "profile" as MemoryTab, label: "Profile", value: profileCount },
+    { id: "usermodel" as MemoryTab, label: "User model", value: userModel.length },
     { id: "atom" as MemoryTab, label: "Atoms", value: counts.atoms ?? 0 },
     { id: "scenario" as MemoryTab, label: "Scenarios", value: counts.scenarios ?? 0 },
     { id: "ref" as MemoryTab, label: "Refs", value: counts.refs ?? 0 },
@@ -496,6 +606,7 @@ export function MemoryWorkspace({ onAuthLost }: { onAuthLost: () => void }) {
       value: counts.embeddings ?? 0,
       nonFilter: true,
     },
+    { id: "nudges" as MemoryTab, label: "Nudges", value: nudges.length },
     { id: "tombstones" as MemoryTab, label: "Tombstones", value: counts.tombstones ?? 0 },
   ];
 
@@ -508,9 +619,10 @@ export function MemoryWorkspace({ onAuthLost }: { onAuthLost: () => void }) {
           </span>
           <h1>Memory</h1>
           <p>
-            Your profile, atoms, scenarios and offloaded refs live on this host.
-            Search with hybrid keyword + semantic recall, edit atoms, and forget
-            with tombstones so distillation cannot recreate them.
+            Your profile, inferred user model, atoms, scenarios, offloaded refs and
+            pending nudges live on this host. Search with hybrid keyword + semantic
+            recall, accept or dismiss nudges, edit atoms, and forget with tombstones
+            so distillation cannot recreate them.
           </p>
         </div>
         <div className="memory-hero-side">
@@ -684,7 +796,11 @@ export function MemoryWorkspace({ onAuthLost }: { onAuthLost: () => void }) {
           <span className="memory-list-meta mono">
             {tab === "tombstones"
               ? `${tombstones.length} tombstone${tombstones.length === 1 ? "" : "s"}`
-              : `${filteredItems.length} item${filteredItems.length === 1 ? "" : "s"}`}
+              : tab === "usermodel"
+                ? `${userModel.length} trait${userModel.length === 1 ? "" : "s"}`
+                : tab === "nudges"
+                  ? `${nudges.length} pending nudge${nudges.length === 1 ? "" : "s"}`
+                  : `${filteredItems.length} item${filteredItems.length === 1 ? "" : "s"}`}
           </span>
         </header>
 
@@ -698,6 +814,24 @@ export function MemoryWorkspace({ onAuthLost }: { onAuthLost: () => void }) {
               </div>
             ) : (
               tombstones.map(renderTombstone)
+            )
+          ) : tab === "usermodel" ? (
+            userModel.length === 0 ? (
+              <div className="workspace-empty">
+                No user model traits yet. Facts saved to your profile build the
+                model automatically with confidence and evidence counts.
+              </div>
+            ) : (
+              userModel.map(renderUserModelTrait)
+            )
+          ) : tab === "nudges" ? (
+            nudges.length === 0 ? (
+              <div className="workspace-empty">
+                No pending memory nudges. Mention a preference or project in chat
+                and GRID will suggest saving it here for your approval.
+              </div>
+            ) : (
+              nudges.map((nudge) => renderNudge(nudge))
             )
           ) : filteredItems.length === 0 ? (
             <div className="workspace-empty">
