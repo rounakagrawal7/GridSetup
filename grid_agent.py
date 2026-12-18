@@ -2027,6 +2027,7 @@ SLASH_COMMANDS = {
     "/apikey": "Configure API keys",
     "/back": "Return to main menu",
     "/clear": "Clear conversation history",
+    "/cli_harness": "CLI-Anything app harness catalog and runner",
     "/comms": "Communication channels (Telegram, etc.)",
     "/ctf": "Local CTF sandbox",
     "/exit": "Save and exit",
@@ -2036,6 +2037,7 @@ SLASH_COMMANDS = {
     "/gsheet": "Google Sheets + Excel",
     "/help": "Show this help (also /?)",
     "/jobs": "Manage dynamic skills",
+    "/last30days": "Recent social/web research (last 30 days)",
     "/life": "Start autopilot (Esc twice returns to manual)",
     "/security": "Security preset and network rules",
     "/subagents": "Isolated subagents: status, roles, history, run",
@@ -2052,10 +2054,20 @@ SLASH_COMMANDS = {
     "/save": "Save conversation now",
     "/social": "Moltbook social platform",
     "/tools": "View & toggle tools",
+    "/video": "Local video editor (cut, caption, fit, loudness, export)",
 }
 
 SLASH_SUBCOMMANDS = {
+    "/cli_harness": [
+        "list", "search", "categories", "info", "installed", "install", "run", "help",
+    ],
     "/ctf": ["start", "status", "hint", "submit", "score", "list", "reset"],
+    "/last30days": ["diagnose", "help"],
+    "/video": [
+        "list", "doctor", "contract", "mcp", "probe", "cut", "fit", "join",
+        "caption", "loudness", "silence", "audio", "export", "check", "verify",
+        "render", "help",
+    ],
     "/export": ["json", "txt", "html"],
     "/game": ["world", "minigrid"],
     "/gcal": ["setup", "calendars", "events", "create", "search"],
@@ -3899,6 +3911,33 @@ def main(argv=None):
                         sub = parts[1].strip() if len(parts) > 1 else "help"
                         from grid_game import game_main as game_tool
                         console.print(f"  [{M}]{game_tool(sub)}[/]\n")
+                        continue
+
+                    if cmd == "/video" or cmd.startswith("/video "):
+                        parts = cmd.split(maxsplit=1)
+                        sub = parts[1].strip() if len(parts) > 1 else "help"
+                        from grid_video import video_main
+
+                        console.print(Text("  " + video_main(sub), style=M))
+                        console.print()
+                        continue
+
+                    if cmd == "/last30days" or cmd.startswith("/last30days "):
+                        parts = cmd.split(maxsplit=1)
+                        sub = parts[1].strip() if len(parts) > 1 else "help"
+                        from grid_research30 import research30_main
+
+                        console.print(Text("  " + research30_main(sub), style=M))
+                        console.print()
+                        continue
+
+                    if cmd == "/cli_harness" or cmd.startswith("/cli_harness "):
+                        parts = cmd.split(maxsplit=1)
+                        sub = parts[1].strip() if len(parts) > 1 else "help"
+                        from grid_cli_harness import cli_harness_main
+
+                        console.print(Text("  " + cli_harness_main(sub), style=M))
+                        console.print()
                         continue
 
                     if cmd == "/jobs" or cmd.startswith("/jobs "):

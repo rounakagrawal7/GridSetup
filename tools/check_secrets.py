@@ -22,6 +22,10 @@ ALLOWLIST = {
     "Bearer abcdefghijklmnopqrstuvwxyz",
     "admin@example.com",
     "change-me-password",
+    # Public X web-client guest bearer constant vendored in bird-search
+    # (third_party/last30days/scripts/lib/vendor/bird-search, MIT).
+    # It is a shared client constant, not a user credential.
+    "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs",
 }
 
 PATTERNS = {

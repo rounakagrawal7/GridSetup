@@ -42,6 +42,7 @@ DIRECTORIES = [
     "tests",
     "skills",
     "skill_library",
+    "third_party",
     "docs",
     "samples",
     "web",

@@ -31,9 +31,11 @@ def _bundled_source() -> Path:
         Path(sys.prefix) / "share" / "grid",
     ]
     for candidate in candidates:
-        if (candidate / "skills").is_dir() or (
-            candidate / "config.example.json"
-        ).is_file():
+        if (
+            (candidate / "skills").is_dir()
+            or (candidate / "third_party").is_dir()
+            or (candidate / "config.example.json").is_file()
+        ):
             return candidate
     return APP_ROOT
 
@@ -92,7 +94,7 @@ def prepare_runtime_home() -> Path:
         else:
             _write_default_config(config)
 
-    for name in ("skills", "skill_library"):
+    for name in ("skills", "skill_library", "third_party"):
         source = source_root / name
         destination = home / name
         if source.exists() and not destination.exists():

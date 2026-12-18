@@ -1,8 +1,8 @@
 """Setuptools hook for data files that must ship inside the wheel.
 
-Code lives in pyproject.toml; this file only adds the bundled skills and
-config example under ``share/grid`` so a wheel run can bootstrap a runtime
-home without a clone.
+Code lives in pyproject.toml; this file only adds the bundled skills,
+third-party engines/registries and config example under ``share/grid`` so a
+wheel run can bootstrap a runtime home without a clone.
 """
 
 from pathlib import Path
@@ -46,7 +46,7 @@ def _data_files():
     def add(source: str, destination: str) -> None:
         groups.setdefault(destination, []).append(source)
 
-    for base_name in ("skills", "skill_library"):
+    for base_name in ("skills", "skill_library", "third_party"):
         for entry in _tracked(base_name):
             path = Path(entry)
             destination = "share/grid"

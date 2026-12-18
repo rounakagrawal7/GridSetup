@@ -1,0 +1,5 @@
+Superpowers skill: writing-skills
+Copyright (c) 2025 Jesse Vincent
+Source: https://github.com/obra/superpowers (commit 522986dabe61efd8bee711a6ffe30df679cf6195)
+License: MIT (see LICENSE in this folder)
+Changes: a `license: MIT` field was added to SKILL.md YAML frontmatter; content is otherwise unmodified.

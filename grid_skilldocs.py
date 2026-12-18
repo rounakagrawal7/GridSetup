@@ -146,7 +146,12 @@ class SkillDocManager:
     def valid(self) -> List[SkillDoc]:
         return [doc for doc in self.skills.values() if not doc.error]
 
-    def summary(self, query: str = "", limit: int = 30) -> str:
+    def summary(
+        self,
+        query: str = "",
+        limit: int = 30,
+        max_description: int = 0,
+    ) -> str:
         docs = self.valid()
         tokens = [token for token in re.split(r"[^\w-]+", query.lower()) if token]
         if tokens:
@@ -163,7 +168,14 @@ class SkillDocManager:
             return ""
         lines = []
         for doc in docs:
-            lines.append(f"- {doc.name}: {doc.description} [{doc.source}]")
+            description = doc.description
+            if (
+                max_description
+                and max_description > 3
+                and len(description) > max_description
+            ):
+                description = description[: max_description - 3].rstrip() + "..."
+            lines.append(f"- {doc.name}: {description} [{doc.source}]")
         return "\n".join(lines)
 
     def search_text(self, query: str = "") -> str:

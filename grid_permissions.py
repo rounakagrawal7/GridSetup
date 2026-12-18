@@ -28,12 +28,12 @@ SENSITIVE_READ: Set[str] = {
 }
 
 LOCAL_WRITE: Set[str] = {
-    "create_directory", "ctf", "game", "save_skill", "voice", "write_file",
+    "create_directory", "ctf", "game", "save_skill", "video", "voice", "write_file",
 }
 
 EXTERNAL: Set[str] = {
-    "browser", "email_send", "gcal", "ghostcam", "gsheet", "http_request", "mcp_call",
-    "sherlock_scan",
+    "browser", "email_send", "gcal", "ghostcam", "gsheet", "http_request",
+    "last30days", "mcp_call", "sherlock_scan",
     "nc_banner_grab", "nc_connect", "nc_scan", "nc_transfer", "nmap_scan",
     "pb_sync", "pb_upload", "social", "telegram_send",
 }
@@ -43,7 +43,7 @@ HARDWARE: Set[str] = {
 }
 
 DANGEROUS: Set[str] = {
-    "delete_file", "delete_skill", "mouse_click", "mouse_move",
+    "cli_harness", "delete_file", "delete_skill", "mouse_click", "mouse_move",
     "mouse_scroll", "nc_chat", "nc_listen", "nc_proxy", "press_keys",
     "process_manager", "run_code", "run_command", "type_text",
     "nuclei_scan", "pio_build", "rea",

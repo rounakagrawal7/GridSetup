@@ -54,6 +54,7 @@ TRACKED_DIRS = [
     "grid_core",
     "skills",
     "skill_library",
+    "third_party",
     "docs",
 ]
 

@@ -1,0 +1,5 @@
+CLI-Anything methodology references
+Copyright (c) HKUDS / CLI-Anything contributors
+Source: https://github.com/HKUDS/CLI-Anything (commit 34f519533bc175d2fe287ab8316b0dd99bb9cc43)
+License: Apache License 2.0 (see LICENSE in this folder).
+Bundled in GRID as references under references/; unmodified.

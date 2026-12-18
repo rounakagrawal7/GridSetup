@@ -9,7 +9,7 @@
 [![CI](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml/badge.svg)](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE.md)
-[![Tests](https://img.shields.io/badge/Tests-568%20passing-brightgreen.svg)](#validation)
+[![Tests](https://img.shields.io/badge/Tests-588%20passing-brightgreen.svg)](#validation)
 [![Clients](https://img.shields.io/badge/Clients-TUI%20%7C%20Desktop%20%7C%20Android%20%7C%20Web-7F52FF.svg)](#clients)
 [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00b894.svg)](docs/ADR-0002-kmp-agent-ui.md)
 [![Local-first](https://img.shields.io/badge/Local--First-No%20account%20required-green.svg)](#security-and-privacy)
@@ -30,7 +30,7 @@
 
 > **New to GRID?** The **[GRID Tools Test Guide](GRID_Tools_Test_Guide.docx)** is the full manual with tool descriptions, command reference and examples.
 
-> **Latest — Dec 19, 2026:** memory depth pass and Web/Desktop polish — every host chat turn (Desktop, Web, Android, host-connected TUI, gateway) now feeds `memory.md`, transcript indexing and the every-5-turn distillation; new transcript FTS5 search with LLM session summaries; a confidence-scored **user model**; reviewable **memory nudges** + duplicate consolidation; and a live **CONTEXT** meter in chat with **User model** and **Nudges** tabs in the Memory workspace. See [CHANGELOG.md](CHANGELOG.md).
+> **Latest — Dec 19, 2026:** memory depth pass and Web/Desktop polish — every host chat turn (Desktop, Web, Android, host-connected TUI, gateway) now feeds `memory.md`, transcript indexing and the every-5-turn distillation; new transcript FTS5 search with LLM session summaries; a confidence-scored **user model**; reviewable **memory nudges** + duplicate consolidation; and a live **CONTEXT** meter in chat with **User model** and **Nudges** tabs in the Memory workspace. See [CHANGELOG.md](CHANGELOG.md). Also bundled: offline local video editing (`video`), recent social/web research (`last30days`), CLI-Anything app harnesses (`cli_harness`), and curated Claude-BugHunter + Superpowers Agent Skills — see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md).
 
 ---
 
@@ -82,7 +82,7 @@ One Python host owns the runtime, the database and the tool policy. Every client
 - **GRID Life** — a persistent agent layer with identity, goals, commitments, heartbeat, quiet hours, iLog and a first-person diary.
 - **Layered memory with governance** — user profile, confidence-scored user model, DuckDB atoms and scenarios, searchable transcript FTS5 with session summaries, offloaded refs, provenance, tombstones, memory nudges with duplicate consolidation, hybrid semantic + keyword recall and a live context-window breakdown.
 - **Human-approved DNA evolution** — a staged skill pipeline where GRID and OpenCode test, diff and propose new skills; nothing is adopted without your decision.
-- **Field toolkit** — 89 tools in a default checkout covering OSINT, network recon, authorized passive REA, SDR/radio, satellites, microcontrollers, computer vision, flight/weather, documents, browser automation and more.
+- **Field toolkit** — 89 tools in a default checkout covering OSINT, network recon, authorized passive REA, SDR/radio, satellites, microcontrollers, computer vision, local video editing, recent social/web research, CLI-Anything app harnesses, flight/weather, documents, browser automation and more.
 - **Safe-by-default security** — network allowlist, fail-closed Docker shell sandbox, permission modes, approval gates, redacted audit log, scoped DNA token, and cookie/CSP-protected web sessions.
 - **Four clients, one host** — Terminal workspace (TUI), Compose Desktop, Android companion and the browser-based Web Command Deck, with an AG-UI 1.0 HTTP/SSE API.
 - **Your choice of brain** — Ollama, LM Studio, OpenRouter or OpenAI, switchable without restarting the host from TUI, Desktop, Android or Web.
@@ -105,7 +105,8 @@ One Python host owns the runtime, the database and the tool policy. Every client
 - **Layered memory with governance** — forget with tombstones, edit with provenance, hybrid recall, and full output search through SQLite FTS5 refs.
 - **DNA Level 2 rooms** — live SSE transcripts, `@grid` / `@opencode` mentions, Level 2 proposals with tests, diffs, Request changes, Approve/Reject and generation records.
 - **Subagents, browser automation, local TTS, Agent Skills, MCP client/server, OpenCode bridge.**
-- **Extensive verification** - 568 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
+- **Bundled ecosystem tools & skills** — offline local video editing (`video`, 42 FFmpeg tools), last-30-days social/web research (`last30days`), CLI-Anything harness catalog/runner for 100+ apps and CLIs (`cli_harness`), plus curated Claude-BugHunter and Superpowers Agent Skills — MIT/Apache/CC BY with notices pinned to upstream commits; see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md).
+- **Extensive verification** - 588 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
 - **Runs offline** — web bundle is prebuilt in `web/dist`; no Node.js needed to use the Web Command Deck.
 
 ---
@@ -669,7 +670,7 @@ python dna_cli.py read --room dna-xxxxxxxx
 
 ## Capabilities
 
-A default checkout exposes **89 tools across 16 capability groups**, all reachable conversationally and from the Tools tab / tool dock.
+A default checkout exposes **89 tools across 16 capability groups**, all reachable conversationally and from the Tools tab / tool dock. They now include offline local video editing (`video`), last-30-days social/web research (`last30days`) and CLI-Anything app harnesses (`cli_harness`).
 
 | Area | Highlights |
 |---|---|
@@ -680,13 +681,16 @@ A default checkout exposes **89 tools across 16 capability groups**, all reachab
 | **Satellite & flight** | ISS position, passes, TLE catalog, live flight tracking |
 | **Microcontroller IoT** | ESP32, Arduino and LoRa serial/TCP work, PlatformIO builds |
 | **Computer vision** | OCR, face detection/comparison, camera-stream validation, video forensics |
+| **Video & audio editing** | Offline local editor via `video` (bundled ffmpeg-skill): probe, cut/join, fit 9:16/1:1/16:9, captions, loudness, audio clean-up, platform exports, QC/verify; 42 tools + MCP preset |
+| **Recent research** | `last30days` — what people actually said in the last 30 days across Reddit, X, YouTube, TikTok, Hacker News, Polymarket, GitHub, arXiv, news and more |
+| **App harnesses** | `cli_harness` — CLI-Anything catalog (79 app harnesses + 24 public CLIs), user-approved install steps and runner for GIMP, Blender, Inkscape, LibreOffice, Audacity, OBS, ... |
 | **Computer use** | Mouse, keyboard, screenshots and typing |
 | **Documents** | PDF, DOCX, XLSX, PPTX, HTML, CSV, JSON and text → Markdown/text (MarkItDown optional; 20 MB / 16k char limits; local files only) |
 | **Data & code** | pandas/numpy/matplotlib analysis, Python execution, DuckDB SQL and analytics |
 | **Browser automation** | Playwright-backed headless browser with persistent session, tabs, click/fill/select/press/wait, screenshots and PDF |
 | **Communication** | Telegram Bot API (send + long polling), SMTP email, Moltbook social agent |
 | **Productivity** | Google Calendar, Google Sheets and Excel |
-| **Skills & agents** | Agent Skills (`SKILL.md`), MCP client/server, subagents, DNA evolution |
+| **Skills & agents** | Agent Skills (`SKILL.md`) incl. curated Claude-BugHunter & Superpowers packs, MCP client/server, subagents, DNA evolution |
 | **Voice** | Local host TTS (Windows SAPI, macOS `say`, Linux `espeak-ng`) + browser TTS in web |
 | **Database** | DuckDB primary store, optional PocketBase mirror/admin UI |
 | **Labs & extras** | Offline CTF range (`/ctf`), GRADDR open-world game (`grid_game.py`) + MiniGrid bridge, weather, system info |
@@ -819,7 +823,34 @@ Set `engine` to `faster_whisper`, `whisper_cli`, `off`, or `auto`; `GRID_STT_DEV
 
 ### Agent Skills (`SKILL.md`)
 
-GRID supports the Agent Skills standard. Only skill names and descriptions load into the prompt; procedures load on demand via `skill_search`, `skill_load` and `skill_read`. Four MIT procedures ship in `skill_library/`: `daily-brief`, `osint-report`, `local-recon`, `skill-authoring`.
+GRID supports the Agent Skills standard. Only compact skill names and abbreviated descriptions load into the prompt (`skill_search` returns full descriptions); procedures load on demand via `skill_search`, `skill_load` and `skill_read`. Bundled skills include four GRID procedures (`daily-brief`, `osint-report`, `local-recon`, `skill-authoring`), three ecosystem guides (`video-editing`, `last30days-research`, `cli-anything`), 20 curated Claude-BugHunter security skills and 12 curated Superpowers workflow skills — each third-party pack keeps its LICENSE + NOTICE files (see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md)).
+
+### Bundled ecosystem tools
+
+Three new tools ship in a default checkout, backed by MIT/Apache upstream code pinned under `third_party/` (see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md) for licenses, commits and update steps):
+
+```powershell
+# Offline local video editing (needs ffmpeg + ffprobe on PATH)
+/video probe clip.mp4 --json
+/video cut clip.mp4 --start 5 --duration 30 -o refs/video/short.mp4
+/video fit clip.mp4 --aspect 9:16 --fit crop --width 1080 -o vertical.mp4
+/video loudness clip.mp4 -I -14 --tp -1 -o normalized.mp4
+/video caption clip.mp4 --help
+/video mcp                              # MCP server preset for config.json
+
+# What did people say in the last 30 days? (network; engine runs in pure Python by default)
+/last30days "AI video editors" --quick
+/last30days "NVIDIA earnings reaction" --emit json
+/last30days diagnose
+
+# CLI-Anything harnesses for desktop apps / public CLIs (installs are user-approved only)
+/cli_harness search image
+/cli_harness info gimp
+/cli_harness installed
+/cli_harness run gimp --json project list
+```
+
+Privacy/safety defaults: `video` is local-only (`local_write`), `last30days` is `external` (network), disables browser cookies unless `--allow-browser-cookies` is passed and does not auto-download the native Rust core (`LAST30DAYS_ENGINE=python` by default); `cli_harness` never auto-installs, runs installed harness executables with an argv list without a shell, and is classified `dangerous`. Reports/raw outputs from `last30days` save under `refs/last30days/`.
 
 ```powershell
 python skill_cli.py import C:\path\to\skill   # → skill_library/external/<name>/ (gitignored)
@@ -940,7 +971,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **568 tests** (including 16 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
+Current suite: **588 tests** (including 16 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
 
 CI runs on every push and pull request: a Windows job (web build, syntax checks, secret scan, Python tests, routing evals, wheel with bundled web/skills, portable bundle) and an Ubuntu job (shared Kotlin tests, desktop compile, Android unit tests and debug APK).
 
@@ -965,6 +996,8 @@ CI runs on every push and pull request: a Windows job (web build, syntax checks,
 | `grid_mcp.py`, `grid_mcp_server.py`, `install_opencode_mcp.ps1` | MCP client/server and OpenCode bridge |
 | `grid_docs.py`, `grid_google.py`, `grid_sheets.py`, `grid_telegram.py`, `grid_agent_social.py` | Documents, Google, Telegram and Moltbook integrations |
 | `grid_ctf.py`, `grid_game.py` | Local CTF range and GRADDR / MiniGrid game worlds |
+| `grid_video.py`, `grid_research30.py`, `grid_cli_harness.py` | Bundled local video editor, last-30-days research, CLI-Anything catalog/runner |
+| `third_party/` | Pinned upstream engines/registries/licenses (ffmpeg-skill, last30days-skill, Claude-BugHunter, Superpowers, CLI-Anything, PocketBase notices) |
 | `clients/` | KMP shared client + Compose Desktop + Android companion |
 | `web/` | React + TypeScript + Vite Web Command Deck; built bundle in `web/dist/` |
 | `tests/`, `evals/` | Python/API/browser tests and routing evals |
@@ -979,6 +1012,7 @@ CI runs on every push and pull request: a Windows job (web build, syntax checks,
 ## Documentation
 
 - **[GRID Tools Test Guide](GRID_Tools_Test_Guide.docx)** — complete user manual, tool descriptions, examples and quick reference.
+- **[Ecosystem integrations](docs/ECOSYSTEM_INTEGRATIONS.md)** — bundled ffmpeg-skill video editor, last30days research, Claude-BugHunter + Superpowers skills, CLI-Anything harnesses, licenses, pinned commits and safety defaults.
 - **[Client parity contract](docs/client-parity.md)** — expected capabilities and deliberate exclusions for TUI, Desktop, Android and Web.
 - **[ADR-0001: GRID v3](docs/ADR-0001-grid-v3.md)** — architecture and autonomy decisions.
 - **[ADR-0002: KMP agent UI](docs/ADR-0002-kmp-agent-ui.md)** — desktop/Android protocol, pairing and storage.

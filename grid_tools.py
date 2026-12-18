@@ -32,6 +32,7 @@ from grid_core.refs import RefIndex
 from grid_core.sandbox import run_sandboxed, sandbox_policy
 from grid_core.security import egress_allowed, extra_egress_hosts
 from grid_core.text import strip_markdown_compact as _strip_markdown
+from grid_cli_harness import cli_harness_main
 from grid_ctf import ctf_main as ctf_tool
 from grid_docs import document_read as document_read_tool
 from grid_flight import flight_search, flight_tracker
@@ -41,8 +42,10 @@ from grid_micro import micro_main
 from grid_optional import nuclei_scan, pio_build, sherlock_scan
 from grid_osint import OSINT
 from grid_radio import radio_main
+from grid_research30 import research30_main
 from grid_satellite import satellite_main
 from grid_sheets import google_sheets
+from grid_video import video_main
 from grid_vision import Vision
 
 HAS_REQUESTS = False
@@ -3959,7 +3962,10 @@ def register_tools() -> None:
     Tools._reg("detect_faces",      Tools._detect_faces,   "Detect faces in an image file. Returns face count, positions, sizes, and saves an annotated copy.", "path to image file")
     Tools._reg("compare_faces",     Tools._compare_faces,  "Compare two face/headshot images for similarity. Uses histogram + template matching. Input: path1 | path2", "path1 | path2 (pipe-separated)")
     Tools._reg("video_analyze",     Tools._video_analyze,  "Extract keyframes and metadata from a video file. Returns resolution, duration, FPS, sharpness per keyframe, and OCR text found in keyframes. Saves extracted frames to a folder.", "path to video file (MP4, AVI, etc.)")
+    Tools._reg("video",             video_main,              "Local video editor (bundled ffmpeg-skill, MIT; offline, no keys). Commands: list, doctor, contract [tool], mcp, probe, cut, fit, join, caption, loudness, silence, audio, export, check, verify, render, scenes, ... Use 'video help' or 'video <tool> --help' for options.", "'probe clip.mp4 --json' or 'cut clip.mp4 --start 5 --duration 30 -o clip-out.mp4' or 'fit clip.mp4 --aspect 9:16 --fit crop --width 1080 -o vertical.mp4' or 'loudness clip.mp4 -I -14 --tp -1 -o norm.mp4' or 'caption clip.mp4 --help' or 'list' or 'help'")
     Tools._reg("youtube_transcript", Tools._youtube_transcript, "Fetch transcript from a YouTube video, clean it, and analyze it with the LLM for summary and insights. Accepts any YouTube URL (youtube.com, youtu.be).", "YouTube video URL")
+    Tools._reg("last30days",        research30_main,         "Research what people said about a topic in the last 30 days across Reddit, X, YouTube, TikTok, Hacker News, Polymarket, GitHub, arXiv, news and more (network required; bundled MIT engine; optional API keys via env). Commands: <topic> [flags], diagnose, help.", "'AI video tools --quick' or 'nvidia earnings reaction --emit json' or 'diagnose' or 'help'")
+    Tools._reg("cli_harness",       cli_harness_main,        "CLI-Anything harness catalog and runner: find, inspect, install (user-approved) and run CLI harnesses for desktop apps (GIMP, Blender, Inkscape, LibreOffice, Audacity, OBS, ...) and public CLIs. Commands: list, search, categories, info, installed, install, run, help.", "'list' or 'search image' or 'info gimp' or 'installed' or 'run gimp --json project list' or 'help'")
     Tools._reg("save_skill",         Tools._save_skill,       "Create a new reusable skill from Python code. Input format: name: <name>\\ndescription: <desc>\\ninput_desc: <input_desc>\\ncode: <Python code with def run(input):>. The code must have a `def run(input: str) -> str:` function. Optionally add `schema: <JSON>` for typed parameters.", "'name: my_skill\\ndescription: ...\\ninput_desc: ...\\ncode: ...'")
     Tools._reg("delete_skill",       Tools._delete_skill,     "Delete a skill by name. Input: the skill name to remove.", "skill_name")
     Tools._reg("list_skills",        Tools._list_skills,      "List all user-created skills with status.", "(ignored)")

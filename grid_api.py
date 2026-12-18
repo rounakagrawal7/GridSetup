@@ -4228,6 +4228,21 @@ class GridAPIServer:
 
         return str(game_main(args.strip() or "help"))
 
+    def _cmd_video(self, args: str) -> str:
+        from grid_video import video_main
+
+        return str(video_main(args.strip() or "help"))
+
+    def _cmd_last30days(self, args: str) -> str:
+        from grid_research30 import research30_main
+
+        return str(research30_main(args.strip() or "help"))
+
+    def _cmd_cli_harness(self, args: str) -> str:
+        from grid_cli_harness import cli_harness_main
+
+        return str(cli_harness_main(args.strip() or "help"))
+
     def _cmd_gcal(self, args: str) -> str:
         from grid_google import google_calendar
 
@@ -4374,6 +4389,9 @@ class GridAPIServer:
             "  /comms ...         = communication tools reference\n"
             "  /ctf ...           = local CTF sandbox\n"
             "  /game ...          = game worlds\n"
+            "  /video ...         = local video editor (probe/cut/fit/caption/loudness/export)\n"
+            "  /last30days ...    = recent social/web research (last 30 days)\n"
+            "  /cli_harness ...   = CLI-Anything app harness catalog and runner\n"
             "  /gcal ...          = Google Calendar\n"
             "  /gsheet ...        = Google Sheets + Excel\n"
             "Type / to autocomplete; ↑↓ select, Tab complete."
@@ -4405,6 +4423,9 @@ class GridAPIServer:
             "/comms": self._cmd_comms,
             "/ctf": self._cmd_ctf,
             "/game": self._cmd_game,
+            "/video": self._cmd_video,
+            "/last30days": self._cmd_last30days,
+            "/cli_harness": self._cmd_cli_harness,
             "/gcal": self._cmd_gcal,
             "/gsheet": self._cmd_gsheet,
             "/save": self._cmd_save,

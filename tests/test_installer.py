@@ -55,6 +55,44 @@ class InstallerBuilderTests(unittest.TestCase):
             self.assertTrue((stage / "grid_core" / "updater.py").is_file())
             self.assertTrue((stage / "grid_core" / "transcript_index.py").is_file())
             self.assertTrue((stage / "grid_core" / "user_model.py").is_file())
+            self.assertTrue((stage / "grid_video.py").is_file())
+            self.assertTrue((stage / "grid_research30.py").is_file())
+            self.assertTrue((stage / "grid_cli_harness.py").is_file())
+            self.assertTrue(
+                (stage / "third_party" / "ffmpeg_skill" / "scripts" / "probe.py").is_file()
+            )
+            self.assertTrue(
+                (stage / "third_party" / "ffmpeg_skill" / "mcp" / "server.py").is_file()
+            )
+            self.assertTrue(
+                (stage / "third_party" / "ffmpeg_skill" / "LICENSE").is_file()
+            )
+            self.assertTrue(
+                (stage / "third_party" / "last30days" / "scripts" / "last30days.py").is_file()
+            )
+            self.assertTrue(
+                (stage / "third_party" / "cli_anything" / "registry.json").is_file()
+            )
+            self.assertTrue(
+                (stage / "third_party" / "Claude-BugHunter" / "LICENSE-CONTENT").is_file()
+            )
+            self.assertTrue(
+                (stage / "skill_library" / "video-editing" / "SKILL.md").is_file()
+            )
+            self.assertTrue(
+                (stage / "skill_library" / "last30days-research" / "SKILL.md").is_file()
+            )
+            self.assertTrue(
+                (stage / "skill_library" / "cli-anything" / "SKILL.md").is_file()
+            )
+            self.assertTrue(
+                (stage / "skill_library" / "cli-anything" / "references" / "HARNESS.md").is_file()
+            )
+            self.assertTrue((stage / "skill_library" / "bb-methodology" / "SKILL.md").is_file())
+            self.assertTrue(
+                (stage / "skill_library" / "systematic-debugging" / "SKILL.md").is_file()
+            )
+            self.assertTrue((stage / "docs" / "ECOSYSTEM_INTEGRATIONS.md").is_file())
             self.assertTrue((stage / "docs" / "ADR-0001-grid-v3.md").is_file())
             self.assertFalse((stage / "internal").exists())
             self.assertTrue((stage / "web" / "dist" / "index.html").is_file())

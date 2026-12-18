@@ -241,14 +241,17 @@ class GridOrchestrator:
 
         if getattr(Tools, "skilldocs", None):
             try:
-                skills_summary = Tools.skilldocs.summary()
+                skills_summary = Tools.skilldocs.summary(
+                    limit=60, max_description=160
+                )
                 if skills_summary:
                     base_prompt += (
                         "\n=== PROCEDURAL SKILLS (SKILL.md) ===\n"
                         "Use skill_search <query> to find one, skill_load <name> to load it, "
                         "and skill_read <name>/<relative-path> for references. "
                         "A SKILL.md name is not a callable tool by itself; always call "
-                        "skill_load <name> first.\n"
+                        "skill_load <name> first. Descriptions are abbreviated; "
+                        "skill_search returns full descriptions.\n"
                         + skills_summary + "\n\n"
                     )
             except Exception:

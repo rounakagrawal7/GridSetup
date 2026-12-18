@@ -1,13 +1,27 @@
 # GRID Skill Library
 
-This folder contains built-in **Agent Skills** (`SKILL.md`) procedures. They are
-original MIT-licensed skills for GRID v3.
+This folder contains built-in **Agent Skills** (`SKILL.md`) procedures.
 
 GRID discovers:
 
 - `skills/<name>/SKILL.md` — user/DNA skills; highest priority
 - `skill_library/external/<name>/SKILL.md` — locally imported Agent Skills
-- `skill_library/<name>/SKILL.md` — built-in skills (this folder)
+- `skill_library/<name>/SKILL.md` — bundled skills (this folder)
+
+Original GRID skills are MIT-licensed. Bundled third-party packs keep their
+upstream licenses and attribution files:
+
+- **Claude-BugHunter** (curated 20 skills) — MIT (code) + CC BY 4.0 (content),
+  Copyright (c) 2026 Sachin Sharma; each folder has `LICENSE` and `NOTICE.txt`.
+- **Superpowers** (curated 12 skills) — MIT, Copyright (c) 2025 Jesse Vincent;
+  each folder has `LICENSE` and `NOTICE.txt`.
+- **CLI-Anything methodology** (`cli-anything/`) — Apache-2.0 references with
+  `LICENSE` and `NOTICE.txt`.
+- **video-editing** and **last30days-research** — original GRID skills wrapping
+  the bundled MIT engines under `third_party/`.
+
+See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) and
+[docs/ECOSYSTEM_INTEGRATIONS.md](../docs/ECOSYSTEM_INTEGRATIONS.md).
 
 A skill in `skills/` overrides an imported or built-in skill with the same name.
 An imported skill overrides a built-in skill with the same name.
