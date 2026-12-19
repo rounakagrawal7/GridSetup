@@ -142,6 +142,7 @@ def context_breakdown(
     messages: Optional[List[Dict[str, Any]]],
     context_limit: Optional[int] = None,
     compression: Optional[Dict[str, Any]] = None,
+    compaction: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Estimate per-category token usage for one model context window."""
     rows = [message for message in (messages or []) if isinstance(message, dict)]
@@ -180,6 +181,7 @@ def context_breakdown(
     breakdown["context_limit"] = limit
     breakdown["percent"] = round((total / limit) * 100.0, 1) if limit and limit > 0 else None
     breakdown["compression"] = dict(compression or {})
+    breakdown["compaction"] = dict(compaction or {})
     return breakdown
 
 
@@ -228,4 +230,13 @@ def format_context_breakdown(breakdown: Optional[Dict[str, Any]]) -> str:
         else:
             state = "enabled, nothing compressed on the last call"
         lines.append(f"  Context compression: {state}")
+    compact = data.get("compaction") or {}
+    if compact.get("compacted"):
+        lines.append(
+            "  Context compaction: "
+            f"{int(compact.get('tokens_before') or 0):,} -> "
+            f"{int(compact.get('tokens_after') or 0):,} tokens "
+            f"({int(compact.get('messages_before') or 0)} -> "
+            f"{int(compact.get('messages_after') or 0)} messages)"
+        )
     return "\n".join(lines)

@@ -51,6 +51,11 @@ from grid_core.text import (
 )
 from grid_telegram import TelegramBot, TelegramError
 from grid_tools import Tools, bind_runtime as _bind_tools_runtime
+from grid_core.prompt import (
+    build_compact_prompt as _build_compact_prompt,
+    format_prompt_stats as _format_prompt_stats,
+    get_prompt_settings as _get_prompt_settings,
+)
 from grid_orchestrator import (
     GridOrchestrator,
     bind_runtime as _bind_orchestrator_runtime,
@@ -391,6 +396,365 @@ class LLMBackend:
             # with older openai SDK releases that lack a reasoning_effort arg.
             return {"extra_body": {"reasoning_effort": self.reasoning_effort}}
         return {}
+
+    # ── Native tool calling (core tools only) ─────────────────────────
+    #
+    # The compact prompt describes core tools as native function schemas.
+    # Deferred tools stay in the compact catalogue and are reached through
+    # tool_search / tool_describe / tool_call.  Text-protocol parsing in the
+    # orchestrator remains the fallback for servers or models that reject
+    # native tools.
+
+    @staticmethod
+    def _field(obj: Any, key: str, default: Any = None) -> Any:
+        if isinstance(obj, dict):
+            return obj.get(key, default)
+        return getattr(obj, key, default)
+
+    @staticmethod
+    def _parse_tool_arguments(raw: Any) -> Dict[str, Any]:
+        if isinstance(raw, dict):
+            return dict(raw)
+        if raw is None:
+            return {}
+        text = str(raw).strip()
+        if not text:
+            return {}
+        try:
+            data = json.loads(text)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    @classmethod
+    def _call_from_parts(
+        cls,
+        name: str,
+        raw_arguments: Any,
+        call_id: str = "",
+    ) -> Dict[str, Any]:
+        if isinstance(raw_arguments, str):
+            raw_text = raw_arguments
+        elif raw_arguments is None:
+            raw_text = ""
+        else:
+            try:
+                raw_text = json.dumps(raw_arguments, ensure_ascii=False)
+            except Exception:
+                raw_text = str(raw_arguments)
+        return {
+            "id": str(call_id or f"call_{uuid.uuid4().hex[:12]}"),
+            "name": str(name or ""),
+            "arguments": cls._parse_tool_arguments(raw_arguments),
+            "raw_arguments": raw_text,
+        }
+
+    @classmethod
+    def _openai_calls_from_message(cls, message: Any) -> List[Dict[str, Any]]:
+        calls: List[Dict[str, Any]] = []
+        raw_calls = cls._field(message, "tool_calls", None) or []
+        for raw in raw_calls:
+            fn = cls._field(raw, "function", None) or {}
+            name = cls._field(fn, "name", "") or ""
+            arguments = cls._field(fn, "arguments", "")
+            call_id = cls._field(raw, "id", "") or ""
+            if name:
+                calls.append(cls._call_from_parts(name, arguments, call_id))
+        if not calls:
+            legacy = cls._field(message, "function_call", None)
+            if legacy:
+                name = cls._field(legacy, "name", "") or ""
+                if name:
+                    calls.append(
+                        cls._call_from_parts(
+                            name, cls._field(legacy, "arguments", ""), ""
+                        )
+                    )
+        return calls
+
+    @classmethod
+    def _ollama_calls_from_message(cls, message: Any) -> List[Dict[str, Any]]:
+        calls: List[Dict[str, Any]] = []
+        raw_calls = cls._field(message, "tool_calls", None) or []
+        for raw in raw_calls:
+            fn = cls._field(raw, "function", None) or {}
+            name = cls._field(fn, "name", "") or cls._field(raw, "name", "") or ""
+            arguments = cls._field(fn, "arguments", "")
+            call_id = cls._field(raw, "id", "") or ""
+            if name:
+                calls.append(cls._call_from_parts(name, arguments, call_id))
+        return calls
+
+    @classmethod
+    def _ollama_messages(cls, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        converted: List[Dict[str, Any]] = []
+        for message in messages or []:
+            if not isinstance(message, dict):
+                continue
+            role = str(message.get("role") or "user")
+            if role in ("tool", "function"):
+                item = {
+                    "role": "tool",
+                    "content": str(message.get("content") or ""),
+                }
+                tool_name = str(message.get("name") or "").strip()
+                if tool_name:
+                    item["tool_name"] = tool_name
+                converted.append(item)
+                continue
+            item: Dict[str, Any] = {
+                "role": role,
+                "content": str(message.get("content") or ""),
+            }
+            calls = message.get("tool_calls")
+            if isinstance(calls, list) and calls:
+                ollama_calls = []
+                for call in calls:
+                    if not isinstance(call, dict):
+                        continue
+                    fn = call.get("function") if isinstance(call.get("function"), dict) else {}
+                    name = str(fn.get("name") or call.get("name") or "").strip()
+                    arguments = fn.get("arguments", call.get("arguments", {}))
+                    if isinstance(arguments, str):
+                        arguments = cls._parse_tool_arguments(arguments)
+                    elif not isinstance(arguments, dict):
+                        arguments = {}
+                    if name:
+                        ollama_calls.append(
+                            {"function": {"name": name, "arguments": arguments}}
+                        )
+                if ollama_calls:
+                    item["tool_calls"] = ollama_calls
+            converted.append(item)
+        return converted
+
+    def _has_tool_protocol_messages(self, messages: List[Dict[str, Any]]) -> bool:
+        for message in messages or []:
+            if not isinstance(message, dict):
+                continue
+            if message.get("role") in ("tool", "function") or message.get("tool_calls"):
+                return True
+        return False
+
+    def _prepare_native_messages(self, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        # Headroom's optional compressor does not understand tool-call
+        # messages; keep the protocol intact and only compress plain chats.
+        if self._has_tool_protocol_messages(messages):
+            return messages
+        prepared, info = compress_messages_with_info(
+            messages, self.model, self.compress_context
+        )
+        self.last_compression = info
+        return prepared
+
+    def _usage_from_openai(self, payload: Any) -> None:
+        usage = self._field(payload, "usage", None)
+        if usage is None:
+            return
+        prompt_tokens = self._field(usage, "prompt_tokens", 0) or 0
+        completion_tokens = self._field(usage, "completion_tokens", 0) or 0
+        if prompt_tokens or completion_tokens:
+            self._add_usage(int(prompt_tokens), int(completion_tokens))
+
+    def supports_native_tools(self) -> bool:
+        if self.type in OPENAI_COMPATIBLE_BACKENDS:
+            return bool(HAS_OPENAI)
+        return self.type == "ollama" and bool(HAS_OLLAMA)
+
+    def chat_with_tools(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]] = None,
+        temperature: float = 0.1,
+        stream_cb: Optional[Callable[[str], None]] = None,
+    ) -> Dict[str, Any]:
+        """One native-tool turn. Returns {content, tool_calls, finish_reason, error}."""
+        prepared = self._prepare_native_messages(messages)
+        if self.type in OPENAI_COMPATIBLE_BACKENDS:
+            return self._openai_chat_with_tools(prepared, tools, temperature, stream_cb)
+        return self._ollama_chat_with_tools(prepared, tools, temperature, stream_cb)
+
+    def _openai_chat_with_tools(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]],
+        temperature: float,
+        stream_cb: Optional[Callable[[str], None]],
+    ) -> Dict[str, Any]:
+        kwargs: Dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": temperature,
+            **self._openai_request_extras(),
+        }
+        if tools:
+            kwargs["tools"] = tools
+            kwargs["tool_choice"] = "auto"
+        try:
+            if stream_cb is None:
+                resp = self._client.chat.completions.create(**kwargs)
+                self._usage_from_openai(resp)
+                choices = self._field(resp, "choices", None) or []
+                if not choices:
+                    return {"content": "", "tool_calls": [], "finish_reason": "", "error": ""}
+                choice = choices[0]
+                message = self._field(choice, "message", None)
+                content = self._field(message, "content", "") or ""
+                return {
+                    "content": str(content),
+                    "tool_calls": self._openai_calls_from_message(message),
+                    "finish_reason": str(self._field(choice, "finish_reason", "") or ""),
+                    "error": "",
+                }
+
+            stream = self._client.chat.completions.create(stream=True, **kwargs)
+            text_parts: List[str] = []
+            pending: Dict[int, Dict[str, Any]] = {}
+            finish_reason = ""
+            for chunk in stream:
+                if Tools.cancel_token is not None and Tools.cancel_token.is_set():
+                    break
+                self._usage_from_openai(chunk)
+                choices = self._field(chunk, "choices", None) or []
+                if not choices:
+                    continue
+                choice = choices[0]
+                finish_reason = str(
+                    self._field(choice, "finish_reason", "") or finish_reason
+                )
+                delta = self._field(choice, "delta", None) or {}
+                text = self._field(delta, "content", "")
+                if text:
+                    text_parts.append(str(text))
+                    try:
+                        stream_cb(str(text))
+                    except Exception:
+                        pass
+                for raw in self._field(delta, "tool_calls", None) or []:
+                    index = int(self._field(raw, "index", 0) or 0)
+                    entry = pending.setdefault(
+                        index, {"id": "", "name": "", "arguments": ""}
+                    )
+                    call_id = self._field(raw, "id", "")
+                    if call_id:
+                        entry["id"] = str(call_id)
+                    fn = self._field(raw, "function", None) or {}
+                    name = self._field(fn, "name", "")
+                    if name:
+                        if not entry["name"]:
+                            entry["name"] = str(name)
+                        elif name != entry["name"] and not entry["name"].endswith(str(name)):
+                            entry["name"] += str(name)
+                    arguments = self._field(fn, "arguments", "")
+                    if arguments:
+                        entry["arguments"] += str(arguments)
+                legacy = self._field(delta, "function_call", None)
+                if legacy:
+                    entry = pending.setdefault(
+                        0, {"id": "", "name": "", "arguments": ""}
+                    )
+                    name = self._field(legacy, "name", "")
+                    if name and not entry["name"]:
+                        entry["name"] = str(name)
+                    arguments = self._field(legacy, "arguments", "")
+                    if arguments:
+                        entry["arguments"] += str(arguments)
+            calls = [
+                self._call_from_parts(
+                    entry.get("name", ""),
+                    entry.get("arguments", ""),
+                    entry.get("id", ""),
+                )
+                for _index, entry in sorted(pending.items())
+                if entry.get("name")
+            ]
+            return {
+                "content": "".join(text_parts),
+                "tool_calls": calls,
+                "finish_reason": finish_reason,
+                "error": "",
+            }
+        except Exception as e:
+            hint = _magnitude_error_hint(self.type, self.base_url, e)
+            return {
+                "content": f"[Error] LLM call failed: {e}{hint}",
+                "tool_calls": [],
+                "finish_reason": "",
+                "error": f"{e}{hint}",
+            }
+
+    def _ollama_chat_with_tools(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]],
+        temperature: float,
+        stream_cb: Optional[Callable[[str], None]],
+    ) -> Dict[str, Any]:
+        kwargs: Dict[str, Any] = {
+            "model": self.model,
+            "messages": self._ollama_messages(messages),
+            "options": {"temperature": temperature, "num_ctx": OLLAMA_NUM_CTX},
+            "think": self.think,
+        }
+        if tools:
+            kwargs["tools"] = tools
+        try:
+            if stream_cb is None:
+                resp = self._client.chat(**kwargs)
+                if hasattr(resp, "get"):
+                    data = resp
+                elif hasattr(resp, "model_dump"):
+                    data = resp.model_dump()
+                else:
+                    data = dict(resp)
+                self._add_usage(
+                    int(data.get("prompt_eval_count", 0) or 0),
+                    int(data.get("eval_count", 0) or 0),
+                )
+                message = data.get("message") or {}
+                return {
+                    "content": str(message.get("content") or ""),
+                    "tool_calls": self._ollama_calls_from_message(message),
+                    "finish_reason": str(data.get("done_reason") or ""),
+                    "error": "",
+                }
+
+            kwargs["stream"] = True
+            text_parts: List[str] = []
+            calls: List[Dict[str, Any]] = []
+            prompt_tokens = 0
+            output_tokens = 0
+            for part in self._client.chat(**kwargs):
+                if Tools.cancel_token is not None and Tools.cancel_token.is_set():
+                    break
+                if hasattr(part, "model_dump"):
+                    part = part.model_dump()
+                prompt_tokens = int(part.get("prompt_eval_count", prompt_tokens) or prompt_tokens)
+                output_tokens = int(part.get("eval_count", output_tokens) or output_tokens)
+                message = part.get("message") or {}
+                text = message.get("content") or ""
+                if text:
+                    text_parts.append(str(text))
+                    try:
+                        stream_cb(str(text))
+                    except Exception:
+                        pass
+                calls.extend(self._ollama_calls_from_message(message))
+            self._add_usage(prompt_tokens, output_tokens)
+            return {
+                "content": "".join(text_parts),
+                "tool_calls": calls,
+                "finish_reason": "",
+                "error": "",
+            }
+        except Exception as e:
+            hint = _magnitude_error_hint(self.type, self.base_url, e)
+            return {
+                "content": f"[Error] LLM call failed: {e}{hint}",
+                "tool_calls": [],
+                "finish_reason": "",
+                "error": f"{e}{hint}",
+            }
 
     def chat(self, messages: List[Dict], temperature: float = 0.7) -> str:
         messages, compression_info = compress_messages_with_info(
@@ -2160,8 +2524,9 @@ def _matrix_banner():
 SLASH_COMMANDS = {
     "/apikey": "Configure API keys",
     "/back": "Return to main menu",
-    "/clear": "Clear conversation history",
     "/catalog": "License-vetted plugin/skill catalog and importer",
+    "/clear": "Clear conversation history",
+    "/compact": "Compact conversation history into a checkpoint",
     "/cli_harness": "CLI-Anything app harness catalog and runner",
     "/comms": "Communication channels (Telegram, etc.)",
     "/ctf": "Local CTF sandbox",
@@ -2186,6 +2551,7 @@ SLASH_COMMANDS = {
     "/pb": "PocketBase: start/stop/install/sync",
     "/persona": "Set/view/clear your GRID identity",
     "/plan": "Toggle planner mode (step-by-step)",
+    "/prompt": "Show prompt size and tool-surface stats",
     "/ref": "Read a full offloaded tool output",
     "/rea": "Authorized reverse-engineering teardown",
     "/save": "Save conversation now",
@@ -2669,6 +3035,57 @@ def run_checks(args) -> int:
 _bind_orchestrator_runtime(globals())
 
 
+def prompt_surface_stats_text(
+    config=None,
+    *,
+    backend_type: str = "",
+    model: str = "",
+    native: Optional[bool] = None,
+    skilldocs=None,
+) -> str:
+    """Render compact prompt-surface token/budget stats without a model call."""
+    try:
+        cfg = config if isinstance(config, dict) else (load_config() or {})
+    except Exception:
+        cfg = {}
+    settings = _get_prompt_settings(cfg)
+    backend = str(backend_type or cfg.get("backend_type") or "ollama").strip().lower()
+    model_name = str(model or cfg.get("model") or "configured-model")
+    if skilldocs is None:
+        try:
+            from grid_skilldocs import SkillDocManager
+
+            skilldocs = SkillDocManager()
+        except Exception:
+            skilldocs = None
+    if native is None:
+        pref = str(settings.get("native_tools") or "auto").lower()
+        if pref == "never":
+            native = False
+        elif pref in ("always", "native"):
+            native = True
+        else:
+            native = backend in OPENAI_COMPATIBLE_BACKENDS or backend == "ollama"
+    registry = Tools.all_registry() if hasattr(Tools, "all_registry") else Tools.registry
+    prompt = _build_compact_prompt(
+        registry=registry,
+        enabled=getattr(Tools, "enabled", None),
+        policy=getattr(Tools, "policy", None),
+        skilldocs=skilldocs,
+        identity="GRID",
+        backend_type=backend,
+        model=model_name,
+        plan_mode=False,
+        mcp_available=bool(
+            getattr(Tools, "mcp", None)
+            and getattr(Tools.mcp, "names", lambda: [])()
+        ),
+        native_tools=bool(native),
+        settings=settings,
+    )
+    return _format_prompt_stats(prompt["stats"])
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="GRID v3 - local recon and automation agent")
     parser.add_argument("--check", action="store_true", help="check config, model and tools, then exit")
@@ -2691,6 +3108,11 @@ def main(argv=None):
         "--api",
         action="store_true",
         help="run the local AG-UI HTTP API for desktop and Android clients",
+    )
+    parser.add_argument(
+        "--prompt-stats",
+        action="store_true",
+        help="print compact prompt token/budget stats and exit",
     )
     parser.add_argument(
         "--version",
@@ -2720,6 +3142,10 @@ def main(argv=None):
         from grid_resident import redirect_output
         redirect_output()
         console = Console(file=sys.stdout, force_terminal=False, width=140)
+
+    if args.prompt_stats:
+        print(prompt_surface_stats_text())
+        sys.exit(0)
 
     if args.version:
         from grid_core.updater import current_version
@@ -3431,6 +3857,24 @@ def main(argv=None):
                         memory.history.clear()
                         memory.save()
                         console.print(f"  [{M}]Conversation cleared[/]\n")
+                        continue
+
+                    if cmd == "/compact":
+                        output = (
+                            orchestrator.compact_history()
+                            if hasattr(orchestrator, "compact_history")
+                            else "Context compaction is not available."
+                        )
+                        console.print(f"  [{M}]{output}[/]\n")
+                        continue
+
+                    if cmd == "/prompt" or cmd.startswith("/prompt "):
+                        output = (
+                            orchestrator.prompt_stats_text()
+                            if hasattr(orchestrator, "prompt_stats_text")
+                            else "Prompt stats are not available."
+                        )
+                        console.print(f"  [{M}]{output}[/]\n")
                         continue
 
                     if cmd.startswith("/export"):

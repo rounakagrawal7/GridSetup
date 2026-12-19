@@ -4211,6 +4211,20 @@ class GridAPIServer:
             return "Memory layer not active."
         return recaller.read_ref(ref_id)
 
+    def _cmd_compact(self, _args: str) -> str:
+        orchestrator = getattr(self, "orchestrator", None)
+        compact = getattr(orchestrator, "compact_history", None)
+        if not callable(compact):
+            return "Context compaction is not available."
+        return str(compact())
+
+    def _cmd_prompt(self, _args: str) -> str:
+        orchestrator = getattr(self, "orchestrator", None)
+        stats = getattr(orchestrator, "prompt_stats_text", None)
+        if not callable(stats):
+            return "Prompt stats are not available."
+        return str(stats())
+
     def _cmd_security(self, args: str) -> str:
         from grid_core.security import apply_preset, security_status
 
@@ -4658,6 +4672,8 @@ class GridAPIServer:
             "  /schedule ...      = list/add/remove/pause/resume/run scheduled prompts\n"
             "  /gateway ...       = messaging channel status and test sends\n"
             "  /plan              = toggle planner mode\n"
+            "  /compact           = compact stored history into a checkpoint\n"
+            "  /prompt            = prompt surface size and budget\n"
             "  /ref <id>          = read an offloaded tool output\n"
             "  /jobs ...          = list/show/toggle dynamic skills\n"
             "  /persona ...       = view or set GRID persona\n"
@@ -4697,6 +4713,8 @@ class GridAPIServer:
             "/gateway": self._cmd_gateway,
             "/rea": self._cmd_rea,
             "/plan": self._cmd_plan,
+            "/compact": self._cmd_compact,
+            "/prompt": self._cmd_prompt,
             "/ref": self._cmd_ref,
             "/jobs": self._cmd_jobs,
             "/pb": self._cmd_pb,
@@ -5062,6 +5080,9 @@ class GridAPIServer:
                         "toolCalls": len(tool_results),
                         "estimated": estimated,
                         "context": context_payload,
+                        "prompt": dict(
+                            getattr(self.orchestrator, "last_prompt_stats", {}) or {}
+                        ),
                     },
                 }
             )

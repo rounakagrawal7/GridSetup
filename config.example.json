@@ -4,6 +4,16 @@
   "model": "gemma4:e2b",
   "think": false,
   "stream_timeout_seconds": 900,
+  "prompt": {
+    "profile": "compact",
+    "native_tools": "auto",
+    "skill_index": "none",
+    "auto_compact": true,
+    "tool_result_offload_chars": 800,
+    "tool_result_preview_chars": 400,
+    "max_tool_result_chars": 3000,
+    "checkpoint_max_chars": 4000
+  },
   "dna": {
     "wake": true,
     "opencode_model": "",

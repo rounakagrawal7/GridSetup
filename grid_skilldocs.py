@@ -178,6 +178,10 @@ class SkillDocManager:
             lines.append(f"- {doc.name}: {description} [{doc.source}]")
         return "\n".join(lines)
 
+    def index_text(self, max_description: int = 160, limit: int = 60) -> str:
+        """Compact list for the prompt when ``prompt.skill_index`` asks for it."""
+        return self.summary(limit=limit, max_description=max_description)
+
     def search_text(self, query: str = "") -> str:
         summary = self.summary(query)
         if not summary:

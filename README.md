@@ -9,7 +9,7 @@
 [![CI](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml/badge.svg)](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE.md)
-[![Tests](https://img.shields.io/badge/Tests-648%20passing-brightgreen.svg)](#validation)
+[![Tests](https://img.shields.io/badge/Tests-696%20passing-brightgreen.svg)](#validation)
 [![Clients](https://img.shields.io/badge/Clients-TUI%20%7C%20Desktop%20%7C%20Android%20%7C%20Web-7F52FF.svg)](#clients)
 [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00b894.svg)](docs/ADR-0002-kmp-agent-ui.md)
 [![Local-first](https://img.shields.io/badge/Local--First-No%20account%20required-green.svg)](#security-and-privacy)
@@ -30,7 +30,7 @@
 
 > **New to GRID?** The **[GRID Tools Test Guide](GRID_Tools_Test_Guide.docx)** is the full manual with tool descriptions, command reference and examples.
 
-> **Latest — Dec 19, 2026:** memory depth pass and Web/Desktop polish — every host chat turn (Desktop, Web, Android, host-connected TUI, gateway) now feeds `memory.md`, transcript indexing and the every-5-turn distillation; new transcript FTS5 search with LLM session summaries; a confidence-scored **user model**; reviewable **memory nudges** + duplicate consolidation; and a live **CONTEXT** meter in chat with **User model** and **Nudges** tabs in the Memory workspace. See [CHANGELOG.md](CHANGELOG.md). Also bundled: offline local video editing (`video`), recent social/web research (`last30days`), CLI-Anything app harnesses (`cli_harness`), and curated Claude-BugHunter + Superpowers Agent Skills — see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md). **Resilience & ops pass:** WhatsApp/Signal/Teams/Matrix channels + local voice-note transcription, retrying announced schedules, per-role/background/steerable/resumable subagents, named SSH/Docker machines (`machines`), auto-drafted DNA proposals + license-vetted `catalog`, skill usage (`/jobs usage|suggest`) and `ops` audit/storage/diagnostics — see [docs/RESILIENCE_AND_OPS.md](docs/RESILIENCE_AND_OPS.md).
+> **Latest - Dec 19, 2026:** memory depth pass and Web/Desktop polish - every host chat turn (Desktop, Web, Android, host-connected TUI, gateway) now feeds `memory.md`, transcript indexing and the every-5-turn distillation; new transcript FTS5 search with LLM session summaries; a confidence-scored **user model**; reviewable **memory nudges** + duplicate consolidation; and a live **CONTEXT** meter in chat with **User model** and **Nudges** tabs in the Memory workspace. See [CHANGELOG.md](CHANGELOG.md). **Compact prompt upgrade:** the always-on prompt is now ~1.9k estimated tokens (about 2.6k with native core-tool schemas) instead of ~10k, with deferred tool discovery, native tool calling, progressive skills, tool-result offload, auto-compaction and `/compact` / `/prompt` diagnostics - all 92 tools remain available; see [docs/PROMPT_AND_TOOLS.md](docs/PROMPT_AND_TOOLS.md). Also bundled: offline local video editing (`video`), recent social/web research (`last30days`), CLI-Anything app harnesses (`cli_harness`), and curated Claude-BugHunter + Superpowers Agent Skills — see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md). **Resilience & ops pass:** WhatsApp/Signal/Teams/Matrix channels + local voice-note transcription, retrying announced schedules, per-role/background/steerable/resumable subagents, named SSH/Docker machines (`machines`), auto-drafted DNA proposals + license-vetted `catalog`, skill usage (`/jobs usage|suggest`) and `ops` audit/storage/diagnostics — see [docs/RESILIENCE_AND_OPS.md](docs/RESILIENCE_AND_OPS.md).
 
 ---
 
@@ -102,12 +102,13 @@ One Python host owns the runtime, the database and the tool policy. Every client
 - **Workspace Canvas** — a pannable, zoomable, host-persisted spatial board in the Web Command Deck: sticky notes plus pinned threads, current-session artifacts, REA reports, DNA generations, subagent runs and memory refs, with drag-to-move, color cycling, inline editing, Fit/Reset views and keyboard delete.
 - **Attachments and media in web chat** — attach up to 5 files at once via picker, drag-and-drop or paste: text/code files are inlined, while images, video, audio and documents upload to `refs/uploads/` on the host and are referenced by path for GRID's analysis tools. User bubbles show attachment chips.
 - **Microphone / STT dictation** — click the mic in the web composer for live browser speech recognition, or use optional local host STT (`faster-whisper` or `whisper` CLI) which records audio and transcribes it locally through `/api/v1/stt/transcribe` with no cloud fallback.
-- **Layered memory with governance** — forget with tombstones, edit with provenance, hybrid recall, and full output search through SQLite FTS5 refs.
+- **Layered memory with governance** - forget with tombstones, edit with provenance, hybrid recall, and full output search through SQLite FTS5 refs.
+- **Compact prompt with on-demand tools and context** - a small core tool set is described up front while the other tools stay in a searchable directory; native tool calling, progressive skills, large tool-result offload and automatic `/compact` checkpoints keep local models fast while all 92 tools remain reachable. See [docs/PROMPT_AND_TOOLS.md](docs/PROMPT_AND_TOOLS.md).
 - **DNA Level 2 rooms** — live SSE transcripts, `@grid` / `@opencode` mentions, Level 2 proposals with tests, diffs, Request changes, Approve/Reject and generation records.
 - **Subagents, browser automation, local TTS, Agent Skills, MCP client/server, OpenCode bridge.**
 - **Bundled ecosystem tools & skills** — offline local video editing (`video`, 42 FFmpeg tools), last-30-days social/web research (`last30days`), CLI-Anything harness catalog/runner for 100+ apps and CLIs (`cli_harness`), plus curated Claude-BugHunter and Superpowers Agent Skills — MIT/Apache/CC BY with notices pinned to upstream commits; see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md).
 - **Resilience, remote execution, learning loop & ops** — eight messaging channels with local voice-note transcription; retry-once schedules with job announcements and in-flight protection; per-role model/limit subagents with background checkpointed runs, steering and resume; named SSH/Docker `machines` with approval; usage-tracked skills, auto-drafted (human-approved) DNA proposals and a license-vetted `catalog`; `ops` security audit/fix, storage retention and redacted diagnostics — see [docs/RESILIENCE_AND_OPS.md](docs/RESILIENCE_AND_OPS.md).
-- **Extensive verification** - 648 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
+- **Extensive verification** - 696 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
 - **Runs offline** — web bundle is prebuilt in `web/dist`; no Node.js needed to use the Web Command Deck.
 
 ---
@@ -253,6 +254,7 @@ On Linux/macOS use `.venv/bin/python` and `.venv/bin/pip`.
 |---|---|
 | `--check` | Verify Python, imports, config, Ollama/Magnitude reachability (with a `magnitude serve` hint), model and tool registry; exits without starting anything |
 | `--no-input` | Use `config.json` without prompting for backend/model |
+| `--prompt-stats` | Print compact prompt token/budget stats and exit |
 | `--no-banner` | Skip the Matrix intro banner |
 | `--install-missing` | Install optional Python packages (RTL-SDR, MiniGrid, UPnP, MarkItDown, etc.) |
 | `--api` | Run the AG-UI HTTP/SSE host (needed for Web/Desktop/Android clients) |
@@ -326,6 +328,7 @@ powershell -ExecutionPolicy Bypass -File .\install_launchers.ps1
 | `/chat`, `/life`, `/dna`, `/tools` | Switch tabs (Life/DNA have subcommands) |
 | `/provider`, `/model` | Change provider / model |
 | `/memory`, `/ref`, `/security`, `/subagents`, `/browser`, `/voice`, `/pair` | Local runtime commands |
+| `/compact`, `/prompt` | Compact stored history into a checkpoint / show prompt budget |
 | `/host start\|stop\|status` | In-process API host |
 | `/cwd`, `/cd <dir>` | Show / change working directory |
 | `/attach <path>` | Attach a text or image file to the next message |
@@ -978,7 +981,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **648 tests** (including 16 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
+Current suite: **696 tests** (including 16 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
 
 CI runs on every push and pull request: a Windows job (web build, syntax checks, secret scan, Python tests, routing evals, wheel with bundled web/skills, portable bundle) and an Ubuntu job (shared Kotlin tests, desktop compile, Android unit tests and debug APK).
 
@@ -1020,7 +1023,8 @@ CI runs on every push and pull request: a Windows job (web build, syntax checks,
 ## Documentation
 
 - **[GRID Tools Test Guide](GRID_Tools_Test_Guide.docx)** — complete user manual, tool descriptions, examples and quick reference.
-- **[Resilience & ops](docs/RESILIENCE_AND_OPS.md)** — channels + voice notes, scheduler/subagent resilience, remote machines, learning loop + catalog, security audit/storage/diagnostics.
+- **[Resilience & ops](docs/RESILIENCE_AND_OPS.md)** - channels + voice notes, scheduler/subagent resilience, remote machines, learning loop + catalog, security audit/storage/diagnostics.
+- **[Prompt, tools & context](docs/PROMPT_AND_TOOLS.md)** - compact prompt budget, deferred tool discovery, native core-tool calling, progressive skills, result offload and `/compact` checkpoints.
 - **[Ecosystem integrations](docs/ECOSYSTEM_INTEGRATIONS.md)** — bundled ffmpeg-skill video editor, last30days research, Claude-BugHunter + Superpowers skills, CLI-Anything harnesses, licenses, pinned commits and safety defaults.
 - **[Client parity contract](docs/client-parity.md)** — expected capabilities and deliberate exclusions for TUI, Desktop, Android and Web.
 - **[ADR-0001: GRID v3](docs/ADR-0001-grid-v3.md)** — architecture and autonomy decisions.

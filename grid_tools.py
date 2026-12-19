@@ -28,6 +28,14 @@ from grid_agent_social import moltbook_social
 from grid_core.config import PERSONA_FILE, load_config
 from grid_core.deps import pip_install as _pip_install_core
 from grid_core.input import prompt_input
+from grid_core.prompt import (
+    annotate_entry,
+    describe_tool_text,
+    parse_dispatch_input,
+    render_compact_tool_schema,
+    search_tools_text,
+    visible_tool_names,
+)
 from grid_core.refs import RefIndex
 from grid_core.sandbox import run_sandboxed, sandbox_policy
 from grid_core.security import egress_allowed, extra_egress_hosts
@@ -249,6 +257,10 @@ _LOCATIONS = {
 
 class Tools:
     registry: Dict[str, Dict] = {}
+    # Discovery helpers (tool_search/tool_describe/tool_call) are meta-tools:
+    # callable like tools but kept out of ``registry`` so the 92-tool catalogue
+    # and every client count stay stable.
+    meta_registry: Dict[str, Dict] = {}
     enabled: set = set()
     db = None
     pb = None
@@ -282,13 +294,91 @@ class Tools:
 
     @staticmethod
     def _reg(name: str, fn, desc: str, input_desc: str):
-        Tools.registry[name] = {"fn": fn, "desc": desc, "input_desc": input_desc}
+        entry = {"fn": fn, "desc": desc, "input_desc": input_desc}
+        annotate_entry(name, entry)
+        Tools.registry[name] = entry
         Tools.enabled.add(name)
+
+    @staticmethod
+    def _reg_meta(name: str, fn, desc: str, input_desc: str):
+        entry = {"fn": fn, "desc": desc, "input_desc": input_desc}
+        annotate_entry(name, entry)
+        Tools.meta_registry[name] = entry
+        Tools.enabled.add(name)
+
+    @staticmethod
+    def all_registry() -> Dict[str, Dict]:
+        merged: Dict[str, Dict] = dict(Tools.registry)
+        merged.update(Tools.meta_registry)
+        return merged
+
+    @staticmethod
+    def get_tool_info(name: str):
+        return Tools.meta_registry.get(name) or Tools.registry.get(name)
+
+    @staticmethod
+    def _tool_search(query: str) -> str:
+        registry = Tools.all_registry()
+        active = visible_tool_names(registry, Tools.enabled)
+        return search_tools_text(registry, active, str(query or "").strip(), limit=6)
+
+    @staticmethod
+    def _tool_describe(name: str) -> str:
+        registry = Tools.all_registry()
+        active = visible_tool_names(registry, Tools.enabled)
+        return describe_tool_text(registry, active, str(name or "").strip())
+
+    @staticmethod
+    def _skills_list(_unused: str = "") -> str:
+        if not Tools.skilldocs:
+            return "SKILL.md skills are not initialized."
+        try:
+            text = (
+                Tools.skilldocs.index_text(max_description=160)
+                if hasattr(Tools.skilldocs, "index_text")
+                else Tools.skilldocs.summary(limit=60, max_description=160)
+            )
+        except Exception:
+            text = ""
+        if not text:
+            return "No SKILL.md skills found."
+        return "Available skills (load with skill_load <name>):\n" + text
+
+    @staticmethod
+    def _tool_call(spec: str) -> str:
+        target, inner = parse_dispatch_input(spec)
+        if not target:
+            return (
+                "Usage: tool_call with INPUT as JSON "
+                '{"tool": "<name>", "input": "<tool_input>"}'
+            )
+        if target == "tool_call":
+            return "Error: tool_call cannot call itself."
+        info = Tools.get_tool_info(target)
+        if info is None:
+            return f"Unknown tool '{target}'. Use tool_search <query> to find one."
+        if target not in Tools.enabled:
+            return f"Tool '{target}' is disabled"
+        return Tools.safe_execute(target, inner)
 
     @staticmethod
     def safe_execute(tool_name: str, tool_input: str) -> str:
         if Tools.cancel_token is not None and Tools.cancel_token.is_set():
             return "Cancelled by user."
+        # Deferred dispatch goes through the target tool's own permission
+        # check, approval callback, audit entry and events.
+        if tool_name == "tool_call":
+            target, inner = parse_dispatch_input(tool_input)
+            if not target:
+                return (
+                    "Usage: tool_call with INPUT as JSON "
+                    '{"tool": "<name>", "input": "<tool_input>"}'
+                )
+            if target == "tool_call":
+                return "Error: tool_call cannot call itself."
+            if Tools.get_tool_info(target) is None:
+                return f"Unknown tool '{target}'. Use tool_search <query> to find one."
+            return Tools.safe_execute(target, inner)
         policy = _POLICY_OVERRIDE.get() or Tools.policy
         if policy is not None:
             allowed, reason = policy.allow(tool_name, tool_input)
@@ -3498,7 +3588,7 @@ Comment Data:
         return Tools.mcp.call_text(server, tool_name, arguments)
 
     @staticmethod
-    def _build_schema() -> str:
+    def _build_full_schema() -> str:
         lines = [
             "You have access to these tools. If the user's request requires one, "
             "respond EXACTLY in one of these formats:\n\n"
@@ -3514,6 +3604,12 @@ Comment Data:
             status = "" if name in Tools.enabled else " [DISABLED]"
             lines.append(f"- {name}: {info['desc']} (input: {info['input_desc']}){status}")
         return "\n".join(lines)
+
+    @staticmethod
+    def _build_schema() -> str:
+        registry = Tools.all_registry()
+        active = visible_tool_names(registry, Tools.enabled)
+        return render_compact_tool_schema(registry, active)
 
     SCHEMA = ""
 
@@ -3581,7 +3677,7 @@ Comment Data:
             if len(parts) >= 2:
                 name = parts[1].strip().strip(":")
                 inline = parts[2].strip() if len(parts) > 2 else ""
-                if name in Tools.registry:
+                if Tools.get_tool_info(name) is not None:
                     input_match = re.search(
                         r"(?:INPUT|Input):\s*(.+)", remainder, re.DOTALL
                     )
@@ -3600,7 +3696,7 @@ Comment Data:
     def execute(tool_name: str, tool_input: str) -> str:
         if tool_name not in Tools.enabled:
             return f"Tool '{tool_name}' is disabled"
-        info = Tools.registry.get(tool_name)
+        info = Tools.get_tool_info(tool_name)
         if info:
             if Tools._VAGUE_RE.match(tool_input.strip()) and Tools._last_tool:
                 resolved = Tools._last_input
@@ -4012,6 +4108,30 @@ def register_tools() -> None:
     Tools._reg("satellite",          satellite_main,          "Satellite tracking: ISS position/location/crew, satellite passes by lat/lon, satellite position in sky/altitude, TLE element sets for any NORAD ID, search satellite catalog, list by group (weather/gps/starlink/etc), analyze orbital data. All sub-commands: iss, position, passes, tle, search, list, analyze. Use 'satellite help' for full reference.", "'satellite iss' or 'satellite position 25544' or 'satellite passes 51.5 -0.1 25544' or 'satellite tle 25544' or 'satellite search hubble' or 'satellite list weather' or 'satellite help'")
     Tools._reg("ctf",                ctf_tool,                "Local Capture-The-Flag sandbox for GRID to play: spawn isolated vulnerable challenges on this machine (SQL injection, python env-var jail, base64 hidden file, ROT13 cipher, localhost banner grab). Fully offline — artifacts under ./ctf_range/. Commands: start, status, hint, submit <flag>, score, reset, list, help. Use for autonomous practice and to distill memory with exploit scenarios.", "'ctf start' or 'ctf start sql_injection' or 'ctf submit GRID_CTF{...}' or 'ctf score'")
     Tools._reg("game",               game_tool,               "Playable game environments for GRID. Two modes: WORLD — an open-world exploration sandbox (GRADDR) where you move (north/south/east/west), look, take items, hunt monsters, and must reach the Signal Cache (tile 'C') to win; no dependencies, state persists under ./game_state/. Commands: world map, world look, world status, world move <dir>, world take, world inventory, world attack, world hunt, world rest, world use <item>, world new, world help. MINIGRID — bridge to Gymnasium MiniGrid RL benchmarks (needs pip install gymnasium minigrid): minigrid status, minigrid envlist, minigrid start <env>, minigrid step [action], minigrid reset. Use for autonomous play and to distill memory with strategy scenarios.", "'game world map' or 'game world move north' or 'game world attack' or 'game minigrid start MiniGrid-Empty-8x8-v0' or 'game minigrid step forward' or 'game help'")
+    Tools._reg_meta(
+        "skills_list",
+        Tools._skills_list,
+        "List available SKILL.md skills with short descriptions.",
+        "(ignored)",
+    )
+    Tools._reg_meta(
+        "tool_search",
+        Tools._tool_search,
+        "Search GRID's deferred tools by capability/keyword. Empty query lists deferred tool groups.",
+        "query text (may be empty to list groups)",
+    )
+    Tools._reg_meta(
+        "tool_describe",
+        Tools._tool_describe,
+        "Show the usage and input format for a deferred GRID tool.",
+        "tool name",
+    )
+    Tools._reg_meta(
+        "tool_call",
+        Tools._tool_call,
+        "Invoke a deferred GRID tool by name. Normal permissions and approvals still apply.",
+        '{"tool": "<tool_name>", "input": "<tool_input>"}',
+    )
     Tools.SCHEMA = Tools._build_schema()
 
 

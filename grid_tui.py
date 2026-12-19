@@ -159,6 +159,8 @@ HOST_ONLY_COMMANDS = {
     "/rea": "Authorized reverse engineering",
     "/ref": "Read or search offloaded tool results",
     "/plan": "Toggle planner mode",
+    "/compact": "Compact conversation history into a checkpoint",
+    "/prompt": "Show prompt size and tool-surface stats",
     "/comms": "Communication channels",
     "/ctf": "Local CTF sandbox",
     "/game": "Game worlds",

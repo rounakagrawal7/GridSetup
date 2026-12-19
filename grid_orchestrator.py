@@ -13,10 +13,27 @@ from rich import box
 from rich.console import Console
 from rich.panel import Panel
 
-from grid_context import context_breakdown
+from grid_context import context_breakdown, estimate_tokens
+from grid_core.compaction import (
+    compact_history as _compact_history_core,
+    compact_messages,
+    format_compaction_info,
+    get_compaction_settings,
+    messages_tokens,
+    offload_result,
+    resolve_limits,
+)
+from grid_core.config import load_config
 from grid_core.memory import Memory
 from grid_core.planner import Planner
-from grid_core.text import estimate_tokens, strip_markdown
+from grid_core.prompt import (
+    build_compact_prompt,
+    format_prompt_stats,
+    get_prompt_settings,
+    native_args_to_tool_input,
+    parse_dispatch_input,
+)
+from grid_core.text import strip_markdown
 from grid_tools import Tools
 
 console = Console()
@@ -48,12 +65,154 @@ class GridOrchestrator:
         self.recaller = recaller
         self.plan_mode = False
         self.last_context_breakdown: Dict[str, Any] = {}
+        self.last_prompt_stats: Dict[str, Any] = {}
+        self.last_compaction: Dict[str, Any] = {}
+        self._native_active = False
+        self._native_specs: List[Dict[str, Any]] = []
+        self._native_disabled_reason = ""
         try:
             Tools.backend = backend
         except Exception:
             pass
 
+    def _context_limit(self) -> int:
+        """Return the backend's context window when known, else 0."""
+        backend_type = str(getattr(self.backend, "type", "") or "").lower()
+        limit = getattr(self.backend, "num_ctx", None) or getattr(
+            self.backend, "context_limit", None
+        )
+        if not limit and backend_type in ("ollama", "lm_studio"):
+            limit = 16384
+        try:
+            return int(limit) if limit else 0
+        except (TypeError, ValueError):
+            return 0
+
+    def _native_mode(self, settings: Dict[str, Any]) -> bool:
+        """True when this backend can use native function calling right now."""
+        mode = str(settings.get("native_tools") or "auto").lower()
+        if mode == "never":
+            return False
+        if self._native_disabled_reason:
+            return False
+        if not callable(getattr(self.backend, "chat_with_tools", None)):
+            return False
+        supports = getattr(self.backend, "supports_native_tools", None)
+        if callable(supports):
+            try:
+                if not supports():
+                    return False
+            except Exception:
+                return False
+        return True
+
     def _build_messages(self, user_input: str) -> List[Dict]:
+        try:
+            cfg = load_config() or {}
+        except Exception:
+            cfg = {}
+        settings = get_prompt_settings(cfg)
+        if settings.get("profile") == "full":
+            return self._build_messages_full(user_input)
+        return self._build_messages_compact(user_input, settings, cfg)
+
+    def _build_messages_compact(
+        self,
+        user_input: str,
+        settings: Dict[str, Any],
+        cfg: Dict[str, Any],
+    ) -> List[Dict]:
+        identity_name = "GRID"
+        social_handle = ""
+        if getattr(Tools, "life", None):
+            try:
+                identity_name = (
+                    Tools.life.identity().get("name") or "GRID"
+                )
+                if getattr(Tools.life, "persona", ""):
+                    social_handle = str(Tools.life.persona)
+            except Exception:
+                pass
+        registry = (
+            Tools.all_registry()
+            if hasattr(Tools, "all_registry")
+            else Tools.registry
+        )
+        native = self._native_mode(settings)
+        prompt = build_compact_prompt(
+            registry=registry,
+            enabled=getattr(Tools, "enabled", None),
+            policy=getattr(Tools, "policy", None),
+            skilldocs=getattr(Tools, "skilldocs", None),
+            identity=identity_name,
+            backend_type=str(getattr(self.backend, "type", "local") or "local"),
+            model=str(getattr(self.backend, "model", "local") or "local"),
+            plan_mode=self.plan_mode,
+            mcp_available=bool(
+                getattr(Tools, "mcp", None)
+                and getattr(Tools.mcp, "names", lambda: [])()
+            ),
+            native_tools=native,
+            settings=settings,
+        )
+        self.last_prompt_stats = prompt["stats"]
+        self._native_active = native
+        self._native_specs = prompt["native_specs"] if native else []
+
+        # Stable prefix (system prompt + tool surface) stays first for
+        # provider prefix caching; volatile runtime/user context comes after.
+        dynamic_parts = [
+            "=== RUNTIME CONTEXT ===\n"
+            f"backend: {getattr(self.backend, 'type', 'local') or 'local'} | "
+            f"model: {getattr(self.backend, 'model', 'local') or 'local'} | "
+            f"workspace: {getattr(Tools, 'workspace', '')}"
+        ]
+        if self.recaller is not None:
+            try:
+                ctx = self.recaller.build_context(user_input)
+                if ctx:
+                    dynamic_parts.append(ctx)
+            except Exception:
+                pass
+        messages: List[Dict] = [
+            {"role": "system", "content": prompt["text"]},
+            {"role": "system", "content": "\n\n".join(dynamic_parts)},
+        ]
+        try:
+            recent = self.memory.get_recent() if self.memory is not None else []
+        except Exception:
+            recent = []
+        messages.extend(recent)
+        messages.append({"role": "user", "content": user_input})
+
+        try:
+            comp_settings = get_compaction_settings(cfg)
+            limits = resolve_limits(self._context_limit(), comp_settings)
+            if comp_settings.get("auto_compact", True):
+                messages, compaction = compact_messages(
+                    messages,
+                    threshold_tokens=limits["threshold_tokens"],
+                    keep_tokens=limits["keep_tokens"],
+                    checkpoint_max_chars=comp_settings["checkpoint_max_chars"],
+                )
+                self.last_compaction = compaction
+            context_limit = self._context_limit()
+            self.last_context_breakdown = context_breakdown(
+                messages, context_limit=context_limit or None
+            )
+            if self.last_compaction.get("compacted"):
+                self.last_context_breakdown["compaction"] = dict(self.last_compaction)
+        except Exception:
+            try:
+                context_limit = self._context_limit()
+                self.last_context_breakdown = context_breakdown(
+                    messages, context_limit=context_limit or None
+                )
+            except Exception:
+                self.last_context_breakdown = {}
+        return messages
+
+    def _build_messages_full(self, user_input: str) -> List[Dict]:
         identity_name = 'GRID'
         social_line = ''
         if getattr(Tools, 'life', None):
@@ -273,7 +432,12 @@ class GridOrchestrator:
             "IPs, weather, tool results, or one-off tasks. Never store "
             "credentials, API keys, passwords, email addresses, or phone numbers.\n\n"
         )
-        messages = [{"role": "system", "content": base_prompt + Tools.SCHEMA}]
+        schema_text = (
+            Tools._build_full_schema()
+            if hasattr(Tools, "_build_full_schema")
+            else Tools.SCHEMA
+        )
+        messages = [{"role": "system", "content": base_prompt + schema_text}]
         if self.recaller is not None:
             try:
                 ctx = self.recaller.build_context(user_input)
@@ -296,7 +460,123 @@ class GridOrchestrator:
             )
         except Exception:
             self.last_context_breakdown = {}
+        self._native_active = False
+        self._native_specs = []
+        self.last_prompt_stats = {
+            "profile": "full",
+            "protocol": "text",
+            "total_model_tokens": estimate_tokens(messages[0]["content"])
+            + sum(estimate_tokens(m.get("content") or "") for m in messages[1:]),
+            "core_count": 0,
+            "deferred_count": len(Tools.registry),
+            "budget": "full",
+        }
         return messages
+
+    def _native_tool_turn(
+        self,
+        messages: List[Dict],
+        stream: bool,
+        turn: int,
+        stream_cb: Optional[Callable[[str], None]],
+    ) -> Dict[str, Any]:
+        """Run one native-tool model turn, retrying once when empty."""
+        for attempt in range(2):
+            callback = stream_cb if (stream and turn == 0 and attempt == 0) else None
+            try:
+                result = self.backend.chat_with_tools(
+                    messages,
+                    tools=list(self._native_specs),
+                    temperature=0.1,
+                    stream_cb=callback,
+                )
+            except Exception as exc:
+                return {
+                    "content": f"[Error] LLM call failed: {exc}",
+                    "tool_calls": [],
+                }
+            if not isinstance(result, dict):
+                return {"content": str(result or ""), "tool_calls": []}
+            content = str(result.get("content") or "")
+            calls = list(result.get("tool_calls") or [])
+            error = str(result.get("error") or "")
+            if not calls and (
+                result.get("unsupported")
+                or (error and self._native_error_unsupported(error + " " + content))
+            ):
+                return {"_unsupported": True, "error": error or content}
+            if calls or content.strip():
+                return {"content": content, "tool_calls": calls}
+        return {"content": "", "tool_calls": []}
+
+    @staticmethod
+    def _native_error_unsupported(text: str) -> bool:
+        low = str(text or "").lower()
+        if not low:
+            return False
+        patterns = (
+            r"does (?:not|n't) support (?:tools|tool calling|functions)",
+            r"tools? (?:are|is) not supported",
+            r"unsupported (?:param|parameter|field|value).*tools?",
+            r"unknown (?:field|parameter|name).*tools?",
+            r"tool_choice.*(?:not supported|unsupported|unknown|invalid)",
+            r"function calling.*(?:not supported|unsupported)",
+            r"no endpoints found that support tool use",
+            r"tools?.*not supported.*model",
+        )
+        return any(re.search(pattern, low) for pattern in patterns)
+
+    def _skill_fallback(self, tool_name: str, tool_input: str) -> Tuple[str, str]:
+        """A bare SKILL.md name resolves to skill_load, never execution."""
+        if Tools.get_tool_info(tool_name) is None and getattr(
+            Tools, "skilldocs", None
+        ):
+            try:
+                if tool_name in Tools.skilldocs.skills:
+                    return "skill_load", tool_name
+            except Exception:
+                pass
+        return tool_name, tool_input
+
+    def compact_history(self) -> str:
+        """Manually compact stored conversation history into a checkpoint."""
+        memory = self.memory
+        history = getattr(memory, "history", None)
+        if not isinstance(history, list) or not history:
+            return "Nothing to compact: conversation history is empty."
+        try:
+            cfg = load_config() or {}
+        except Exception:
+            cfg = {}
+        settings = get_compaction_settings(cfg)
+        limits = resolve_limits(self._context_limit(), settings)
+        keep = min(int(limits["keep_tokens"]), 2000)
+        new_history, info = _compact_history_core(
+            history,
+            keep_tokens=keep,
+            checkpoint_max_chars=settings["checkpoint_max_chars"],
+            force=True,
+        )
+        self.last_compaction = info
+        if not info.get("compacted"):
+            return format_compaction_info(info)
+        memory.history = new_history
+        saver = getattr(memory, "save", None)
+        if callable(saver):
+            try:
+                saver()
+            except Exception:
+                pass
+        return format_compaction_info(info)
+
+    def prompt_stats_text(self) -> str:
+        """Human-readable summary of the current prompt surface."""
+        if not self.last_prompt_stats:
+            try:
+                self._build_messages("")
+            except Exception:
+                pass
+        return format_prompt_stats(self.last_prompt_stats)
 
     SYNTHESIS_RE = re.compile(
         r"\b(?:summari[sz]e|explain|briefly|in\s+\d+\s+sentences?|"
@@ -981,84 +1261,260 @@ class GridOrchestrator:
 
         # If no auto-detect, use LLM with multi-turn chain
         tool_chain = []
+        llm_response = ""
+        try:
+            cfg = load_config() or {}
+        except Exception:
+            cfg = {}
+        comp_settings = get_compaction_settings(cfg)
+        limits = resolve_limits(self._context_limit(), comp_settings)
+        native_enabled = bool(getattr(self, "_native_active", False))
+
+        def _offload(tool_name: str, tool_input: str, result: str) -> str:
+            effective_name = tool_name
+            if tool_name == "tool_call":
+                try:
+                    target, _inner = parse_dispatch_input(tool_input)
+                except Exception:
+                    target = ""
+                if target:
+                    effective_name = target
+            content_text, _info = offload_result(
+                effective_name,
+                tool_input,
+                result,
+                getattr(self, "recaller", None),
+                offload_chars=comp_settings["tool_result_offload_chars"],
+                preview_chars=comp_settings["tool_result_preview_chars"],
+                max_chars=comp_settings["max_tool_result_chars"],
+                no_offload=self.NO_OFFLOAD,
+            )
+            return content_text
+
         for turn in range(MAX_TOOL_TURNS + 1):
             if Tools.cancel_token is not None and Tools.cancel_token.is_set():
                 return "[Cancelled by user]"
-            for attempt in range(2):
-                if stream and turn == 0 and attempt == 0:
-                    collected = ""
-                    for chunk in self.backend.chat_stream(messages, temperature=0.1):
-                        collected += chunk
-                        if stream_cb is not None:
-                            try:
-                                stream_cb(chunk)
-                            except Exception:
-                                pass
-                    llm_response = collected
-                else:
-                    llm_response = self.backend.chat(messages, temperature=0.1)
+            native_result = None
+            if native_enabled and callable(getattr(self.backend, "chat_with_tools", None)):
+                native_result = self._native_tool_turn(
+                    messages, stream, turn, stream_cb
+                )
+                if native_result.get("_unsupported"):
+                    native_enabled = False
+                    self._native_active = False
+                    self._native_disabled_reason = str(
+                        native_result.get("error") or "native tools unsupported"
+                    )
+                    if isinstance(self.last_prompt_stats, dict):
+                        self.last_prompt_stats["protocol"] = "text"
+                        self.last_prompt_stats["native_tool_tokens"] = 0
+                    native_result = None
+            is_native = native_result is not None
 
-                if Tools.cancel_token is not None and Tools.cancel_token.is_set():
-                    return "[Cancelled by user]"
-                if llm_response and llm_response.strip():
-                    break
-                if attempt == 0:
-                    err_msg = f"[{M_DIM}][!] Empty response, retrying without stream...[/]"
-                    if step_logs is not None:
-                        step_logs.append(err_msg)
+            if is_native:
+                llm_response = str(native_result.get("content") or "")
+                tool_calls = list(native_result.get("tool_calls") or [])
+                if not tool_calls and llm_response.strip():
+                    # Some local models answer with the text protocol even
+                    # when native schemas are offered.
+                    textual = Tools.parse_tool_call(llm_response)
+                    if textual:
+                        tool_name, tool_input = self._skill_fallback(
+                            textual[0], textual[1]
+                        )
+                        tool_name, tool_input = self._guard_tool_choice(
+                            tool_name, tool_input
+                        )
+                        tool_calls = [
+                            {
+                                "id": f"call_{uuid.uuid4().hex[:12]}",
+                                "name": tool_name,
+                                "text_input": tool_input,
+                                "arguments": None,
+                            }
+                        ]
+                if not tool_calls:
+                    if not llm_response.strip():
+                        return f"[{M_DIM}]I'm having trouble. Try a larger model via /model.[/]"
+                    return self._capture_remembers(
+                        self._render_pipe_table(llm_response)
+                    )
+                assistant_calls = []
+                for call in tool_calls:
+                    raw_args = call.get("raw_arguments")
+                    if not raw_args:
+                        try:
+                            raw_args = json.dumps(
+                                call.get("arguments") or {}, ensure_ascii=False
+                            )
+                        except Exception:
+                            raw_args = "{}"
+                    assistant_calls.append(
+                        {
+                            "id": str(call.get("id") or f"call_{uuid.uuid4().hex[:12]}"),
+                            "type": "function",
+                            "function": {
+                                "name": str(call.get("name") or ""),
+                                "arguments": raw_args,
+                            },
+                        }
+                    )
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": llm_response,
+                        "tool_calls": assistant_calls,
+                    }
+                )
+            else:
+                for attempt in range(2):
+                    if stream and turn == 0 and attempt == 0:
+                        collected = ""
+                        for chunk in self.backend.chat_stream(
+                            messages, temperature=0.1
+                        ):
+                            collected += chunk
+                            if stream_cb is not None:
+                                try:
+                                    stream_cb(chunk)
+                                except Exception:
+                                    pass
+                        llm_response = collected
                     else:
-                        console.print(f"  {err_msg}")
-            else:
-                return f"[{M_DIM}]I'm having trouble. Try a larger model via /model.[/]"
+                        llm_response = self.backend.chat(messages, temperature=0.1)
 
-            tool_call = Tools.parse_tool_call(llm_response)
-            if not tool_call:
-                return self._capture_remembers(self._render_pipe_table(llm_response))
+                    if Tools.cancel_token is not None and Tools.cancel_token.is_set():
+                        return "[Cancelled by user]"
+                    if llm_response and llm_response.strip():
+                        break
+                    if attempt == 0:
+                        err_msg = f"[{M_DIM}][!] Empty response, retrying without stream...[/]"
+                        if step_logs is not None:
+                            step_logs.append(err_msg)
+                        else:
+                            console.print(f"  {err_msg}")
+                else:
+                    return f"[{M_DIM}]I'm having trouble. Try a larger model via /model.[/]"
 
-            tool_name, tool_input = tool_call
-            if tool_name not in Tools.registry and getattr(Tools, "skilldocs", None):
-                skill_name = tool_name
-                if skill_name in Tools.skilldocs.skills:
-                    tool_name = "skill_load"
-                    tool_input = skill_name
-            tool_name, tool_input = self._guard_tool_choice(
-                tool_name, tool_input
-            )
-            step_info = f"[bold {M}]Step {turn + 1}:[/] {tool_name}  [{M_DIM}]Input: {_shown(tool_input)}[/]"
-            if step_logs is not None:
-                step_logs.append(step_info)
-            else:
-                console.print(Panel(step_info, border_style=M, padding=(0, 1)))
-            result = Tools.safe_execute(tool_name, tool_input)
-            _note_tool_error(tool_name, result)
-            if Tools.cancel_token is not None and Tools.cancel_token.is_set():
-                return f"[Cancelled by user]\n{result[:1000]}"
-
-            tool_chain.append((tool_name, tool_input, result))
-            messages.append({"role": "assistant", "content": llm_response})
-            if self.recaller is not None and len(result) > 800 and tool_name not in self.NO_OFFLOAD:
-                rid = self.recaller.offload(tool_name, result, tool_input)
-                messages.append({
-                    "role": "user",
-                    "content": (
-                        f"[Tool result for {tool_name}]: full output saved to ref '{rid}'. "
-                        f"Preview:\n{result[:400]}\n\n"
-                        f"Continue based on the preview. Include the concrete findings in your final answer, "
-                        f"not just a promise to search. Call ref_read {rid} if you need the complete output."
+                tool_call = Tools.parse_tool_call(llm_response)
+                if not tool_call:
+                    return self._capture_remembers(
+                        self._render_pipe_table(llm_response)
                     )
-                })
-            else:
-                messages.append({
-                    "role": "user",
-                    "content": (
-                        f"[Tool result for {tool_name}]:\n{result[:3000]}\n\n"
-                        "Continue based on the result above. Include the concrete findings "
-                        "in your final answer, not just a promise to search."
-                    )
-                })
+                tool_name, tool_input = self._skill_fallback(
+                    tool_call[0], tool_call[1]
+                )
+                tool_name, tool_input = self._guard_tool_choice(
+                    tool_name, tool_input
+                )
+                tool_calls = [
+                    {
+                        "id": f"call_{uuid.uuid4().hex[:12]}",
+                        "name": tool_name,
+                        "text_input": tool_input,
+                        "arguments": None,
+                    }
+                ]
+                messages.append({"role": "assistant", "content": llm_response})
 
-            ctx = sum(estimate_tokens(m["content"]) for m in messages)
-            if ctx > 32000:
+            cancelled = False
+            for call in tool_calls:
+                raw_name = str(call.get("name") or "")
+                tool_name = raw_name
+                tool_input = ""
+                input_error = ""
+                skill_redirect = ""
+                if Tools.get_tool_info(raw_name) is None and getattr(
+                    Tools, "skilldocs", None
+                ):
+                    try:
+                        if raw_name in Tools.skilldocs.skills:
+                            tool_name = "skill_load"
+                            skill_redirect = raw_name
+                    except Exception:
+                        pass
+                if "text_input" in call:
+                    tool_input = str(call.get("text_input") or "")
+                elif skill_redirect:
+                    tool_input = skill_redirect
+                elif Tools.get_tool_info(raw_name) is None:
+                    input_error = (
+                        f"Unknown tool '{raw_name}'. Use tool_search to find a tool."
+                    )
+                else:
+                    try:
+                        tool_input = native_args_to_tool_input(
+                            tool_name, call.get("arguments") or {}
+                        )
+                    except Exception as exc:
+                        input_error = f"Invalid arguments for {raw_name}: {exc}"
+
+                step_info = (
+                    f"[bold {M}]Step {turn + 1}:[/] {tool_name}  "
+                    f"[{M_DIM}]Input: {_shown(tool_input or input_error)}[/]"
+                )
+                if step_logs is not None:
+                    step_logs.append(step_info)
+                else:
+                    console.print(Panel(step_info, border_style=M, padding=(0, 1)))
+
+                if input_error:
+                    result = f"Error: {input_error}"
+                    _note_tool_error(raw_name, result)
+                elif tool_name not in Tools.enabled:
+                    result = f"Tool '{tool_name}' is disabled"
+                    _note_tool_error(tool_name, result)
+                else:
+                    tool_name, tool_input = self._guard_tool_choice(
+                        tool_name, tool_input
+                    )
+                    result = Tools.safe_execute(tool_name, tool_input)
+                    _note_tool_error(tool_name, result)
+                    if Tools.cancel_token is not None and Tools.cancel_token.is_set():
+                        cancelled = True
+
+                tool_chain.append((tool_name, tool_input, result))
+                result_content = _offload(tool_name, tool_input, result)
+                if is_native:
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": str(call.get("id") or ""),
+                            "name": tool_name,
+                            "content": result_content,
+                        }
+                    )
+                else:
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": f"[Tool result for {tool_name}]:\n{result_content}",
+                        }
+                    )
+                if cancelled:
+                    return f"[Cancelled by user]\n{result[:1000]}"
+
+            if comp_settings.get("auto_compact", True):
+                messages, compaction = compact_messages(
+                    messages,
+                    threshold_tokens=limits["threshold_tokens"],
+                    keep_tokens=limits["keep_tokens"],
+                    checkpoint_max_chars=comp_settings["checkpoint_max_chars"],
+                )
+                if compaction.get("compacted"):
+                    self.last_compaction = compaction
+            ctx = messages_tokens(messages)
+            try:
+                self.last_context_breakdown = context_breakdown(
+                    messages, context_limit=self._context_limit() or None
+                )
+                if self.last_compaction.get("compacted"):
+                    self.last_context_breakdown["compaction"] = dict(
+                        self.last_compaction
+                    )
+            except Exception:
+                pass
+            if ctx > int(limits["context_limit"]):
                 ctx_msg = f"[{M_DIM}][!] Context limit ({ctx} tokens)[/]"
                 if step_logs is not None:
                     step_logs.append(ctx_msg)
@@ -1070,8 +1526,6 @@ class GridOrchestrator:
             names = ", ".join(t[0] for t in tool_chain)
             final = self._capture_remembers(self._render_pipe_table(llm_response)) if llm_response else ""
             try:
-                from grid_core.config import load_config
-
                 cfg = load_config() or {}
                 dna_cfg = cfg.get("dna") if isinstance(cfg, dict) else {}
                 dna_cfg = dna_cfg if isinstance(dna_cfg, dict) else {}

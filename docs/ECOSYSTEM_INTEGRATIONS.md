@@ -95,8 +95,10 @@ executable with an argv list (no shell). Permission class: `dangerous`.
 
 ## Bundled skills
 
-All skills follow the Agent Skills `SKILL.md` format and load on demand with
-`skill_load`; the prompt lists compact descriptions for every valid skill.
+All skills follow the Agent Skills `SKILL.md` format and load on demand.
+`skill_search` / `skills_list` list names and descriptions and `skill_load`
+loads a procedure; the compact prompt carries only a short skill policy unless
+`prompt.skill_index` is enabled.
 
 - **GRID-authored:** `video-editing`, `last30days-research`, `cli-anything`.
 - **Claude-BugHunter (20 curated):** `bb-methodology`, `redteam-mindset`,
