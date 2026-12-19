@@ -440,7 +440,12 @@ class PlaywrightSession:
                 pass
             return
         if scheme in ("http", "https"):
-            allowed, reason = egress_allowed(str(url), self._config)
+            allowed, reason = egress_allowed(
+                str(url),
+                self._config,
+                resolve=True,
+                fail_open_on_dns_error=True,
+            )
             if not allowed:
                 if len(self._blocked) < 100:
                     self._blocked.append((str(url), reason))
@@ -954,7 +959,12 @@ class BrowserManager:
                 url = normalize_url(arg)
             except ValueError as exc:
                 return f"Error: {exc}"
-            allowed, reason = egress_allowed(url, config or {})
+            allowed, reason = egress_allowed(
+                url,
+                config or {},
+                resolve=True,
+                fail_open_on_dns_error=True,
+            )
             if not allowed:
                 return f"Blocked by security.network: {reason}"
             arg = url

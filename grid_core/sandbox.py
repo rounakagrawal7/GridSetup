@@ -33,6 +33,36 @@ def docker_available() -> bool:
     return shutil.which("docker") is not None
 
 
+def docker_unavailable_error(result: str) -> bool:
+    """True only for the sandbox's own Docker-unavailable error strings."""
+    text = str(result or "")
+    return text.startswith(
+        (
+            "Error: shell sandbox is auto but Docker is not available",
+            "Error: security.sandbox.mode=docker but Docker is not available",
+            "Error: Docker CLI not found",
+        )
+    )
+
+
+def host_fallback_required(policy: Optional[Dict[str, Any]] = None) -> bool:
+    """True when auto/docker sandboxing cannot run locally and needs Docker.
+
+    Remote SSH/Docker-machine backends do not rely on local Docker. Callers use
+    this to offer a narrow one-off host approval instead of asking the user to
+    enable the broad Trusted local preset.
+    """
+    policy = dict(policy or sandbox_policy())
+    if str(policy.get("mode") or "").strip().lower() not in ("auto", "docker"):
+        return False
+    backend = str(policy.get("backend") or "docker").strip().lower()
+    if str(policy.get("machine") or "").strip():
+        return False
+    if backend == "ssh" or backend.startswith(("ssh:", "machine:")):
+        return False
+    return not docker_available()
+
+
 def ssh_available() -> bool:
     return shutil.which("ssh") is not None
 
@@ -446,12 +476,13 @@ def run_sandboxed(
         if policy.get("mode") == "auto":
             return (
                 "Error: shell sandbox is auto but Docker is not available. "
-                "Install Docker, or use the Trusted local preset to run "
-                "commands on the host explicitly."
+                "Install Docker, or approve this single command to run on "
+                "the host once."
             )
         return (
             "Error: security.sandbox.mode=docker but Docker is not available. "
-            "Install Docker or set security.sandbox.mode=host."
+            "Install Docker, or approve this single command to run on the "
+            "host once."
         )
     args = docker_command(command, workspace, policy)
     process = None

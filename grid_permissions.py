@@ -6,11 +6,55 @@ unchanged unless a policy is installed by the awake runner.
 
 from __future__ import annotations
 
+import contextvars
 import os
 import re
 import shlex
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Optional, Set, Tuple
+
+HOST_FALLBACK_RISK = (
+    "dangerous host fallback (Docker unavailable; one-off approval)"
+)
+_HOST_FALLBACK_GRANT: contextvars.ContextVar = contextvars.ContextVar(
+    "grid_host_fallback_grant", default=None
+)
+
+
+def approval_grants_host(answer: Any) -> bool:
+    return answer in (
+        True,
+        "y",
+        "yes",
+        "once",
+        "allow",
+        "allowed",
+        "a",
+        "always",
+    )
+
+
+def grant_host_fallback(tool_name: str, tool_input: str = "") -> None:
+    _HOST_FALLBACK_GRANT.set(
+        (str(tool_name or "").strip().lower(), str(tool_input or ""))
+    )
+
+
+def consume_host_fallback(tool_name: str, tool_input: str = "") -> bool:
+    grant = _HOST_FALLBACK_GRANT.get()
+    if not grant:
+        return False
+    if grant == (
+        str(tool_name or "").strip().lower(),
+        str(tool_input or ""),
+    ):
+        _HOST_FALLBACK_GRANT.set(None)
+        return True
+    return False
+
+
+def clear_host_fallback() -> None:
+    _HOST_FALLBACK_GRANT.set(None)
 
 
 READ_ONLY: Set[str] = {
@@ -141,7 +185,21 @@ def policy_from_config(
             perms = cfg
         else:
             perms = {}
-    return PermissionPolicy(perms or {"mode": "ask"}, approval_callback=approval_callback)
+
+    def _host_fallback_check() -> bool:
+        try:
+            from grid_core.sandbox import host_fallback_required
+            from grid_core.security import sandbox_policy
+
+            return host_fallback_required(sandbox_policy(cfg))
+        except Exception:
+            return False
+
+    return PermissionPolicy(
+        perms or {"mode": "ask"},
+        approval_callback=approval_callback,
+        host_fallback_check=_host_fallback_check,
+    )
 
 
 def _extract_tool_paths(tool_name: str, tool_input: str) -> list[str]:
@@ -352,6 +410,7 @@ class PermissionPolicy:
         self,
         config: Optional[Dict[str, Any]] = None,
         approval_callback: Optional[Callable[[str, str, str], Any]] = None,
+        host_fallback_check: Optional[Callable[[], bool]] = None,
     ):
         config = config or {}
         self.mode = str(config.get("mode", "ask")).strip().lower()
@@ -368,6 +427,7 @@ class PermissionPolicy:
             if str(name).strip()
         }
         self.approval_callback = approval_callback
+        self.host_fallback_check = host_fallback_check
         self.session_approvals: Set[str] = set()
 
     def describe(self, tool_name: str) -> str:
@@ -379,6 +439,32 @@ class PermissionPolicy:
             return False, "empty tool name"
         if name in self.deny:
             return False, "denied by permissions.deny"
+
+        # When the Docker sandbox is unavailable, running a shell command on
+        # the host needs a narrow, one-off approval. It is never remembered by
+        # "always" or auto_approve; the user can still enable the explicit
+        # Trusted local preset if they want that for a whole session.
+        if name in ("run_command", "run_code") and self.host_fallback_check:
+            try:
+                needs_host = bool(self.host_fallback_check())
+            except Exception:
+                needs_host = False
+            if needs_host:
+                if self.mode == "read_only":
+                    return False, "dangerous host command blocked in read-only mode"
+                if self.approval_callback is None:
+                    return False, (
+                        "Docker is unavailable; running on the host needs "
+                        "one-off approval and no approver is attached"
+                    )
+                answer = self.approval_callback(
+                    name, tool_input, HOST_FALLBACK_RISK
+                )
+                if approval_grants_host(answer):
+                    grant_host_fallback(name, tool_input)
+                    return True, "approved once on the host (Docker unavailable)"
+                return False, "user denied host command"
+
         if name in self.auto_approve or name in self.session_approvals:
             return True, "auto-approved"
 
@@ -405,3 +491,18 @@ class PermissionPolicy:
             self.session_approvals.add(name)
             return True, "approved for this session"
         return False, "user denied"
+
+    def approve_host_command(self, tool_name: str, tool_input: str = "") -> bool:
+        """Prompt once for running this exact command directly on the host."""
+        name = (tool_name or "").strip().lower()
+        if not name or name in self.deny or self.mode == "read_only":
+            return False
+        if self.approval_callback is None:
+            return False
+        try:
+            answer = self.approval_callback(
+                name, str(tool_input or ""), HOST_FALLBACK_RISK
+            )
+        except Exception:
+            return False
+        return approval_grants_host(answer)

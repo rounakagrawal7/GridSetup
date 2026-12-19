@@ -41,6 +41,7 @@ interface ChannelField {
   label: string;
   secret?: boolean;
   list?: boolean;
+  boolean?: boolean;
   placeholder: string;
 }
 
@@ -89,6 +90,18 @@ const CHANNEL_FIELDS: Record<ChannelName, ChannelField[]> = {
       placeholder: "Sent as X-Grid-Gateway-Secret header",
     },
     {
+      key: "signing_secret",
+      label: "Slack signing secret",
+      secret: true,
+      placeholder: "Signs X-Slack-Signature callbacks",
+    },
+    {
+      key: "require_signature",
+      label: "Require signed callbacks",
+      boolean: true,
+      placeholder: "",
+    },
+    {
       key: "verification_token",
       label: "Slack verification token",
       secret: true,
@@ -126,6 +139,18 @@ const CHANNEL_FIELDS: Record<ChannelName, ChannelField[]> = {
       placeholder: "Sent as X-Grid-Gateway-Secret header",
     },
     {
+      key: "public_key",
+      label: "Discord application public key",
+      secret: true,
+      placeholder: "Ed25519 public key (hex)",
+    },
+    {
+      key: "require_signature",
+      label: "Require signed callbacks",
+      boolean: true,
+      placeholder: "",
+    },
+    {
       key: "allowed_channel_ids",
       label: "Allowed channel IDs",
       list: true,
@@ -157,6 +182,18 @@ const CHANNEL_FIELDS: Record<ChannelName, ChannelField[]> = {
       placeholder: "Sent as X-Grid-Gateway-Secret header",
     },
     {
+      key: "signing_secret",
+      label: "Webhook signing secret (HMAC)",
+      secret: true,
+      placeholder: "Checks timestamp + X-Grid-Gateway-Signature",
+    },
+    {
+      key: "require_signature",
+      label: "Require signed callbacks",
+      boolean: true,
+      placeholder: "",
+    },
+    {
       key: "allowed_user_ids",
       label: "Allowed sender IDs",
       list: true,
@@ -186,6 +223,18 @@ const CHANNEL_FIELDS: Record<ChannelName, ChannelField[]> = {
       label: "Inbound shared secret",
       secret: true,
       placeholder: "Sent as X-Grid-Gateway-Secret header",
+    },
+    {
+      key: "app_secret",
+      label: "Meta app secret",
+      secret: true,
+      placeholder: "Signs X-Hub-Signature-256 callbacks",
+    },
+    {
+      key: "require_signature",
+      label: "Require signed callbacks",
+      boolean: true,
+      placeholder: "",
     },
     {
       key: "allowed_user_ids",
@@ -223,6 +272,18 @@ const CHANNEL_FIELDS: Record<ChannelName, ChannelField[]> = {
       placeholder: "Sent as X-Grid-Gateway-Secret header",
     },
     {
+      key: "signing_secret",
+      label: "Callback signing secret (HMAC)",
+      secret: true,
+      placeholder: "Optional timestamped signature",
+    },
+    {
+      key: "require_signature",
+      label: "Require signed callbacks",
+      boolean: true,
+      placeholder: "",
+    },
+    {
       key: "allowed_user_ids",
       label: "Allowed sender numbers",
       list: true,
@@ -246,6 +307,18 @@ const CHANNEL_FIELDS: Record<ChannelName, ChannelField[]> = {
       label: "Inbound shared secret",
       secret: true,
       placeholder: "Sent as X-Grid-Gateway-Secret header",
+    },
+    {
+      key: "signing_secret",
+      label: "Callback signing secret (HMAC)",
+      secret: true,
+      placeholder: "Optional timestamped signature",
+    },
+    {
+      key: "require_signature",
+      label: "Require signed callbacks",
+      boolean: true,
+      placeholder: "",
     },
     {
       key: "verification_token",
@@ -310,6 +383,18 @@ const CHANNEL_FIELDS: Record<ChannelName, ChannelField[]> = {
       label: "Inbound shared secret",
       secret: true,
       placeholder: "For webhook bridge callbacks",
+    },
+    {
+      key: "signing_secret",
+      label: "Callback signing secret (HMAC)",
+      secret: true,
+      placeholder: "Optional timestamped signature",
+    },
+    {
+      key: "require_signature",
+      label: "Require signed callbacks",
+      boolean: true,
+      placeholder: "",
     },
   ],
 };
@@ -424,7 +509,17 @@ export function MessagingCard({ onAuthLost }: { onAuthLost: () => void }) {
     setChannel(next);
     const info = gateway?.channels?.[next];
     setChannelEnabled(info?.configured ? info.enabled : true);
-    setForm({});
+    const initial: Record<string, string> = {};
+    for (const field of CHANNEL_FIELDS[next]) {
+      if (!field.boolean) continue;
+      initial[field.key] =
+        info?.configured && info?.details
+          ? info.details[field.key]
+            ? "true"
+            : "false"
+          : "true";
+    }
+    setForm(initial);
   }
 
   async function saveChannel() {
@@ -564,10 +659,14 @@ export function MessagingCard({ onAuthLost }: { onAuthLost: () => void }) {
           Connect Telegram, Slack, Discord, WhatsApp, Signal, Microsoft Teams,
           Matrix or a generic webhook. Secrets are write-only from this screen
           and never shown back. Inbound callbacks post to{" "}
-          <code>/api/v1/gateway/inbound/&lt;channel&gt;</code> and must include
-          the configured <code>X-Grid-Gateway-Secret</code> header (or a
-          channel verification token). Telegram and Matrix poll directly;
-          voice notes are transcribed locally when host STT is installed.
+          <code>/api/v1/gateway/inbound/&lt;channel&gt;</code>. Configure the
+          channel signature secret (Slack signing secret, Discord public key,
+          WhatsApp app secret, or timestamped HMAC signing secret) and leave{" "}
+          <strong>Require signed callbacks</strong> on for public endpoints;
+          legacy <code>X-Grid-Gateway-Secret</code> headers remain for private
+          integrations when signature checks are disabled. Telegram and Matrix
+          poll directly; voice notes are transcribed locally when host STT is
+          installed.
         </p>
 
         {error ? (
@@ -660,30 +759,51 @@ export function MessagingCard({ onAuthLost }: { onAuthLost: () => void }) {
             </button>
           </div>
           <div className="gateway-field-grid">
-            {selectedFields.map((field) => (
-              <label key={field.key} className="gateway-field">
-                <span>{field.label}</span>
-                <input
-                  className="text-input"
-                  name={`gateway-${channel}-${field.key}`}
-                  type={field.secret ? "password" : "text"}
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder={
-                    channelInfo?.configured
-                      ? "Leave blank to keep current"
-                      : field.placeholder
-                  }
-                  value={form[field.key] || ""}
-                  onChange={(event) =>
-                    setForm((previous) => ({
-                      ...previous,
-                      [field.key]: event.target.value,
-                    }))
-                  }
-                />
-              </label>
-            ))}
+            {selectedFields.map((field) =>
+              field.boolean ? (
+                <label
+                  key={field.key}
+                  className="gateway-field gateway-enabled-toggle"
+                >
+                  <input
+                    type="checkbox"
+                    className="gateway-enabled-checkbox"
+                    name={`gateway-${channel}-${field.key}`}
+                    checked={(form[field.key] || "false") === "true"}
+                    onChange={(event) =>
+                      setForm((previous) => ({
+                        ...previous,
+                        [field.key]: event.target.checked ? "true" : "false",
+                      }))
+                    }
+                  />
+                  <span>{field.label}</span>
+                </label>
+              ) : (
+                <label key={field.key} className="gateway-field">
+                  <span>{field.label}</span>
+                  <input
+                    className="text-input"
+                    name={`gateway-${channel}-${field.key}`}
+                    type={field.secret ? "password" : "text"}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={
+                      channelInfo?.configured
+                        ? "Leave blank to keep current"
+                        : field.placeholder
+                    }
+                    value={form[field.key] || ""}
+                    onChange={(event) =>
+                      setForm((previous) => ({
+                        ...previous,
+                        [field.key]: event.target.value,
+                      }))
+                    }
+                  />
+                </label>
+              ),
+            )}
           </div>
           <div className="gateway-form-actions">
             <label className="gateway-enabled-toggle">

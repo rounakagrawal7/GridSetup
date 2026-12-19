@@ -13,23 +13,27 @@ and never shown in status output.
 
 | Channel | Outbound | Inbound |
 |---|---|---|
-| WhatsApp | Meta Graph `POST /{phone_number_id}/messages` (`access_token`) | webhook `POST /api/v1/gateway/inbound/whatsapp` with `X-Grid-Gateway-Secret`; Meta GET verification uses `hub.mode=subscribe` + `hub.verify_token=verify_token` + `hub.challenge` |
-| Signal | signal-cli REST `POST {api_url}/v2/send` (`number`, optional `api_token`) | webhook `POST /api/v1/gateway/inbound/signal` with `X-Grid-Gateway-Secret` |
-| Teams | incoming workflow webhook (`webhook_url`) sends Adaptive Cards | webhook `POST /api/v1/gateway/inbound/teams` with `X-Grid-Gateway-Secret` or payload `token` matching `verification_token` |
-| Matrix | Client-Server `PUT /_matrix/client/v3/rooms/{room}/send/m.room.message/{txn}` (`homeserver`, `access_token`) | optional `/sync` polling (`poll`, `sync_timeout`, `allowed_room_ids`, `user_id` to ignore own messages) or webhook with `inbound_secret` |
+| WhatsApp | Meta Graph `POST /{phone_number_id}/messages` (`access_token`) | webhook `POST /api/v1/gateway/inbound/whatsapp` with `X-Hub-Signature-256` (`app_secret`; legacy `X-Grid-Gateway-Secret` only when `require_signature: false`); Meta GET verification uses `hub.mode=subscribe` + `hub.verify_token=verify_token` + `hub.challenge` |
+| Signal | signal-cli REST `POST {api_url}/v2/send` (`number`, optional `api_token`) | webhook `POST /api/v1/gateway/inbound/signal` with timestamped HMAC (`signing_secret`) or legacy `X-Grid-Gateway-Secret` |
+| Teams | incoming workflow webhook (`webhook_url`) sends Adaptive Cards | webhook `POST /api/v1/gateway/inbound/teams` with timestamped HMAC (`signing_secret`), legacy `X-Grid-Gateway-Secret`, or payload `token` matching `verification_token` |
+| Matrix | Client-Server `PUT /_matrix/client/v3/rooms/{room}/send/m.room.message/{txn}` (`homeserver`, `access_token`) | optional `/sync` polling (`poll`, `sync_timeout`, `allowed_room_ids`, `user_id` to ignore own messages) or webhook with timestamped HMAC (`signing_secret`) / legacy `inbound_secret` |
 
 Inbound allowlists are fail-closed for the new channels: WhatsApp/Signal require
 `allowed_user_ids`; Teams requires `allowed_user_ids` and/or
 `allowed_conversation_ids`; Matrix requires `allowed_room_ids` and/or
 `allowed_user_ids`. Secrets stay in `config.json` only.
 
-**Signed callbacks:** keep `inbound_secret` for private shared-secret setups, or
-configure provider-native verification — Slack `signing_secret` (timestamp + HMAC
-over the raw body), Discord `public_key` (Ed25519), WhatsApp `app_secret`
-(`X-Hub-Signature-256`), or generic `signing_secret` with
-`X-Grid-Gateway-Timestamp` + `X-Grid-Gateway-Signature`
-(`hmac-sha256(secret, timestamp + "." + raw_body)`). Set `require_signature: true`
-to reject unsigned legacy callbacks. Gateway replies, scheduled jobs and
+**Signed callbacks (recommended default for public endpoints):** configure
+provider-native verification — Slack `signing_secret` (timestamp + HMAC over the
+raw body), Discord `public_key` (Ed25519), WhatsApp `app_secret`
+(`X-Hub-Signature-256`) — or generic `signing_secret` with
+`X-Grid-Gateway-Timestamp` + `X-Grid-Gateway-Signature` for Signal, Matrix,
+Teams and generic Webhook (`hmac-sha256(secret, timestamp + "." + raw_body)`).
+`config.example.json` enables `require_signature: true` on all of those channels,
+and the Messaging UI defaults new channels to requiring signed callbacks. With
+`require_signature: true`, unsigned legacy `X-Grid-Gateway-Secret` /
+verification-token callbacks are rejected; keep that setting off only for
+private shared-secret integrations. Gateway replies, scheduled jobs and
 background subagents run under the configured `permissions` policy; in `ask`
 mode an unattended gateway cannot prompt, so non-read tools are refused unless
 you switch to `auto`/`life` or approve from a connected client.
@@ -47,17 +51,20 @@ Example config:
 ```json
 "gateway": { "channels": {
   "whatsapp": { "enabled": true, "access_token": "…", "phone_number_id": "…",
-                "verify_token": "…", "inbound_secret": "…",
+                "verify_token": "…", "app_secret": "…",
+                "require_signature": true,
                 "allowed_user_ids": ["15550001111"], "default_recipient": "15550001111" },
   "signal":   { "enabled": true, "api_url": "http://127.0.0.1:8080",
-                "number": "+15550000000", "inbound_secret": "…",
+                "number": "+15550000000", "signing_secret": "…",
+                "require_signature": true,
                 "allowed_user_ids": ["+15550001111"] },
   "teams":    { "enabled": true, "webhook_url": "https://…webhook.office.com/…",
-                "inbound_secret": "…", "allowed_user_ids": ["user-id"] },
+                "signing_secret": "…", "require_signature": true,
+                "allowed_user_ids": ["user-id"] },
   "matrix":   { "enabled": true, "homeserver": "https://matrix.example",
                 "access_token": "…", "user_id": "@grid:example",
                 "allowed_room_ids": ["!room:example"], "default_room_id": "!room:example",
-                "poll": true }
+                "signing_secret": "…", "require_signature": true, "poll": true }
 } }
 ```
 

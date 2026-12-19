@@ -40,9 +40,12 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlparse
 
 from grid_permissions import (
+    HOST_FALLBACK_RISK,
     PermissionPolicy,
     classify_tool,
+    clear_host_fallback,
     effective_risk,
+    grant_host_fallback,
     policy_from_config,
 )
 from grid_dna import DnaBudgetExceeded, DnaError, DnaNotFound, DnaStore
@@ -961,6 +964,8 @@ class GridAPIServer:
             "slack": {
                 "webhook_url": "str",
                 "inbound_secret": "str",
+                "signing_secret": "str",
+                "require_signature": "bool",
                 "verification_token": "str",
                 "allowed_channel_ids": "list",
                 "allowed_user_ids": "list",
@@ -970,6 +975,8 @@ class GridAPIServer:
             "discord": {
                 "webhook_url": "str",
                 "inbound_secret": "str",
+                "public_key": "str",
+                "require_signature": "bool",
                 "allowed_channel_ids": "list",
                 "allowed_user_ids": "list",
                 "default_channel_id": "str",
@@ -979,6 +986,8 @@ class GridAPIServer:
                 "url": "str",
                 "inbound_secret": "str",
                 "secret": "str",
+                "signing_secret": "str",
+                "require_signature": "bool",
                 "allowed_user_ids": "list",
                 "enabled": "bool",
             },
@@ -989,6 +998,7 @@ class GridAPIServer:
                 "verify_token": "str",
                 "inbound_secret": "str",
                 "app_secret": "str",
+                "require_signature": "bool",
                 "allowed_user_ids": "list",
                 "default_recipient": "str",
                 "enabled": "bool",
@@ -998,6 +1008,8 @@ class GridAPIServer:
                 "number": "str",
                 "api_token": "str",
                 "inbound_secret": "str",
+                "signing_secret": "str",
+                "require_signature": "bool",
                 "allowed_user_ids": "list",
                 "default_recipient": "str",
                 "enabled": "bool",
@@ -1005,6 +1017,8 @@ class GridAPIServer:
             "teams": {
                 "webhook_url": "str",
                 "inbound_secret": "str",
+                "signing_secret": "str",
+                "require_signature": "bool",
                 "verification_token": "str",
                 "allowed_user_ids": "list",
                 "allowed_conversation_ids": "list",
@@ -1019,6 +1033,8 @@ class GridAPIServer:
                 "allowed_user_ids": "list",
                 "default_room_id": "str",
                 "inbound_secret": "str",
+                "signing_secret": "str",
+                "require_signature": "bool",
                 "poll": "bool",
                 "sync_timeout": "int",
                 "enabled": "bool",
@@ -1073,13 +1089,29 @@ class GridAPIServer:
             cfg.pop("secret", None)
         cred_fields = {
             "telegram": ("token", "allowed_chat_ids"),
-            "slack": ("webhook_url", "inbound_secret"),
-            "discord": ("webhook_url", "inbound_secret"),
-            "webhook": ("url", "inbound_secret"),
-            "whatsapp": ("access_token", "phone_number_id", "verify_token", "inbound_secret"),
-            "signal": ("api_url", "number", "inbound_secret"),
-            "teams": ("webhook_url", "inbound_secret", "verification_token"),
-            "matrix": ("homeserver", "access_token", "inbound_secret"),
+            "slack": ("webhook_url", "inbound_secret", "signing_secret"),
+            "discord": ("webhook_url", "inbound_secret", "public_key"),
+            "webhook": ("url", "inbound_secret", "signing_secret"),
+            "whatsapp": (
+                "access_token",
+                "phone_number_id",
+                "verify_token",
+                "inbound_secret",
+                "app_secret",
+            ),
+            "signal": ("api_url", "number", "inbound_secret", "signing_secret"),
+            "teams": (
+                "webhook_url",
+                "inbound_secret",
+                "signing_secret",
+                "verification_token",
+            ),
+            "matrix": (
+                "homeserver",
+                "access_token",
+                "inbound_secret",
+                "signing_secret",
+            ),
         }[name]
         if "enabled" not in body:
             cfg["enabled"] = any(bool(cfg.get(field)) for field in cred_fields)
@@ -4015,16 +4047,35 @@ class GridAPIServer:
                 "ok": False,
                 "error": f"tool is denied by permissions.deny: {name}",
             }
+        host_fallback = False
+        if name.lower() in ("run_command", "run_code"):
+            try:
+                from grid_core.sandbox import host_fallback_required
+                from grid_core.security import sandbox_policy
+
+                host_fallback = bool(
+                    host_fallback_required(sandbox_policy(self.config))
+                )
+            except Exception:
+                host_fallback = False
+        approval_risk = HOST_FALLBACK_RISK if host_fallback else risk
         if risk != "read" and not bool(body.get("approve")):
             return 409, {
                 "ok": False,
                 "approval_required": True,
-                "risk": risk,
-                "error": f"{name} needs approval ({risk})",
+                "risk": approval_risk,
+                "host_fallback": host_fallback,
+                "error": f"{name} needs approval ({approval_risk})",
             }
         self._audit(f"tool-run {name} risk={risk} approved={bool(body.get('approve'))}")
         try:
-            result = tools.execute(name, tool_input)
+            if host_fallback:
+                grant_host_fallback(name, tool_input)
+            try:
+                result = tools.execute(name, tool_input)
+            finally:
+                if host_fallback:
+                    clear_host_fallback()
         except Exception as exc:
             return 500, {"ok": False, "error": f"{name} failed: {exc}"}
         return 200, {
@@ -4949,8 +5000,8 @@ class GridAPIServer:
         stream = SSEStream(handler.wfile)
         message_id = f"msg_{uuid.uuid4().hex[:16]}"
         step_name = "agent"
-        policy = PermissionPolicy(
-            (self.config.get("permissions") or {}),
+        policy = policy_from_config(
+            self.config or {},
             approval_callback=self._approval_callback(stream),
         )
         assistant_text = ""

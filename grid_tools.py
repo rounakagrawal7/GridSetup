@@ -38,7 +38,11 @@ from grid_core.prompt import (
     visible_tool_names,
 )
 from grid_core.refs import RefIndex
-from grid_core.sandbox import run_sandboxed, sandbox_policy
+from grid_core.sandbox import (
+    docker_unavailable_error,
+    run_sandboxed,
+    sandbox_policy,
+)
 from grid_core.security import (
     EgressError,
     egress_allowed,
@@ -424,7 +428,15 @@ class Tools:
             if not allowed:
                 return f"[Blocked] {tool_name}: {reason}"
         try:
-            result = Tools.execute(tool_name, tool_input)
+            try:
+                result = Tools.execute(tool_name, tool_input)
+            finally:
+                try:
+                    from grid_permissions import clear_host_fallback
+
+                    clear_host_fallback()
+                except Exception:
+                    pass
             if Tools.cancel_token is not None and Tools.cancel_token.is_set():
                 return f"{result}\n[Cancelled by user after this step.]"
             return result
@@ -460,11 +472,27 @@ class Tools:
                 pass
 
     @staticmethod
+    def _host_fallback_approved(tool_name: str, tool_input: str) -> bool:
+        try:
+            from grid_permissions import consume_host_fallback
+
+            if consume_host_fallback(tool_name, tool_input):
+                return True
+        except Exception:
+            pass
+        try:
+            policy = Tools.current_policy()
+            approve = getattr(policy, "approve_host_command", None)
+            return bool(callable(approve) and approve(tool_name, tool_input))
+        except Exception:
+            return False
+
+    @staticmethod
     def _run_command(command: str) -> str:
         config = load_config()
         policy = sandbox_policy(config)
         if policy.get("mode") in ("docker", "auto"):
-            return run_sandboxed(
+            result = run_sandboxed(
                 command,
                 str(Tools.workspace),
                 policy,
@@ -472,6 +500,16 @@ class Tools:
                 cancel_token=Tools.cancel_token,
                 config=config,
             )
+            if not docker_unavailable_error(result):
+                return result
+            if not Tools._host_fallback_approved("run_command", command):
+                return (
+                    result
+                    + "\nOne-off host approval was not granted; the command "
+                    "did not run. Approve this single command to run it on "
+                    "the host once."
+                )
+            # Explicit one-off approval: fall through to the host runner.
         if os.name == 'nt':
             cmd = command.strip().lower()
             if cmd in ('date', 'date; time', 'date && time'):
@@ -2595,15 +2633,27 @@ Comment Data:
 
     @staticmethod
     def _run_code(code: str) -> str:
-        policy = sandbox_policy(load_config())
+        config = load_config()
+        policy = sandbox_policy(config)
         if policy.get("mode") in ("docker", "auto"):
-            return run_sandboxed(
+            result = run_sandboxed(
                 f"python -c {shlex.quote(code)}",
                 str(Tools.workspace),
                 policy,
                 timeout=60,
                 cancel_token=Tools.cancel_token,
+                config=config,
             )
+            if not docker_unavailable_error(result):
+                return result
+            if not Tools._host_fallback_approved("run_code", code):
+                return (
+                    result
+                    + "\nOne-off host approval was not granted; the code did "
+                    "not run. Approve this single call to run it on the host "
+                    "once."
+                )
+            # Explicit one-off approval: fall through to in-process runner.
         try:
             import pandas as pd
             import numpy as np

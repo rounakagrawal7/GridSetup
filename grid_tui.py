@@ -2078,8 +2078,10 @@ class GridTuiApp(App):
             Tools.memory_ref = self.memory
             self.chat_cancel_token = CancelToken()
             Tools.cancel_token = self.chat_cancel_token
-            self.chat_policy = PermissionPolicy(
-                cfg.get("permissions") or {"mode": "ask"},
+            from grid_permissions import policy_from_config
+
+            self.chat_policy = policy_from_config(
+                cfg,
                 approval_callback=self.request_approval,
             )
             Tools.policy = self.chat_policy

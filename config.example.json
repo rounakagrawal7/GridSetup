@@ -276,7 +276,7 @@
         "webhook_url": "",
         "inbound_secret": "",
         "signing_secret": "",
-        "require_signature": false,
+        "require_signature": true,
         "verification_token": "",
         "allowed_channel_ids": [],
         "allowed_user_ids": [],
@@ -287,7 +287,7 @@
         "webhook_url": "",
         "inbound_secret": "",
         "public_key": "",
-        "require_signature": false,
+        "require_signature": true,
         "allowed_channel_ids": [],
         "allowed_user_ids": [],
         "default_channel_id": ""
@@ -297,7 +297,7 @@
         "url": "",
         "inbound_secret": "",
         "signing_secret": "",
-        "require_signature": false,
+        "require_signature": true,
         "allowed_user_ids": []
       },
       "whatsapp": {
@@ -308,7 +308,7 @@
         "verify_token": "",
         "inbound_secret": "",
         "app_secret": "",
-        "require_signature": false,
+        "require_signature": true,
         "allowed_user_ids": [],
         "default_recipient": ""
       },
@@ -318,15 +318,17 @@
         "number": "",
         "api_token": "",
         "inbound_secret": "",
+        "signing_secret": "",
         "allowed_user_ids": [],
-        "default_recipient": ""
+        "default_recipient": "",
+        "require_signature": true
       },
       "teams": {
         "enabled": false,
         "webhook_url": "",
         "inbound_secret": "",
         "signing_secret": "",
-        "require_signature": false,
+        "require_signature": true,
         "verification_token": "",
         "allowed_user_ids": [],
         "allowed_conversation_ids": [],
@@ -341,8 +343,10 @@
         "allowed_user_ids": [],
         "default_room_id": "",
         "inbound_secret": "",
+        "signing_secret": "",
         "poll": true,
-        "sync_timeout": 20
+        "sync_timeout": 20,
+        "require_signature": true
       }
     }
   },

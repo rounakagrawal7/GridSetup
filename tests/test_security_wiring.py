@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import importlib.util
 import json
+import socket
 import tempfile
 import time
 import unittest
@@ -490,6 +491,399 @@ class DatabaseAndRedactionTests(unittest.TestCase):
         self.assertIn("[redacted]", delta)
 
 
+class HostFallbackTests(unittest.TestCase):
+    def setUp(self):
+        self.saved_policy = Tools.policy
+        self.saved_workspace = Tools.workspace
+        self.tmp = tempfile.TemporaryDirectory()
+        Tools.workspace = Path(self.tmp.name).resolve()
+
+    def tearDown(self):
+        from grid_permissions import clear_host_fallback
+
+        Tools.policy = self.saved_policy
+        Tools.workspace = self.saved_workspace
+        clear_host_fallback()
+        self.tmp.cleanup()
+
+    def test_host_fallback_detection_respects_mode_and_remote_backend(self):
+        from grid_core.sandbox import host_fallback_required
+
+        with mock.patch("grid_core.sandbox.docker_available", return_value=False):
+            self.assertTrue(host_fallback_required({"mode": "auto"}))
+            self.assertTrue(host_fallback_required({"mode": "docker"}))
+            self.assertFalse(host_fallback_required({"mode": "host"}))
+            self.assertFalse(
+                host_fallback_required({"mode": "auto", "machine": "lab"})
+            )
+            self.assertFalse(
+                host_fallback_required({"mode": "auto", "backend": "ssh:lab"})
+            )
+        with mock.patch("grid_core.sandbox.docker_available", return_value=True):
+            self.assertFalse(host_fallback_required({"mode": "auto"}))
+
+    def test_sandbox_output_mentioning_docker_is_not_mistaken_for_missing(self):
+        from grid_core.sandbox import docker_unavailable_error
+
+        self.assertFalse(
+            docker_unavailable_error(
+                "Docker is not available in these benchmark notes"
+            )
+        )
+        self.assertTrue(
+            docker_unavailable_error(
+                "Error: shell sandbox is auto but Docker is not available. Install Docker"
+            )
+        )
+        Tools.policy = PermissionPolicy({"mode": "ask"})
+        config = {"security": {"sandbox": {"mode": "auto"}}}
+        with mock.patch.object(grid_tools, "load_config", return_value=config), \
+                mock.patch.object(
+                    grid_tools,
+                    "run_sandboxed",
+                    return_value="Docker is not available in the docs",
+                ), \
+                mock.patch.object(grid_tools.subprocess, "Popen") as popen:
+            result = Tools._run_command("echo note")
+        self.assertEqual(result, "Docker is not available in the docs")
+        popen.assert_not_called()
+
+    def test_host_fallback_approval_is_one_off_not_session_scoped(self):
+        from grid_permissions import (
+            HOST_FALLBACK_RISK,
+            consume_host_fallback,
+            grant_host_fallback,
+        )
+
+        calls = []
+
+        def approve(name, value, risk):
+            calls.append((name, value, risk))
+            return "a"
+
+        policy = PermissionPolicy(
+            {"mode": "auto", "auto_approve": ["run_command"]},
+            approval_callback=approve,
+            host_fallback_check=lambda: True,
+        )
+        allowed, reason = policy.allow("run_command", "echo hi")
+        self.assertTrue(allowed)
+        self.assertIn("approved once on the host", reason)
+        self.assertEqual(
+            calls, [("run_command", "echo hi", HOST_FALLBACK_RISK)]
+        )
+        self.assertNotIn("run_command", policy.session_approvals)
+        self.assertTrue(consume_host_fallback("run_command", "echo hi"))
+        # Choosing "always" was not remembered: the next call asks again.
+        calls.clear()
+        allowed, _ = policy.allow("run_command", "echo hi")
+        self.assertTrue(allowed)
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("run_command", policy.session_approvals)
+        # Grants are bound to the exact command input.
+        grant_host_fallback("run_command", "echo a")
+        self.assertFalse(consume_host_fallback("run_command", "echo b"))
+        self.assertTrue(consume_host_fallback("run_command", "echo a"))
+
+    def test_host_fallback_denied_for_read_only_deny_and_missing_approver(self):
+        calls = []
+
+        def approve(name, value, risk):
+            calls.append(name)
+            return "y"
+
+        read_only = PermissionPolicy(
+            {"mode": "read_only"},
+            approval_callback=approve,
+            host_fallback_check=lambda: True,
+        )
+        allowed, reason = read_only.allow("run_command", "echo hi")
+        self.assertFalse(allowed)
+        self.assertIn("read-only", reason)
+        denied = PermissionPolicy(
+            {"mode": "ask", "deny": ["run_command"]},
+            approval_callback=approve,
+            host_fallback_check=lambda: True,
+        )
+        self.assertFalse(denied.allow("run_command", "echo hi")[0])
+        unattended = PermissionPolicy(
+            {"mode": "life"}, host_fallback_check=lambda: True
+        )
+        allowed, reason = unattended.allow("run_command", "echo hi")
+        self.assertFalse(allowed)
+        self.assertIn("one-off approval", reason)
+        self.assertEqual(calls, [])
+
+    def test_run_command_runs_on_host_only_after_one_off_approval(self):
+        class FakeProc:
+            pid = 1234
+            returncode = 0
+
+            def communicate(self, timeout=None):
+                return ("host output", "")
+
+            def kill(self):
+                return None
+
+            def poll(self):
+                return 0
+
+        config = {"security": {"sandbox": {"mode": "auto"}}}
+        docker_error = (
+            "Error: shell sandbox is auto but Docker is not available. "
+            "Install Docker, or approve this single command to run on the host once."
+        )
+        Tools.policy = PermissionPolicy({"mode": "ask"})
+        with mock.patch.object(grid_tools, "load_config", return_value=config), \
+                mock.patch.object(
+                    grid_tools, "run_sandboxed", return_value=docker_error
+                ), \
+                mock.patch.object(
+                    grid_tools.subprocess, "Popen"
+                ) as popen:
+            blocked = Tools._run_command("echo hi")
+        self.assertIn("One-off host approval was not granted", blocked)
+        popen.assert_not_called()
+
+        calls = []
+        Tools.policy = PermissionPolicy(
+            {"mode": "ask"},
+            approval_callback=lambda name, value, risk: calls.append(
+                (name, risk)
+            )
+            or "y",
+        )
+        with mock.patch.object(grid_tools, "load_config", return_value=config), \
+                mock.patch.object(
+                    grid_tools, "run_sandboxed", return_value=docker_error
+                ), \
+                mock.patch.object(
+                    grid_tools.subprocess, "Popen", return_value=FakeProc()
+                ) as popen:
+            ran = Tools._run_command("echo hi")
+        self.assertEqual(ran, "host output")
+        self.assertEqual(calls[0][0], "run_command")
+        self.assertIn("host fallback", calls[0][1])
+        self.assertEqual(popen.call_args.args[0], "echo hi")
+
+    def test_api_tool_run_exposes_host_fallback_and_grants_once(self):
+        from grid_api import GridAPIServer
+        from grid_permissions import HOST_FALLBACK_RISK, _HOST_FALLBACK_GRANT
+
+        seen = []
+
+        class FakeTools:
+            registry = {"run_command": {"fn": lambda value: value}}
+            enabled = {"run_command"}
+
+            @staticmethod
+            def execute(name, value):
+                seen.append(_HOST_FALLBACK_GRANT.get())
+                return "ran once"
+
+        fake_self = SimpleNamespace(
+            config={"security": {"sandbox": {"mode": "auto"}}},
+            runtime=SimpleNamespace(Tools=FakeTools),
+            _audit=lambda message: None,
+        )
+        with mock.patch(
+            "grid_core.sandbox.docker_available", return_value=False
+        ):
+            code, blocked = GridAPIServer._tool_run(
+                fake_self, {"name": "run_command", "input": "echo hi"}
+            )
+            self.assertEqual(code, 409)
+            self.assertTrue(blocked["approval_required"])
+            self.assertTrue(blocked["host_fallback"])
+            self.assertEqual(blocked["risk"], HOST_FALLBACK_RISK)
+            code, allowed = GridAPIServer._tool_run(
+                fake_self,
+                {"name": "run_command", "input": "echo hi", "approve": True},
+            )
+        self.assertEqual(code, 200)
+        self.assertEqual(allowed["result"], "ran once")
+        self.assertEqual(seen, [("run_command", "echo hi")])
+        self.assertIsNone(_HOST_FALLBACK_GRANT.get())
+
+
+class DnsPinningTests(unittest.TestCase):
+    @staticmethod
+    def _info(ip):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 443))]
+
+    def _config(self, **network):
+        base = {
+            "mode": "allowlist",
+            "allow": ["rebind.test"],
+            "deny": [],
+            "allow_loopback": True,
+            "allow_private": False,
+        }
+        base.update(network)
+        return {"security": {"network": base}}
+
+    def test_allowlisted_hostname_resolving_link_local_is_blocked(self):
+        from grid_core.security import resolve_egress_target
+
+        config = self._config()
+        with mock.patch(
+            "grid_core.security.socket.getaddrinfo",
+            return_value=self._info("169.254.169.254"),
+        ):
+            allowed, reason = egress_allowed(
+                "https://rebind.test/x", config, resolve=True
+            )
+            pinned, pin_reason = resolve_egress_target(
+                "https://rebind.test/x", config
+            )
+        self.assertFalse(allowed)
+        self.assertIn("blocked", reason)
+        self.assertIsNone(pinned)
+        self.assertIn("blocked", pin_reason)
+
+    def test_private_resolution_requires_allow_private(self):
+        from grid_core.security import resolve_egress_target
+
+        config = self._config(allow=["rebind.test", "internal.test"])
+        with mock.patch(
+            "grid_core.security.socket.getaddrinfo",
+            return_value=self._info("10.0.0.5"),
+        ):
+            self.assertFalse(
+                egress_allowed("https://internal.test/x", config, resolve=True)[0]
+            )
+            pinned, reason = resolve_egress_target(
+                "https://internal.test/x", config
+            )
+            self.assertIsNone(pinned)
+            self.assertIn("private", reason)
+            open_config = self._config(
+                allow=["internal.test"], allow_private=True
+            )
+            allowed, _ = egress_allowed(
+                "https://internal.test/x", open_config, resolve=True
+            )
+            pinned_ok, _ = resolve_egress_target(
+                "https://internal.test/x", open_config
+            )
+        self.assertTrue(allowed)
+        self.assertEqual(pinned_ok, "10.0.0.5")
+
+    def test_public_resolution_is_pinned_and_localhost_rules_apply(self):
+        from grid_core.security import resolve_egress_target
+
+        config = self._config()
+        with mock.patch(
+            "grid_core.security.socket.getaddrinfo",
+            return_value=self._info("93.184.216.34"),
+        ):
+            self.assertTrue(
+                egress_allowed("https://rebind.test/x", config, resolve=True)[0]
+            )
+            pinned, reason = resolve_egress_target(
+                "https://rebind.test/x", config
+            )
+        self.assertEqual(pinned, "93.184.216.34")
+        self.assertEqual(reason, "")
+
+        local_config = self._config(allow=[])
+        with mock.patch(
+            "grid_core.security.socket.getaddrinfo",
+            return_value=self._info("127.0.0.1"),
+        ):
+            self.assertTrue(
+                egress_allowed(
+                    "http://localhost:8000/", local_config, resolve=True
+                )[0]
+            )
+            self.assertFalse(
+                egress_allowed(
+                    "http://localhost:8000/",
+                    self._config(allow=[], allow_loopback=False),
+                    resolve=True,
+                )[0]
+            )
+
+    def test_open_mode_still_blocks_metadata_destinations(self):
+        open_config = {"security": {"network": {"mode": "open"}}}
+        self.assertFalse(
+            egress_allowed("http://169.254.169.254/latest/meta-data/", open_config)[0]
+        )
+        with mock.patch(
+            "grid_core.security.socket.getaddrinfo",
+            return_value=self._info("169.254.169.254"),
+        ):
+            self.assertFalse(
+                egress_allowed(
+                    "https://rebind.test/x", open_config, resolve=True
+                )[0]
+            )
+
+    def test_pinned_adapter_rewrites_pool_host_and_keeps_tls_hostname(self):
+        import requests
+        from grid_core.security import _pinned_adapter_class
+
+        adapter = _pinned_adapter_class(requests.adapters.HTTPAdapter)()
+        adapter.pin("example.com", "93.184.216.34")
+        prepared = requests.Request(
+            "GET", "https://example.com/start"
+        ).prepare()
+        host_params, pool_kwargs = adapter.build_connection_pool_key_attributes(
+            prepared, True
+        )
+        self.assertEqual(host_params["host"], "93.184.216.34")
+        self.assertEqual(pool_kwargs["server_hostname"], "example.com")
+        self.assertEqual(pool_kwargs["assert_hostname"], "example.com")
+
+    def test_safe_request_blocks_bad_dns_before_opening_session(self):
+        import requests
+
+        config = self._config()
+        with mock.patch(
+            "grid_core.security.socket.getaddrinfo",
+            return_value=self._info("169.254.169.254"),
+        ), mock.patch.object(
+            requests.Session, "request", side_effect=AssertionError("network")
+        ):
+            with self.assertRaises(EgressError) as ctx:
+                safe_request(requests, "GET", "https://rebind.test/x", config)
+        self.assertIn("blocked", str(ctx.exception))
+
+    def test_safe_request_uses_pinned_session_and_still_follows_redirects(self):
+        import requests
+
+        config = self._config(allow=["one.test", "two.test"])
+        responses = [
+            SimpleNamespace(
+                status_code=302, headers={"Location": "https://two.test/end"}
+            ),
+            SimpleNamespace(status_code=200, headers={}, text="ok"),
+        ]
+        calls = []
+
+        def fake_request(self, method, url, **kwargs):
+            calls.append((method, url, kwargs.get("allow_redirects")))
+            return responses.pop(0)
+
+        with mock.patch(
+            "grid_core.security.socket.getaddrinfo",
+            return_value=self._info("93.184.216.34"),
+        ), mock.patch.object(
+            requests.Session, "request", fake_request
+        ):
+            response = safe_request(
+                requests, "GET", "https://one.test/start", config
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            calls,
+            [
+                ("GET", "https://one.test/start", False),
+                ("GET", "https://two.test/end", False),
+            ],
+        )
+
+
 class GatewaySignatureTests(unittest.TestCase):
     def _hub(self, **channel):
         return GatewayHub(
@@ -497,7 +891,7 @@ class GatewaySignatureTests(unittest.TestCase):
         )
 
     def test_slack_signing_secret_verifies_timestamp_and_raw_body(self):
-        secret = "slack-signing-secret"
+        secret = "test-hmac"
         hub = self._hub(
             enabled=True,
             signing_secret=secret,
@@ -539,8 +933,42 @@ class GatewaySignatureTests(unittest.TestCase):
         )
         self.assertEqual(code, 403)
 
+    def test_whatsapp_require_signature_requires_app_secret(self):
+        hub = GatewayHub(
+            {
+                "gateway": {
+                    "channels": {
+                        "whatsapp": {
+                            "enabled": True,
+                            "require_signature": True,
+                            "inbound_secret": "legacy-secret",
+                            "allowed_user_ids": ["15550001111"],
+                        }
+                    }
+                }
+            }
+        )
+        code, payload = hub.process_inbound(
+            "whatsapp",
+            {"sender": "15550001111", "text": "hi"},
+            {"X-Grid-Gateway-Secret": "legacy-secret"},
+        )
+        self.assertEqual(code, 403)
+        self.assertIn("app_secret", payload["error"])
+
+    def test_example_config_requires_signed_callbacks(self):
+        from grid_core.gateway import parse_channels
+
+        path = Path(__file__).resolve().parent.parent / "config.example.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        channels = parse_channels(data)
+        for name, cfg in channels.items():
+            if name == "telegram":
+                continue
+            self.assertTrue(cfg.get("require_signature"), name)
+
     def test_generic_hmac_signature_and_require_signature_rejects_static_secret(self):
-        secret = "hook-signing-secret"
+        secret = "hook-hmac"
         hub = GatewayHub(
             {
                 "gateway": {

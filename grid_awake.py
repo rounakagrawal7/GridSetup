@@ -731,12 +731,27 @@ class AwakeRunner:
         from rich.markup import escape
         from rich.panel import Panel
         from rich.prompt import Prompt
+        from grid_core.audit import redact_text
 
+        risk_label = (
+            self.policy.describe(tool_name)
+            if risk in (
+                "read",
+                "sensitive",
+                "protected",
+                "local_write",
+                "external",
+                "hardware",
+                "dangerous",
+                "confirm",
+            )
+            else risk
+        )
         body = (
             f"[bold {M}]GRID wants to run a tool[/]\n"
             f"  Tool:  {escape(tool_name)}\n"
-            f"  Risk:  {escape(self.policy.describe(tool_name))}\n"
-            f"  Input: {escape(tool_input[:500])}"
+            f"  Risk:  {escape(risk_label)}\n"
+            f"  Input: {escape(redact_text(tool_input, limit=500))}"
         )
         self.console.print(Panel(body, border_style=M, padding=(0, 1)))
         answer = Prompt.ask(

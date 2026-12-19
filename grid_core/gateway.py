@@ -231,7 +231,11 @@ def parse_channels(config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     }
 
     webhook = raw_for("webhook")
-    webhook_configured = bool(webhook.get("url") or webhook.get("inbound_secret"))
+    webhook_configured = bool(
+        webhook.get("url")
+        or webhook.get("inbound_secret")
+        or webhook.get("signing_secret")
+    )
     webhook_cfg = {
         "name": "webhook",
         "enabled": bool(webhook.get("enabled", webhook_configured)),
@@ -273,7 +277,10 @@ def parse_channels(config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
 
     signal = raw_for("signal")
     signal_configured = bool(
-        signal.get("number") or signal.get("inbound_secret") or signal.get("api_url")
+        signal.get("number")
+        or signal.get("inbound_secret")
+        or signal.get("signing_secret")
+        or signal.get("api_url")
     )
     signal_cfg = {
         "name": "signal",
@@ -318,6 +325,7 @@ def parse_channels(config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     matrix_configured = bool(
         (matrix.get("homeserver") and matrix.get("access_token"))
         or matrix.get("inbound_secret")
+        or matrix.get("signing_secret")
     )
     try:
         sync_timeout = int(matrix.get("sync_timeout", 20))
@@ -434,45 +442,78 @@ class GatewayHub:
                     ),
                 }
             elif name == "slack":
-                configured = bool(cfg.get("webhook_url") or cfg.get("inbound_secret"))
+                configured = bool(
+                    cfg.get("webhook_url")
+                    or cfg.get("inbound_secret")
+                    or cfg.get("signing_secret")
+                )
                 can_send = bool(enabled and cfg.get("webhook_url"))
-                can_receive = bool(enabled and cfg.get("inbound_secret"))
+                require_sig = bool(cfg.get("require_signature"))
+                can_receive = bool(
+                    enabled
+                    and (
+                        cfg.get("signing_secret")
+                        or (
+                            not require_sig
+                            and (
+                                cfg.get("inbound_secret")
+                                or cfg.get("verification_token")
+                            )
+                        )
+                    )
+                )
                 details = {
                     "webhook": bool(cfg.get("webhook_url")),
                     "inbound_secret": bool(cfg.get("inbound_secret")),
+                    "signing_secret": bool(cfg.get("signing_secret")),
+                    "require_signature": bool(cfg.get("require_signature")),
                     "verification_token": bool(cfg.get("verification_token")),
                     "allowed_channel_ids": len(cfg.get("allowed_channel_ids") or []),
                     "allowed_user_ids": len(cfg.get("allowed_user_ids") or []),
                 }
             elif name == "discord":
-                configured = bool(cfg.get("webhook_url") or cfg.get("inbound_secret"))
+                configured = bool(
+                    cfg.get("webhook_url")
+                    or cfg.get("inbound_secret")
+                    or cfg.get("public_key")
+                )
                 can_send = bool(enabled and cfg.get("webhook_url"))
-                can_receive = bool(enabled and cfg.get("inbound_secret"))
+                require_sig = bool(cfg.get("require_signature"))
+                can_receive = bool(
+                    enabled
+                    and (
+                        cfg.get("public_key")
+                        or (not require_sig and cfg.get("inbound_secret"))
+                    )
+                )
                 details = {
                     "webhook": bool(cfg.get("webhook_url")),
                     "inbound_secret": bool(cfg.get("inbound_secret")),
+                    "public_key": bool(cfg.get("public_key")),
+                    "require_signature": bool(cfg.get("require_signature")),
                     "allowed_channel_ids": len(cfg.get("allowed_channel_ids") or []),
                     "allowed_user_ids": len(cfg.get("allowed_user_ids") or []),
                 }
             elif name == "whatsapp":
-                configured = bool(
-                    (cfg.get("access_token") and cfg.get("phone_number_id"))
-                    or cfg.get("inbound_secret")
-                    or cfg.get("verify_token")
-                )
                 can_send = bool(
                     enabled
                     and cfg.get("access_token")
                     and cfg.get("phone_number_id")
                 )
+                require_sig = bool(cfg.get("require_signature"))
                 can_receive = bool(
                     enabled
                     and cfg.get("allowed_user_ids")
                     and (
-                        cfg.get("inbound_secret")
-                        or cfg.get("verify_token")
-                        or cfg.get("app_secret")
+                        cfg.get("app_secret")
+                        or (not require_sig and cfg.get("inbound_secret"))
                     )
+                )
+                configured = bool(
+                    (cfg.get("access_token") and cfg.get("phone_number_id"))
+                    or cfg.get("inbound_secret")
+                    or cfg.get("verify_token")
+                    or cfg.get("app_secret")
                 )
                 details = {
                     "access_token": bool(cfg.get("access_token")),
@@ -480,16 +521,20 @@ class GatewayHub:
                     "verify_token": bool(cfg.get("verify_token")),
                     "inbound_secret": bool(cfg.get("inbound_secret")),
                     "app_secret": bool(cfg.get("app_secret")),
+                    "require_signature": bool(cfg.get("require_signature")),
                     "allowed_user_ids": len(cfg.get("allowed_user_ids") or []),
                 }
             elif name == "signal":
                 configured = bool(
-                    cfg.get("number") or cfg.get("inbound_secret") or cfg.get("api_url")
+                    cfg.get("number")
+                    or cfg.get("inbound_secret")
+                    or cfg.get("signing_secret")
+                    or cfg.get("api_url")
                 )
                 can_send = bool(enabled and cfg.get("number") and cfg.get("api_url"))
                 can_receive = bool(
                     enabled
-                    and cfg.get("inbound_secret")
+                    and (cfg.get("inbound_secret") or cfg.get("signing_secret"))
                     and cfg.get("allowed_user_ids")
                 )
                 details = {
@@ -497,18 +542,25 @@ class GatewayHub:
                     "number": bool(cfg.get("number")),
                     "api_token": bool(cfg.get("api_token")),
                     "inbound_secret": bool(cfg.get("inbound_secret")),
+                    "signing_secret": bool(cfg.get("signing_secret")),
+                    "require_signature": bool(cfg.get("require_signature")),
                     "allowed_user_ids": len(cfg.get("allowed_user_ids") or []),
                 }
             elif name == "teams":
                 configured = bool(
                     cfg.get("webhook_url")
                     or cfg.get("inbound_secret")
+                    or cfg.get("signing_secret")
                     or cfg.get("verification_token")
                 )
                 can_send = bool(enabled and cfg.get("webhook_url"))
                 can_receive = bool(
                     enabled
-                    and (cfg.get("inbound_secret") or cfg.get("verification_token"))
+                    and (
+                        cfg.get("inbound_secret")
+                        or cfg.get("signing_secret")
+                        or cfg.get("verification_token")
+                    )
                     and (
                         cfg.get("allowed_user_ids")
                         or cfg.get("allowed_conversation_ids")
@@ -517,6 +569,8 @@ class GatewayHub:
                 details = {
                     "webhook": bool(cfg.get("webhook_url")),
                     "inbound_secret": bool(cfg.get("inbound_secret")),
+                    "signing_secret": bool(cfg.get("signing_secret")),
+                    "require_signature": bool(cfg.get("require_signature")),
                     "verification_token": bool(cfg.get("verification_token")),
                     "allowed_user_ids": len(cfg.get("allowed_user_ids") or []),
                     "allowed_conversation_ids": len(
@@ -531,6 +585,7 @@ class GatewayHub:
                 configured = bool(
                     (cfg.get("homeserver") and cfg.get("access_token"))
                     or cfg.get("inbound_secret")
+                    or cfg.get("signing_secret")
                 )
                 can_send = bool(
                     enabled and cfg.get("homeserver") and cfg.get("access_token")
@@ -545,7 +600,7 @@ class GatewayHub:
                             and cfg.get("allowed_room_ids")
                         )
                         or (
-                            cfg.get("inbound_secret")
+                            (cfg.get("inbound_secret") or cfg.get("signing_secret"))
                             and cfg.get("allowed_room_ids")
                         )
                     )
@@ -556,16 +611,27 @@ class GatewayHub:
                     "user_id": bool(cfg.get("user_id")),
                     "polling": polling,
                     "inbound_secret": bool(cfg.get("inbound_secret")),
+                    "signing_secret": bool(cfg.get("signing_secret")),
+                    "require_signature": bool(cfg.get("require_signature")),
                     "allowed_room_ids": len(cfg.get("allowed_room_ids") or []),
                     "allowed_user_ids": len(cfg.get("allowed_user_ids") or []),
                 }
             else:
-                configured = bool(cfg.get("url") or cfg.get("inbound_secret"))
+                configured = bool(
+                    cfg.get("url")
+                    or cfg.get("inbound_secret")
+                    or cfg.get("signing_secret")
+                )
                 can_send = bool(enabled and cfg.get("url"))
-                can_receive = bool(enabled and cfg.get("inbound_secret"))
+                can_receive = bool(
+                    enabled
+                    and (cfg.get("inbound_secret") or cfg.get("signing_secret"))
+                )
                 details = {
                     "url": bool(cfg.get("url")),
                     "inbound_secret": bool(cfg.get("inbound_secret")),
+                    "signing_secret": bool(cfg.get("signing_secret")),
+                    "require_signature": bool(cfg.get("require_signature")),
                     "allowed_user_ids": len(cfg.get("allowed_user_ids") or []),
                 }
             result[name] = {
@@ -1211,12 +1277,12 @@ class GatewayHub:
             except Exception:
                 return False, "invalid Discord signature", 403
 
-        # WhatsApp Cloud API / Meta signature (X-Hub-Signature-256) when configured.
+        # WhatsApp Cloud API / Meta signature (X-Hub-Signature-256).
         app_secret = str(cfg.get("app_secret") or "")
         meta_sig = header("X-Hub-Signature-256").strip()
-        if channel == "whatsapp" and app_secret and (
-            meta_sig or cfg.get("require_signature")
-        ):
+        if channel == "whatsapp" and (app_secret or cfg.get("require_signature")):
+            if not app_secret:
+                return False, "whatsapp app_secret is required", 403
             expected = "sha256=" + hmac.new(
                 app_secret.encode("utf-8"), body_bytes, hashlib.sha256
             ).hexdigest()
