@@ -9,7 +9,7 @@
 [![CI](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml/badge.svg)](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE.md)
-[![Tests](https://img.shields.io/badge/Tests-696%20passing-brightgreen.svg)](#validation)
+[![Tests](https://img.shields.io/badge/Tests-717%20passing-brightgreen.svg)](#validation)
 [![Clients](https://img.shields.io/badge/Clients-TUI%20%7C%20Desktop%20%7C%20Android%20%7C%20Web-7F52FF.svg)](#clients)
 [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00b894.svg)](docs/ADR-0002-kmp-agent-ui.md)
 [![Local-first](https://img.shields.io/badge/Local--First-No%20account%20required-green.svg)](#security-and-privacy)
@@ -108,7 +108,7 @@ One Python host owns the runtime, the database and the tool policy. Every client
 - **Subagents, browser automation, local TTS, Agent Skills, MCP client/server, OpenCode bridge.**
 - **Bundled ecosystem tools & skills** — offline local video editing (`video`, 42 FFmpeg tools), last-30-days social/web research (`last30days`), CLI-Anything harness catalog/runner for 100+ apps and CLIs (`cli_harness`), plus curated Claude-BugHunter and Superpowers Agent Skills — MIT/Apache/CC BY with notices pinned to upstream commits; see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md).
 - **Resilience, remote execution, learning loop & ops** — eight messaging channels with local voice-note transcription; retry-once schedules with job announcements and in-flight protection; per-role model/limit subagents with background checkpointed runs, steering and resume; named SSH/Docker `machines` with approval; usage-tracked skills, auto-drafted (human-approved) DNA proposals and a license-vetted `catalog`; `ops` security audit/fix, storage retention and redacted diagnostics — see [docs/RESILIENCE_AND_OPS.md](docs/RESILIENCE_AND_OPS.md).
-- **Extensive verification** - 696 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
+- **Extensive verification** - 717 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
 - **Runs offline** — web bundle is prebuilt in `web/dist`; no Node.js needed to use the Web Command Deck.
 
 ---
@@ -982,7 +982,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **696 tests** (including 16 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
+Current suite: **717 tests** (including 16 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
 
 CI runs on every push and pull request: a Windows job (web build, syntax checks, secret scan, Python tests, routing evals, wheel with bundled web/skills, portable bundle) and an Ubuntu job (shared Kotlin tests, desktop compile, Android unit tests and debug APK).
 
