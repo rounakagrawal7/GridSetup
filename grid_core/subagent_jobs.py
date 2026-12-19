@@ -182,6 +182,19 @@ def _new_job(spec: str, role: str, task: str) -> Dict[str, Any]:
     }
 
 
+def _current_policy():
+    """Policy active at job start; worker threads do not inherit contextvars."""
+    try:
+        from grid_tools import Tools
+
+        getter = getattr(Tools, "current_policy", None)
+        if callable(getter):
+            return getter()
+        return getattr(Tools, "policy", None)
+    except Exception:
+        return None
+
+
 def _spawn_job(
     job_dir: Path,
     run_id: str,
@@ -196,7 +209,10 @@ def _spawn_job(
     db: Any,
     backend_factory: Optional[Callable[..., Any]],
     resume: bool,
+    policy: Any = None,
 ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+    if policy is None:
+        policy = _current_policy()
     path = _job_path(job_dir, run_id)
     key = _active_key(job_dir, run_id)
     with _ACTIVE_LOCK:
@@ -241,27 +257,36 @@ def _spawn_job(
 
             _mutate_job(job_dir, run_id, mutate)
 
+        def _run_job() -> Any:
+            return run_subagent(
+                spec,
+                backend,
+                config=config,
+                registry=registry,
+                enabled=enabled,
+                execute_tool=execute_tool,
+                parse_tool_call=parse_tool_call,
+                cancel_check=cancel_check,
+                workspace=workspace,
+                roles=roles,
+                run_id=run_id,
+                initial_messages=initial_messages,
+                initial_tool_calls=initial_tool_calls,
+                checkpoint=checkpoint,
+                steer_provider=steer_provider,
+                backend_factory=backend_factory,
+            )
+
         def worker() -> None:
             result = None
             try:
-                result = run_subagent(
-                    spec,
-                    backend,
-                    config=config,
-                    registry=registry,
-                    enabled=enabled,
-                    execute_tool=execute_tool,
-                    parse_tool_call=parse_tool_call,
-                    cancel_check=cancel_check,
-                    workspace=workspace,
-                    roles=roles,
-                    run_id=run_id,
-                    initial_messages=initial_messages,
-                    initial_tool_calls=initial_tool_calls,
-                    checkpoint=checkpoint,
-                    steer_provider=steer_provider,
-                    backend_factory=backend_factory,
-                )
+                if policy is not None:
+                    from grid_tools import Tools as _LiveTools
+
+                    with _LiveTools.policy_scope(policy):
+                        result = _run_job()
+                else:
+                    result = _run_job()
             except Exception as exc:  # pragma: no cover - defensive
                 result = None
                 failure = str(exc) or exc.__class__.__name__
@@ -335,8 +360,11 @@ def start_background_subagent(
     db: Any = None,
     job_dir: Optional[Path | str] = None,
     backend_factory: Optional[Callable[..., Any]] = None,
+    policy: Any = None,
 ) -> Dict[str, Any]:
     """Create and launch a background subagent job. Returns ``{ok, job}``."""
+    if policy is None:
+        policy = _current_policy()
     text = str(spec or "").strip()
     role, task, parse_error = parse_subagent_request(text, roles=roles_for(config))
     if role is None:
@@ -363,6 +391,7 @@ def start_background_subagent(
         db=db,
         backend_factory=backend_factory,
         resume=False,
+        policy=policy,
     )
     if not ok:
         return {"ok": False, "error": error, "job": current}
@@ -382,8 +411,11 @@ def resume_job(
     db: Any = None,
     job_dir: Optional[Path | str] = None,
     backend_factory: Optional[Callable[..., Any]] = None,
+    policy: Any = None,
 ) -> Dict[str, Any]:
     """Resume a queued/running/interrupted/failed job from its last checkpoint."""
+    if policy is None:
+        policy = _current_policy()
     directory = _resolve_dir(job_dir, workspace)
     try:
         clean_id = _validate_id(run_id)
@@ -409,6 +441,7 @@ def resume_job(
         db=db,
         backend_factory=backend_factory,
         resume=True,
+        policy=policy,
     )
     if not ok:
         return {"ok": False, "error": error, "job": current}
@@ -427,8 +460,11 @@ def resume_pending_jobs(
     db: Any = None,
     job_dir: Optional[Path | str] = None,
     backend_factory: Optional[Callable[..., Any]] = None,
+    policy: Any = None,
 ) -> Dict[str, Any]:
     directory = _resolve_dir(job_dir, workspace)
+    if policy is None:
+        policy = _current_policy()
     started: List[str] = []
     errors: List[Dict[str, str]] = []
     for job in list_jobs(directory, limit=200):
@@ -458,6 +494,7 @@ def resume_pending_jobs(
             db=db,
             job_dir=directory,
             backend_factory=backend_factory,
+            policy=policy,
         )
         if result.get("ok"):
             started.append(run_id)

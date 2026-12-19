@@ -31,15 +31,18 @@ KNOWN_TLDS = {
 
 
 def _egress_get(url, **kwargs):
-    """requests.get with GRID's network egress policy applied."""
+    """requests GET with GRID's network policy enforced on every redirect."""
     import requests
     from grid_core.config import load_config
-    from grid_core.security import egress_allowed
+    from grid_core.security import EgressError, safe_request
 
-    allowed, reason = egress_allowed(url, load_config())
-    if not allowed:
-        raise requests.RequestException(f"Blocked by security.network: {reason}")
-    return requests.get(url, **kwargs)
+    kwargs.pop("allow_redirects", None)
+    try:
+        return safe_request(requests, "GET", url, load_config(), **kwargs)
+    except EgressError as exc:
+        raise requests.RequestException(
+            f"Blocked by security.network: {exc}"
+        ) from exc
 
 
 class OSINT:

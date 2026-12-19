@@ -677,9 +677,9 @@ class NativeOrchestratorTests(unittest.TestCase):
             ]
         )
         try:
-            Tools.policy = PermissionPolicy({"mode": "read_only"})
-            # The test tool is unclassified, so use auto mode with no deny.
-            Tools.policy = None
+            Tools.policy = PermissionPolicy(
+                {"mode": "auto", "auto_approve": ["_prompt_long_tool", "tool_call"]}
+            )
             orch = GridOrchestrator(backend, EmptyMemory(), recaller)
             with mock.patch("grid_orchestrator.load_config", return_value={}):
                 answer = orch.process("run long tool", auto_detect=False, stream=False)
@@ -747,7 +747,9 @@ class NativeOrchestratorTests(unittest.TestCase):
             }
         }
         try:
-            Tools.policy = None
+            Tools.policy = PermissionPolicy(
+                {"mode": "auto", "auto_approve": ["_prompt_compact_tool", "tool_call"]}
+            )
             orch = GridOrchestrator(backend, HistoryMemory())
             with mock.patch("grid_orchestrator.load_config", return_value=config):
                 answer = orch.process(

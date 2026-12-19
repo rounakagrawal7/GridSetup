@@ -555,6 +555,17 @@ def _default_executor(
         info = registry.get(name)
         if not info:
             return f"Unknown tool: {name}"
+        # When the caller passes the live GRID registry, never execute the raw
+        # handler directly: route through the permission-checked gateway.
+        try:
+            from grid_tools import Tools as _LiveTools
+
+            if registry is getattr(_LiveTools, "registry", None) and callable(
+                getattr(_LiveTools, "safe_execute", None)
+            ):
+                return _LiveTools.safe_execute(name, value)
+        except Exception:
+            pass
         fn = info.get("fn")
         if not callable(fn):
             return f"Error: tool '{name}' has no callable handler"

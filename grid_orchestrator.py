@@ -1129,6 +1129,12 @@ class GridOrchestrator:
         messages = self._build_messages(user_input)
 
         def _shown(value) -> str:
+            try:
+                from grid_core.audit import redact_text
+
+                value = redact_text(value)
+            except Exception:
+                pass
             text = str(value or "").strip()
             if not text or text.lower() in {
                 "(ignored)",

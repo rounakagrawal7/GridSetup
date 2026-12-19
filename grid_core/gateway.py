@@ -194,12 +194,18 @@ def parse_channels(config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     }
 
     slack = raw_for("slack")
-    slack_configured = bool(slack.get("webhook_url") or slack.get("inbound_secret"))
+    slack_configured = bool(
+        slack.get("webhook_url")
+        or slack.get("inbound_secret")
+        or slack.get("signing_secret")
+    )
     slack_cfg = {
         "name": "slack",
         "enabled": bool(slack.get("enabled", slack_configured)),
         "webhook_url": str(slack.get("webhook_url") or "").strip(),
         "inbound_secret": str(slack.get("inbound_secret") or "").strip(),
+        "signing_secret": str(slack.get("signing_secret") or "").strip(),
+        "require_signature": bool(slack.get("require_signature", False)),
         "verification_token": str(slack.get("verification_token") or "").strip(),
         "allowed_channel_ids": _as_list(slack.get("allowed_channel_ids")),
         "allowed_user_ids": _as_list(slack.get("allowed_user_ids")),
@@ -207,12 +213,18 @@ def parse_channels(config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     }
 
     discord = raw_for("discord")
-    discord_configured = bool(discord.get("webhook_url") or discord.get("inbound_secret"))
+    discord_configured = bool(
+        discord.get("webhook_url")
+        or discord.get("inbound_secret")
+        or discord.get("public_key")
+    )
     discord_cfg = {
         "name": "discord",
         "enabled": bool(discord.get("enabled", discord_configured)),
         "webhook_url": str(discord.get("webhook_url") or "").strip(),
         "inbound_secret": str(discord.get("inbound_secret") or "").strip(),
+        "public_key": str(discord.get("public_key") or "").strip(),
+        "require_signature": bool(discord.get("require_signature", False)),
         "allowed_channel_ids": _as_list(discord.get("allowed_channel_ids")),
         "allowed_user_ids": _as_list(discord.get("allowed_user_ids")),
         "default_channel_id": str(discord.get("default_channel_id") or "").strip(),
@@ -227,6 +239,10 @@ def parse_channels(config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
         "inbound_secret": str(
             webhook.get("inbound_secret") or webhook.get("secret") or ""
         ).strip(),
+        "signing_secret": str(
+            webhook.get("signing_secret") or webhook.get("inbound_secret") or ""
+        ).strip(),
+        "require_signature": bool(webhook.get("require_signature", False)),
         "allowed_user_ids": _as_list(webhook.get("allowed_user_ids")),
     }
 
@@ -250,6 +266,7 @@ def parse_channels(config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
         "verify_token": str(whatsapp.get("verify_token") or "").strip(),
         "inbound_secret": str(whatsapp.get("inbound_secret") or "").strip(),
         "app_secret": str(whatsapp.get("app_secret") or "").strip(),
+        "require_signature": bool(whatsapp.get("require_signature", False)),
         "allowed_user_ids": _as_list(whatsapp.get("allowed_user_ids")),
         "default_recipient": str(whatsapp.get("default_recipient") or "").strip(),
     }
@@ -265,6 +282,8 @@ def parse_channels(config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
         "number": str(signal.get("number") or "").strip(),
         "api_token": str(signal.get("api_token") or "").strip(),
         "inbound_secret": str(signal.get("inbound_secret") or "").strip(),
+        "signing_secret": str(signal.get("signing_secret") or "").strip(),
+        "require_signature": bool(signal.get("require_signature", False)),
         "allowed_user_ids": _as_list(signal.get("allowed_user_ids")),
         "default_recipient": str(signal.get("default_recipient") or "").strip(),
     }
@@ -274,12 +293,17 @@ def parse_channels(config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
         teams.get("webhook_url")
         or teams.get("inbound_secret")
         or teams.get("verification_token")
+        or teams.get("signing_secret")
     )
     teams_cfg = {
         "name": "teams",
         "enabled": bool(teams.get("enabled", teams_configured)),
         "webhook_url": str(teams.get("webhook_url") or "").strip(),
         "inbound_secret": str(teams.get("inbound_secret") or "").strip(),
+        "signing_secret": str(
+            teams.get("signing_secret") or teams.get("inbound_secret") or ""
+        ).strip(),
+        "require_signature": bool(teams.get("require_signature", False)),
         "verification_token": str(teams.get("verification_token") or "").strip(),
         "allowed_user_ids": _as_list(teams.get("allowed_user_ids")),
         "allowed_conversation_ids": _as_list(
@@ -309,6 +333,8 @@ def parse_channels(config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
         "allowed_user_ids": _as_list(matrix.get("allowed_user_ids")),
         "default_room_id": str(matrix.get("default_room_id") or "").strip(),
         "inbound_secret": str(matrix.get("inbound_secret") or "").strip(),
+        "signing_secret": str(matrix.get("signing_secret") or "").strip(),
+        "require_signature": bool(matrix.get("require_signature", False)),
         "poll": bool(matrix.get("poll", True)),
         "sync_timeout": max(0, min(60, sync_timeout)),
     }
@@ -1121,11 +1147,118 @@ class GatewayHub:
         cfg: Dict[str, Any],
         payload: Dict[str, Any],
         headers: Any,
+        raw_body: Any = b"",
     ) -> Tuple[bool, str, int]:
         if not cfg.get("enabled"):
             return False, f"channel '{channel}' is disabled", 403
+        if isinstance(raw_body, bytes):
+            body_bytes = raw_body
+        elif isinstance(raw_body, bytearray):
+            body_bytes = bytes(raw_body)
+        elif isinstance(raw_body, str) and raw_body:
+            body_bytes = raw_body.encode("utf-8", "replace")
+        else:
+            body_bytes = json.dumps(
+                payload, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
+        header = lambda name: _header(headers, name)
+
+        # Slack native signing secret: timestamp + HMAC-SHA256 over raw body.
+        slack_secret = str(cfg.get("signing_secret") or "")
+        if channel == "slack" and (slack_secret or cfg.get("require_signature")):
+            if not slack_secret:
+                return False, "slack signing_secret is required", 403
+            timestamp = header("X-Slack-Request-Timestamp").strip()
+            signature = header("X-Slack-Signature").strip()
+            try:
+                skew = abs(time.time() - int(timestamp))
+            except (TypeError, ValueError):
+                skew = 10**9
+            if not timestamp or skew > 300:
+                return False, "stale or missing Slack request timestamp", 403
+            base = b"v0:" + timestamp.encode("utf-8") + b":" + body_bytes
+            expected = "v0=" + hmac.new(
+                slack_secret.encode("utf-8"), base, hashlib.sha256
+            ).hexdigest()
+            if not signature or not hmac.compare_digest(expected, signature):
+                return False, "invalid Slack signature", 403
+            return True, "", 200
+
+        # Discord Interactions Ed25519 signature over timestamp + raw body.
+        discord_key = str(cfg.get("public_key") or "")
+        if channel == "discord" and (discord_key or cfg.get("require_signature")):
+            if not discord_key:
+                return False, "discord public_key is required", 403
+            timestamp = header("X-Signature-Timestamp").strip()
+            signature_hex = header("X-Signature-Ed25519").strip()
+            try:
+                from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+                    Ed25519PublicKey,
+                )
+
+                key = Ed25519PublicKey.from_public_bytes(
+                    bytes.fromhex(discord_key)
+                )
+                key.verify(
+                    bytes.fromhex(signature_hex),
+                    timestamp.encode("utf-8") + body_bytes,
+                )
+                if not timestamp:
+                    return False, "missing Discord signature timestamp", 403
+                return True, "", 200
+            except ImportError:
+                return False, "cryptography package required for Discord signatures", 403
+            except Exception:
+                return False, "invalid Discord signature", 403
+
+        # WhatsApp Cloud API / Meta signature (X-Hub-Signature-256) when configured.
+        app_secret = str(cfg.get("app_secret") or "")
+        meta_sig = header("X-Hub-Signature-256").strip()
+        if channel == "whatsapp" and app_secret and (
+            meta_sig or cfg.get("require_signature")
+        ):
+            expected = "sha256=" + hmac.new(
+                app_secret.encode("utf-8"), body_bytes, hashlib.sha256
+            ).hexdigest()
+            if not meta_sig or not hmac.compare_digest(expected, meta_sig):
+                return False, "invalid WhatsApp signature", 403
+            return True, "", 200
+
+        # Portable HMAC signature for generic webhook / Teams / other adapters.
+        # Headers: X-Grid-Gateway-Timestamp + X-Grid-Gateway-Signature.
+        gw_timestamp = header("X-Grid-Gateway-Timestamp").strip()
+        gw_signature = header("X-Grid-Gateway-Signature").strip()
+        generic_secret = str(
+            cfg.get("signing_secret")
+            or cfg.get("inbound_secret")
+            or ""
+        )
+        if gw_timestamp or gw_signature or cfg.get("require_signature"):
+            if not generic_secret:
+                return False, "gateway signing secret is not configured", 403
+            try:
+                skew = abs(time.time() - int(gw_timestamp))
+            except (TypeError, ValueError):
+                skew = 10**9
+            if not gw_timestamp or skew > 300:
+                return False, "stale or missing gateway signature timestamp", 403
+            expected = hmac.new(
+                generic_secret.encode("utf-8"),
+                gw_timestamp.encode("utf-8") + b"." + body_bytes,
+                hashlib.sha256,
+            ).hexdigest()
+            presented = gw_signature.lower()
+            if presented.startswith("sha256="):
+                presented = presented[len("sha256="):]
+            if not presented or not hmac.compare_digest(expected, presented):
+                return False, "invalid gateway signature", 403
+            return True, "", 200
+
+        # Legacy static shared-secret / verification-token callbacks remain
+        # supported for private integrations and existing configs. Configure a
+        # signing secret (or require_signature) to require signed requests.
         secret = str(cfg.get("inbound_secret") or "")
-        header_secret = _header(headers, "X-Grid-Gateway-Secret")
+        header_secret = header("X-Grid-Gateway-Secret")
         allowed_via_secret = bool(
             secret and header_secret and hmac.compare_digest(secret, header_secret)
         )
@@ -1206,6 +1339,7 @@ class GatewayHub:
         channel: str,
         payload: Dict[str, Any],
         headers: Any = None,
+        raw_body: Any = b"",
     ) -> Tuple[int, Dict[str, Any]]:
         name = str(channel or "").strip().lower()
         if name == "telegram":
@@ -1220,7 +1354,9 @@ class GatewayHub:
         if name not in ("slack", "discord", "webhook", "whatsapp", "signal", "teams", "matrix"):
             return 404, {"ok": False, "error": "unsupported inbound channel"}
         payload = payload if isinstance(payload, dict) else {}
-        ok, error, status = self._authorize_inbound(name, cfg, payload, headers)
+        ok, error, status = self._authorize_inbound(
+            name, cfg, payload, headers, raw_body=raw_body
+        )
         if not ok:
             return status, {"ok": False, "error": error}
 

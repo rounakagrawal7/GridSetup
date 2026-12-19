@@ -6,8 +6,11 @@ unchanged unless a policy is installed by the awake runner.
 
 from __future__ import annotations
 
+import os
 import re
-from typing import Any, Callable, Dict, Optional, Set, Tuple
+import shlex
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, Optional, Set, Tuple
 
 
 READ_ONLY: Set[str] = {
@@ -53,6 +56,7 @@ DANGEROUS: Set[str] = {
 RISK_LABELS = {
     "read": "read-only",
     "sensitive": "private data (screen/camera)",
+    "protected": "sensitive local file or path",
     "local_write": "writes local files",
     "external": "sends data or acts on the network",
     "hardware": "controls attached hardware",
@@ -60,28 +64,202 @@ RISK_LABELS = {
     "confirm": "unclassified; confirm first",
 }
 
-DESTRUCTIVE_COMMAND_RE = re.compile(
-    r"(?im)(?:^|[&|;]\s*)(?:del|erase|rd|rmdir|rm|remove-item|clear-disk|"
-    r"format|diskpart|shutdown|restart-computer|stop-computer|"
-    r"reg\s+delete|taskkill|stop-process)\b"
+# Inputs that are never ordinary read-only calls: credentials/config, key
+# material, and paths outside the configured workspace. Protected inputs need
+# explicit approval even in modes that normally auto-approve file access.
+SENSITIVE_BASENAMES = {
+    "config.json",
+    ".env",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    "credentials.json",
+    "secrets.json",
+    "moltbook_agents.json",
+    "api_token",
+    "dna_token",
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+}
+SENSITIVE_SUFFIXES = (
+    ".pem",
+    ".key",
+    ".p12",
+    ".pfx",
+    ".keystore",
+    ".jks",
+    ".kdbx",
 )
+SENSITIVE_DIR_NAMES = {".ssh", ".gnupg", ".aws", ".azure", "gcloud"}
+PROTECTED_FILE_TOOLS = {
+    "read_file",
+    "write_file",
+    "delete_file",
+    "create_directory",
+    "list_directory",
+    "file_search",
+    "document_read",
+    "data_analyze",
+    "analyze_image",
+    "detect_faces",
+    "compare_faces",
+    "video_analyze",
+}
 
+DESTRUCTIVE_COMMAND_RE = re.compile(
+    r"(?im)(?:^|[&|;]\s*)(?:del|erase|rd|rmdir|rm|remove-item|clear-content|"
+    r"set-content|out-file|move-item|rename-item|truncate|shred|wipe|sdelete|"
+    r"move|mv|robocopy|rsync|clear-disk|format-volume|format|diskpart|"
+    r"fdisk|mkfs(?:\.\w+)?|shutdown|restart-computer|stop-computer|"
+    r"reg\s+delete|takeown|icacls|chmod|chown|taskkill|stop-process)\b"
+)
+DESTRUCTIVE_REDIRECT_RE = re.compile(
+    r"(?<![0-9&])>{1,2}(?![&])\s*[^\s|&]+"
+)
 DESTRUCTIVE_CODE_RE = re.compile(
-    r"(?i)(?:os\.(?:remove|unlink|rmdir)|shutil\.rmtree|"
-    r"\.unlink\s*\(|send2trash|remove-item|clear-disk|format-volume)"
+    r"(?i)(?:os\.(?:remove|unlink|rmdir|rename|replace|system|popen)|"
+    r"shutil\.(?:rmtree|move|copy|copy2|copyfile)|"
+    r"subprocess\.(?:run|call|Popen|check_call|check_output)|"
+    r"\.unlink\s*\(|\.rmdir\s*\(|\.write_text\s*\(|\.write_bytes\s*\(|"
+    r"open\s*\([^)]*['\"][wax]|send2trash|remove-item|clear-content|"
+    r"clear-disk|format-volume)"
 )
 
 DESTRUCTIVE_TOOLS = {"delete_file", "delete_skill"}
 
 
+def policy_from_config(
+    config: Optional[Dict[str, Any]] = None,
+    approval_callback: Optional[Callable[[str, str, str], Any]] = None,
+) -> "PermissionPolicy":
+    """Build a policy from a full config dict or a permissions block."""
+    cfg = config if isinstance(config, dict) else {}
+    perms = cfg.get("permissions")
+    if not isinstance(perms, dict):
+        if any(key in cfg for key in ("mode", "auto_approve", "deny")):
+            perms = cfg
+        else:
+            perms = {}
+    return PermissionPolicy(perms or {"mode": "ask"}, approval_callback=approval_callback)
+
+
+def _extract_tool_paths(tool_name: str, tool_input: str) -> list[str]:
+    name = (tool_name or "").strip().lower()
+    text = str(tool_input or "").strip()
+    if not text or name not in PROTECTED_FILE_TOOLS:
+        return []
+    if name == "write_file":
+        return [text.split("\n---\n", 1)[0].strip()]
+    if name == "compare_faces":
+        return [part.strip() for part in text.split("|")[:2] if part.strip()]
+    if name == "file_search":
+        try:
+            parts = shlex.split(text)
+        except ValueError:
+            parts = text.split()
+        return [parts[1]] if len(parts) >= 2 else []
+    if name == "data_analyze":
+        first = text.splitlines()[0].strip()
+        if first.startswith(("http://", "https://")):
+            return []
+        candidate = first.split()[0] if first.split() else ""
+        if candidate and (
+            os.path.isabs(candidate)
+            or "/" in candidate
+            or "\\" in candidate
+            or os.path.exists(candidate)
+        ):
+            return [candidate]
+        return []
+    return [text.splitlines()[0].strip()]
+
+
+def sensitive_path_reason(tool_name: str, tool_input: str = "") -> str:
+    """Return why a file-tool input needs explicit approval, or ''."""
+    paths = _extract_tool_paths(tool_name, tool_input)
+    if not paths:
+        return ""
+    try:
+        from grid_tools import Tools as _Tools
+
+        workspace = Path(getattr(_Tools, "workspace", os.getcwd())).expanduser().resolve()
+    except Exception:
+        workspace = Path(os.getcwd()).resolve()
+    for raw in paths:
+        raw = str(raw or "").strip().strip('"').strip("'")
+        if not raw:
+            continue
+        candidate = Path(os.path.expanduser(raw))
+        if not candidate.is_absolute():
+            candidate = workspace / candidate
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            resolved = candidate
+        low_name = resolved.name.lower()
+        parts = [part.lower() for part in resolved.parts]
+        if (
+            low_name in SENSITIVE_BASENAMES
+            or low_name.startswith(".env")
+            or low_name.endswith(SENSITIVE_SUFFIXES)
+            or any(part in SENSITIVE_DIR_NAMES for part in parts)
+            or (len(parts) >= 2 and parts[-2:] == [".git", "config"])
+        ):
+            return f"sensitive path '{raw}'"
+        try:
+            resolved.relative_to(workspace)
+        except ValueError:
+            return f"path '{raw}' is outside workspace {workspace}"
+    return ""
+
+
+def effective_risk(
+    tool_name: str,
+    tool_input: str = "",
+    *,
+    config: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Risk class for one tool call, including input-dependent rules."""
+    name = (tool_name or "").strip().lower()
+    risk = classify_tool(name)
+    if name == "subagent":
+        text = str(tool_input or "").strip().lower()
+        if text in ("", "list", "roles", "help") or text.startswith(("list ", "help ")):
+            risk = "read"
+        else:
+            try:
+                from grid_core.subagents import subagent_input_risk
+
+                risk = subagent_input_risk(str(tool_input or ""), config=config)
+            except Exception:
+                pass
+    elif name == "social" and social_is_read_only(tool_input):
+        risk = "read"
+    elif name == "browser" and browser_is_read_only(tool_input):
+        risk = "read"
+    elif name == "voice" and voice_is_read_only(tool_input):
+        risk = "read"
+    if risk in ("read", "local_write", "sensitive") and sensitive_path_reason(
+        name, tool_input
+    ):
+        return "protected"
+    return risk
+
+
 def is_destructive_action(tool_name: str, tool_input: str = "") -> bool:
-    """True when a tool call would delete data or shut the machine down."""
+    """True when a tool call could delete, overwrite or shut down the machine."""
     name = (tool_name or "").strip().lower()
     text = str(tool_input or "")
     if name in DESTRUCTIVE_TOOLS:
         return True
+    if name in ("write_file", "create_directory") and sensitive_path_reason(name, text):
+        return True
     if name == "run_command":
-        return bool(DESTRUCTIVE_COMMAND_RE.search(text))
+        return bool(
+            DESTRUCTIVE_COMMAND_RE.search(text)
+            or DESTRUCTIVE_REDIRECT_RE.search(text)
+        )
     if name == "run_code":
         return bool(DESTRUCTIVE_CODE_RE.search(text))
     if name == "process_manager":
@@ -204,16 +382,14 @@ class PermissionPolicy:
         if name in self.auto_approve or name in self.session_approvals:
             return True, "auto-approved"
 
-        risk = classify_tool(name)
-        if name == "social" and social_is_read_only(tool_input):
-            risk = "read"
-        if name == "browser" and browser_is_read_only(tool_input):
-            risk = "read"
-        if name == "voice" and voice_is_read_only(tool_input):
-            risk = "read"
+        risk = effective_risk(name, tool_input)
         if risk == "read":
             return True, "read-only"
-        if self.mode == "life" and not is_destructive_action(name, tool_input):
+        if (
+            self.mode == "life"
+            and risk != "protected"
+            and not is_destructive_action(name, tool_input)
+        ):
             return True, f"life mode allows {risk}"
         if self.mode == "read_only":
             return False, f"{risk} blocked in read-only mode"

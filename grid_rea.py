@@ -33,7 +33,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from grid_core.config import load_config
-from grid_core.security import egress_allowed, extra_egress_hosts
+from grid_core.security import EgressError, egress_allowed, extra_egress_hosts, safe_request
 
 HERE = Path(__file__).resolve().parent
 REFS_DIR = HERE / "refs" / "rea"
@@ -351,18 +351,17 @@ def _run_rea(
 
 
 def _fetch(url: str, timeout: int = 15) -> Optional[requests.Response]:
-    allowed, _reason = egress_allowed(url, load_config())
-    if not allowed:
-        return None
     try:
-        response = requests.get(
+        return safe_request(
+            requests,
+            "GET",
             url,
+            load_config(),
             timeout=timeout,
+            max_redirects=5,
             headers={"User-Agent": USER_AGENT},
-            allow_redirects=True,
         )
-        return response
-    except requests.RequestException:
+    except (EgressError, requests.RequestException):
         return None
 
 

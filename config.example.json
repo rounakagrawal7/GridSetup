@@ -172,7 +172,9 @@
     "port": 8771,
     "token_file": "run/api_token",
     "threads_file": "run/api_threads.json",
-    "canvas_file": "run/canvas.json"
+    "canvas_file": "run/canvas.json",
+    "tls_cert": "",
+    "tls_key": ""
   },
   "mcp_servers": {},
   "email": {
@@ -273,6 +275,8 @@
         "enabled": false,
         "webhook_url": "",
         "inbound_secret": "",
+        "signing_secret": "",
+        "require_signature": false,
         "verification_token": "",
         "allowed_channel_ids": [],
         "allowed_user_ids": [],
@@ -282,6 +286,8 @@
         "enabled": false,
         "webhook_url": "",
         "inbound_secret": "",
+        "public_key": "",
+        "require_signature": false,
         "allowed_channel_ids": [],
         "allowed_user_ids": [],
         "default_channel_id": ""
@@ -290,6 +296,8 @@
         "enabled": false,
         "url": "",
         "inbound_secret": "",
+        "signing_secret": "",
+        "require_signature": false,
         "allowed_user_ids": []
       },
       "whatsapp": {
@@ -299,6 +307,8 @@
         "api_base": "https://graph.facebook.com/v21.0",
         "verify_token": "",
         "inbound_secret": "",
+        "app_secret": "",
+        "require_signature": false,
         "allowed_user_ids": [],
         "default_recipient": ""
       },
@@ -315,6 +325,8 @@
         "enabled": false,
         "webhook_url": "",
         "inbound_secret": "",
+        "signing_secret": "",
+        "require_signature": false,
         "verification_token": "",
         "allowed_user_ids": [],
         "allowed_conversation_ids": [],

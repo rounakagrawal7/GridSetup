@@ -18,6 +18,7 @@ class GridDB:
     def __init__(self, path: str = "grid_data.duckdb"):
         self.path = path
         self._master = duckdb.connect(path)
+        self._harden_connection()
         self._local = threading.local()
         self._connections = []
         self._connections_lock = threading.Lock()
@@ -42,6 +43,22 @@ class GridDB:
             with self._connections_lock:
                 self._connections.append(connection)
         return connection
+
+    def _harden_connection(self) -> None:
+        """Block DuckDB file-system functions and lock the config.
+
+        Without this, a SELECT using read_csv_auto()/read_blob() can read any
+        local file through the read-only db_query tool. Locking the config also
+        prevents a PRAGMA/SET from turning external access back on.
+        """
+        for statement in (
+            "SET enable_external_access=false",
+            "SET lock_configuration=true",
+        ):
+            try:
+                self._master.execute(statement)
+            except Exception:
+                pass
 
     def _init_schema(self):
         self.conn.execute("DROP TABLE IF EXISTS web_cache CASCADE")
@@ -264,12 +281,26 @@ class GridDB:
         return ports
 
     def query(self, sql: str) -> str:
-        sql = sql.strip().rstrip(";")
+        sql = sql.strip().rstrip(";").strip()
+        if not sql:
+            return "Error: empty query."
         allowed = ("SELECT", "WITH", "EXPLAIN", "DESCRIBE", "SHOW", "PRAGMA")
         if not sql.upper().startswith(allowed):
-            return "Error: Only read-only queries allowed (SELECT, WITH, EXPLAIN, DESCRIBE, SHOW, PRAGMA)."
+            return "Error: Only read-only queries allowed (SELECT, WITH ... SELECT, EXPLAIN, DESCRIBE, SHOW, PRAGMA)."
         try:
-            result = self.conn.execute(sql)
+            conn = self.conn
+            extractor = getattr(conn, "extract_statements", None)
+            if callable(extractor):
+                statements = extractor(sql)
+                if len(statements) != 1:
+                    return "Error: Only one read-only SQL statement is allowed."
+                stmt_type = str(getattr(statements[0], "type", "")).split(".")[-1].upper()
+                if stmt_type not in ("SELECT", "EXPLAIN", "DESCRIBE", "SHOW", "PRAGMA"):
+                    return (
+                        "Error: Only read-only queries allowed "
+                        f"(statement type: {stmt_type or 'unknown'})."
+                    )
+            result = conn.execute(sql)
             desc = [d[0] for d in result.description]
             rows = result.fetchall()
             if not rows:

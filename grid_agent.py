@@ -51,6 +51,7 @@ from grid_core.text import (
 )
 from grid_telegram import TelegramBot, TelegramError
 from grid_tools import Tools, bind_runtime as _bind_tools_runtime
+from grid_permissions import PermissionPolicy, policy_from_config
 from grid_core.prompt import (
     build_compact_prompt as _build_compact_prompt,
     format_prompt_stats as _format_prompt_stats,
@@ -2822,7 +2823,18 @@ class GRID_telegram_bot:
         if text.strip() == "/status":
             model = getattr(self.backend, "model", "")
             return f"GRID is online. Model: {model or '(unknown)'}."
-        response = self.orchestrator.process(text, stream=False)
+        # A standalone Telegram handler is unattended: attach the configured
+        # policy explicitly (ask mode refuses non-read tools without an approver).
+        policy = policy_from_config(load_config())
+        try:
+            scope = Tools.policy_scope(policy)
+        except Exception:
+            scope = None
+        if scope is None:
+            response = self.orchestrator.process(text, stream=False)
+        else:
+            with scope:
+                response = self.orchestrator.process(text, stream=False)
         return _strip_markdown(response)
 
     def start(self):
@@ -3033,6 +3045,42 @@ def run_checks(args) -> int:
 
 
 _bind_orchestrator_runtime(globals())
+
+
+def _cli_tool_approval(tool_name: str, tool_input: str, risk: str) -> str:
+    """Interactive approval for the classic CLI (same policy as TUI/API)."""
+    from grid_core.audit import redact_text
+
+    safe_input = redact_text(tool_input, limit=500)
+    console.print(
+        Panel(
+            f"[bold {M}]GRID wants to run a tool[/]\n"
+            f"  Tool:  {tool_name}\n"
+            f"  Risk:  {risk}\n"
+            f"  Input: {safe_input}",
+            border_style=M,
+            padding=(0, 1),
+        )
+    )
+    try:
+        answer = Prompt.ask(
+            f"  [{M}]Allow? y = once / a = always this session / n = no[/]",
+            default="n",
+        )
+    except (EOFError, KeyboardInterrupt):
+        return "n"
+    return str(answer or "n").strip().lower()
+
+
+def build_cli_policy(config=None, approval_callback=None):
+    """Permission policy for the classic interactive CLI."""
+    cfg = config if isinstance(config, dict) else (load_config() or {})
+    return policy_from_config(
+        cfg,
+        approval_callback=(
+            approval_callback if approval_callback is not None else _cli_tool_approval
+        ),
+    )
 
 
 def prompt_surface_stats_text(
@@ -3596,6 +3644,8 @@ def main(argv=None):
             console.print(f"  [{M_DIM}][!] PocketBase binary found but failed to start. Try /pb[/]")
         else:
             console.print(f"  [{M_DIM}][!] PocketBase not found. Use /pb to install.[/]")
+
+    Tools.policy = build_cli_policy()
 
     turn_count = len(memory.history) // 2
     if not args.no_banner:

@@ -16,18 +16,45 @@ from typing import Any, Optional
 
 
 _SECRET_PATTERNS = (
-    re.compile(r"(?i)(api[_-]?key|token|secret|password|passwd)\s*[:=]\s*\S+"),
-    re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]+"),
-    re.compile(r"\bsk-[A-Za-z0-9]{16,}\b"),
+    re.compile(r"(?i)\b(?:api[_-]?key|apikey|token|secret|password|passwd|pwd)\s*[:=]\s*\S+"),
+    re.compile(r"(?i)\bauthorization\s*[:=]\s*(?:(?:bearer|basic)\s+)?\S+"),
+    re.compile(r"(?i)--(?:pass(?:word)?|token|api[-_]?key|secret)\s+(?:\"[^\"]*\"|'[^']*'|\S+)"),
+    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-]+"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{12,}\b"),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
 )
 
 
+def redact_text(value: Any, limit: Optional[int] = None) -> str:
+    """Redact common credential shapes before logs, events or prompts."""
+    text = str(value if value is not None else "")
+    text = re.sub(
+        r"(?i)\b(authorization)\s*[:=]\s*(?:(?:bearer|basic)\s+)?\S+",
+        "Authorization=[redacted]",
+        text,
+    )
+    text = re.sub(
+        r"(?i)\b(api[_-]?key|apikey|token|secret|password|passwd|pwd)\s*[:=]\s*\S+",
+        lambda match: f"{match.group(1)}=[redacted]",
+        text,
+    )
+    text = re.sub(
+        r"(?i)(--(?:pass(?:word)?|token|api[-_]?key|secret))\s+(?:\"[^\"]*\"|'[^']*'|\S+)",
+        lambda match: f"{match.group(1)} [redacted]",
+        text,
+    )
+    text = re.sub(r"(?i)\bbearer\s+[A-Za-z0-9._\-]+", "Bearer [redacted]", text)
+    text = re.sub(r"\bsk-[A-Za-z0-9_-]{12,}\b", "[redacted]", text)
+    text = re.sub(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b", "[redacted]", text)
+    text = re.sub(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b", "[redacted]", text)
+    text = re.sub(r"\bAKIA[0-9A-Z]{16}\b", "[redacted]", text)
+    return text[:limit] if limit is not None else text
+
+
 def _redact(value: Any, limit: int = 300) -> str:
-    text = str(value or "")
-    for pattern in _SECRET_PATTERNS:
-        text = pattern.sub("[redacted]", text)
-    return text[:limit]
+    return redact_text(value, limit=limit)
 
 
 class AuditLog:

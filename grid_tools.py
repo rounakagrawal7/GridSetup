@@ -7,6 +7,7 @@ implementation out of the main module.
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import json
 import os
@@ -38,7 +39,12 @@ from grid_core.prompt import (
 )
 from grid_core.refs import RefIndex
 from grid_core.sandbox import run_sandboxed, sandbox_policy
-from grid_core.security import egress_allowed, extra_egress_hosts
+from grid_core.security import (
+    EgressError,
+    egress_allowed,
+    extra_egress_hosts,
+    safe_request,
+)
 from grid_core.text import strip_markdown_compact as _strip_markdown
 from grid_cli_harness import cli_harness_main
 from grid_ctf import ctf_main as ctf_tool
@@ -362,6 +368,37 @@ class Tools:
         return Tools.safe_execute(target, inner)
 
     @staticmethod
+    def _default_policy():
+        """Fail-closed policy when no caller policy is installed (ask mode)."""
+        try:
+            from grid_permissions import policy_from_config
+
+            try:
+                config = load_config() or {}
+            except Exception:
+                config = {}
+            return policy_from_config(config)
+        except Exception:
+            return None
+
+    @staticmethod
+    def current_policy():
+        policy = _POLICY_OVERRIDE.get() or Tools.policy
+        if policy is None:
+            policy = Tools._default_policy()
+        return policy
+
+    @staticmethod
+    @contextlib.contextmanager
+    def policy_scope(policy):
+        """Temporarily install a per-context policy (thread/task safe)."""
+        token = _POLICY_OVERRIDE.set(policy)
+        try:
+            yield policy
+        finally:
+            _POLICY_OVERRIDE.reset(token)
+
+    @staticmethod
     def safe_execute(tool_name: str, tool_input: str) -> str:
         if Tools.cancel_token is not None and Tools.cancel_token.is_set():
             return "Cancelled by user."
@@ -379,7 +416,9 @@ class Tools:
             if Tools.get_tool_info(target) is None:
                 return f"Unknown tool '{target}'. Use tool_search <query> to find one."
             return Tools.safe_execute(target, inner)
-        policy = _POLICY_OVERRIDE.get() or Tools.policy
+        # Missing policy is never permission to run: fall back to config's
+        # permissions block (ask by default, with no approver = deny non-read).
+        policy = Tools.current_policy()
         if policy is not None:
             allowed, reason = policy.allow(tool_name, tool_input)
             if not allowed:
@@ -589,9 +628,16 @@ class Tools:
         if not HAS_REQUESTS:
             return "Error: 'requests' package required. Install: pip install requests"
         try:
-            resp = _requests.get(url, timeout=15, headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-            })
+            resp = safe_request(
+                _requests,
+                "GET",
+                url,
+                load_config(),
+                timeout=15,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+                },
+            )
             resp.raise_for_status()
             if HAS_BEAUTIFULSOUP:
                 soup = _BeautifulSoup(resp.text, "html.parser")
@@ -608,6 +654,8 @@ class Tools:
             if Tools.db:
                 Tools.db.set_web_cache(url, result)
             return result
+        except EgressError as e:
+            return f"Blocked by security.network: {e}"
         except _requests.exceptions.Timeout:
             return "Error: Request timed out (15s)"
         except _requests.exceptions.ConnectionError:
@@ -763,10 +811,20 @@ class Tools:
                 return []
             search_words = Tools._extract_significant_words(search_query)
             url = f"https://html.duckduckgo.com/html/?q={_requests.utils.quote(search_query)}"
-            resp = _requests.get(url, timeout=15, headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-            })
-            resp.raise_for_status()
+            try:
+                resp = safe_request(
+                    _requests,
+                    "GET",
+                    url,
+                    load_config(),
+                    timeout=15,
+                    headers={
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+                    },
+                )
+                resp.raise_for_status()
+            except Exception:
+                return []
             soup = _BeautifulSoup(resp.text, "html.parser")
             links = soup.select("a.result__a")
             snippets = soup.select("a.result__snippet")
@@ -2360,16 +2418,18 @@ Comment Data:
             return f"Blocked by security.network: {reason}"
         try:
             headers = {"User-Agent": "GRID-Agent/2.0"}
-            if method == "GET":
-                resp = _requests.get(url, headers=headers, timeout=15)
-            elif method == "POST":
-                resp = _requests.post(url, headers=headers, data=body, timeout=15)
-            elif method == "PUT":
-                resp = _requests.put(url, headers=headers, data=body, timeout=15)
-            elif method == "DELETE":
-                resp = _requests.delete(url, headers=headers, timeout=15)
-            else:
+            if method not in ("GET", "POST", "PUT", "DELETE"):
                 return f"Error: Unsupported method '{method}'. Use GET/POST/PUT/DELETE."
+            request_kwargs = {"headers": headers, "timeout": 15}
+            if method in ("POST", "PUT"):
+                request_kwargs["data"] = body
+            resp = safe_request(
+                _requests,
+                method,
+                url,
+                load_config(),
+                **request_kwargs,
+            )
             out = f"HTTP {method} {url}\nStatus: {resp.status_code} {resp.reason}\n"
             out += f"Headers: {dict(resp.headers)}\n\n"
             content_type = resp.headers.get("content-type", "")
@@ -2383,6 +2443,8 @@ Comment Data:
             if len(resp.text) > 4000:
                 out += "\n... (truncated)"
             return out
+        except EgressError as e:
+            return f"Blocked by security.network: {e}"
         except _requests.exceptions.Timeout:
             return "HTTP request timed out (15s)."
         except _requests.exceptions.ConnectionError:
@@ -2417,7 +2479,17 @@ Comment Data:
                 allowed, reason = egress_allowed(spec, load_config())
                 if not allowed:
                     return f"Blocked by security.network: {reason}"
-                resp = _requests.get(spec, timeout=30, headers={"User-Agent": "GRID-Agent/2.0"})
+                try:
+                    resp = safe_request(
+                        _requests,
+                        "GET",
+                        spec,
+                        load_config(),
+                        timeout=30,
+                        headers={"User-Agent": "GRID-Agent/2.0"},
+                    )
+                except EgressError as exc:
+                    return f"Blocked by security.network: {exc}"
                 resp.raise_for_status()
                 ct = resp.headers.get("content-type", "")
                 if "json" in ct:
@@ -3713,11 +3785,17 @@ Comment Data:
                     "toolCallName": tool_name,
                 }
             )
+            try:
+                from grid_core.audit import redact_text
+
+                display_input = redact_text(tool_input)
+            except Exception:
+                display_input = tool_input
             emit_event(
                 {
                     "type": "TOOL_CALL_ARGS",
                     "toolCallId": call_id,
-                    "delta": json.dumps({"input": tool_input}, ensure_ascii=False),
+                    "delta": json.dumps({"input": display_input}, ensure_ascii=False),
                 }
             )
             emit_event({"type": "TOOL_CALL_END", "toolCallId": call_id})

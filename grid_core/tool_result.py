@@ -70,6 +70,8 @@ class ToolResult:
         error = ""
         if low.startswith(_ERROR_PREFIXES):
             error = body.strip().splitlines()[0][:300]
+        from grid_core.audit import redact_text
+
         sources = _extract_sources(body)
         artifacts = _extract_artifacts(body)
         return cls(
@@ -80,7 +82,7 @@ class ToolResult:
             sources=sources,
             artifacts=artifacts,
             chars=len(body),
-            input_preview=str(tool_input or "")[:200],
+            input_preview=redact_text(tool_input, limit=200),
         )
 
     def to_dict(self) -> dict[str, Any]:

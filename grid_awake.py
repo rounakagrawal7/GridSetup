@@ -765,6 +765,10 @@ class AwakeRunner:
 
         self.token = CancelToken()
         watcher = DoubleEscapeWatcher(self.token)
+        previous_policy = getattr(Tools, "policy", None)
+        previous_cancel = getattr(Tools, "cancel_token", None)
+        self._previous_policy = previous_policy
+        self._previous_cancel = previous_cancel
         Tools.cancel_token = self.token
         Tools.policy = self.policy
 
@@ -800,8 +804,8 @@ class AwakeRunner:
             response = f"[Awake error] {exc}"
         finally:
             watcher.stop()
-            Tools.cancel_token = None
-            Tools.policy = None
+            Tools.cancel_token = getattr(self, "_previous_cancel", None)
+            Tools.policy = getattr(self, "_previous_policy", None)
 
         for step in step_logs:
             self.console.print(step)
@@ -1655,6 +1659,8 @@ class AutopilotRunner(AwakeRunner):
 
         self.token = CancelToken()
         self.watcher = DoubleEscapeWatcher(self.token)
+        self._previous_policy = getattr(Tools, "policy", None)
+        self._previous_cancel = getattr(Tools, "cancel_token", None)
         Tools.cancel_token = self.token
         Tools.policy = self.policy
         return bool(self.watcher.start())
@@ -1665,8 +1671,8 @@ class AutopilotRunner(AwakeRunner):
         if self.watcher is not None:
             self.watcher.stop()
             self.watcher = None
-        Tools.cancel_token = None
-        Tools.policy = None
+        Tools.cancel_token = getattr(self, "_previous_cancel", None)
+        Tools.policy = getattr(self, "_previous_policy", None)
 
     def _loop(self) -> None:
         from rich.markup import escape
@@ -1976,6 +1982,8 @@ class ResidentAutopilot(AutopilotRunner):
         Tools = self._tools()
 
         self.token = CancelToken()
+        self._previous_policy = getattr(Tools, "policy", None)
+        self._previous_cancel = getattr(Tools, "cancel_token", None)
         Tools.cancel_token = self.token
         Tools.policy = self.policy
 
@@ -1995,8 +2003,8 @@ class ResidentAutopilot(AutopilotRunner):
     def _stop(self) -> None:
         Tools = self._tools()
 
-        Tools.cancel_token = None
-        Tools.policy = None
+        Tools.cancel_token = getattr(self, "_previous_cancel", None)
+        Tools.policy = getattr(self, "_previous_policy", None)
         memory = getattr(self.orchestrator, "memory", None)
         save = getattr(memory, "save", None)
         if callable(save):

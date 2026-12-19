@@ -6036,6 +6036,8 @@ class GridTuiApp(App):
         self._save_memory()
 
     def request_approval(self, tool_name: str, tool_input: str, risk: str) -> str:
+        from grid_core.audit import redact_text
+
         result = {"value": "n"}
         done = threading.Event()
 
@@ -6045,7 +6047,7 @@ class GridTuiApp(App):
                 done.set()
 
             self.push_screen(
-                ApprovalScreen(tool_name, tool_input, risk),
+                ApprovalScreen(tool_name, redact_text(tool_input, limit=2000), risk),
                 completed,
             )
 

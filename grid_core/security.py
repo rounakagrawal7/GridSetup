@@ -91,7 +91,8 @@ DEFAULT_NETWORK: Dict[str, Any] = {
     "allow": list(DEFAULT_ALLOW),
     "deny": [],
     "allow_loopback": True,
-    "allow_private": True,
+    # LAN/private IP access must be explicit; link-local metadata is always blocked.
+    "allow_private": False,
 }
 
 DEFAULT_SANDBOX: Dict[str, Any] = {
@@ -205,6 +206,19 @@ def egress_allowed(
     if parsed.scheme not in ("http", "https"):
         return False, f"scheme {parsed.scheme or '(none)'} is not allowed"
 
+    address = _literal_ip(host)
+    if address is not None:
+        # Link-local (cloud metadata e.g. 169.254.169.254), multicast,
+        # unspecified and reserved ranges are never valid agent fetch targets,
+        # even if a config allowlist or OSINT extra-host tries to allow them.
+        if (
+            address.is_link_local
+            or address.is_multicast
+            or address.is_unspecified
+            or address.is_reserved
+        ):
+            return False, f"address {address} is blocked by security.network"
+
     for pattern in policy["deny"]:
         if _match_host(host, pattern):
             return False, f"host {host} is denied by security.network.deny"
@@ -214,11 +228,10 @@ def egress_allowed(
         if _match_host(host, pattern):
             return True, ""
 
-    address = _literal_ip(host)
     if address is not None:
         if address.is_loopback and policy.get("allow_loopback", True):
             return True, ""
-        if address.is_private and policy.get("allow_private", True):
+        if address.is_private and policy.get("allow_private", False):
             return True, ""
 
     if host == "localhost" and policy.get("allow_loopback", True):
@@ -228,6 +241,74 @@ def egress_allowed(
         f"host {host} is not in security.network.allow "
         f"(mode={mode})"
     )
+
+
+class EgressError(RuntimeError):
+    """Raised when a guarded HTTP request violates security.network."""
+
+
+def safe_request(
+    requests_module: Any,
+    method: str,
+    url: str,
+    config: Optional[Dict[str, Any]] = None,
+    *,
+    timeout: float = 15,
+    max_redirects: int = 5,
+    **kwargs: Any,
+):
+    """Make one HTTP request, checking policy on the initial URL and each redirect.
+
+    ``requests`` follows redirects automatically by default, which would let an
+    allow-listed host bounce GRID to a blocked destination. This wrapper sends
+    ``allow_redirects=False`` and resolves redirects manually after re-checking
+    every hop with :func:`egress_allowed`.
+    """
+    from urllib.parse import urljoin
+
+    current = str(url or "").strip()
+    verb = str(method or "GET").upper()
+    request_kwargs = dict(kwargs)
+    request_kwargs.pop("allow_redirects", None)
+    for _hop in range(max(0, int(max_redirects)) + 1):
+        allowed, reason = egress_allowed(current, config)
+        if not allowed:
+            raise EgressError(reason or "blocked by security.network")
+        request_fn = getattr(requests_module, "request", None)
+        if callable(request_fn):
+            response = request_fn(
+                verb,
+                current,
+                timeout=timeout,
+                allow_redirects=False,
+                **request_kwargs,
+            )
+        else:
+            verb_fn = getattr(requests_module, verb.lower(), None)
+            if not callable(verb_fn):
+                raise EgressError(f"unsupported HTTP method {verb}")
+            response = verb_fn(
+                current,
+                timeout=timeout,
+                allow_redirects=False,
+                **request_kwargs,
+            )
+        status = int(getattr(response, "status_code", 0) or 0)
+        headers = getattr(response, "headers", {}) or {}
+        location = ""
+        try:
+            location = headers.get("Location") or headers.get("location") or ""
+        except Exception:
+            location = ""
+        if status in (301, 302, 303, 307, 308) and location:
+            if status == 303 or (status in (301, 302) and verb == "POST"):
+                verb = "GET"
+                request_kwargs.pop("data", None)
+                request_kwargs.pop("json", None)
+            current = urljoin(current, str(location))
+            continue
+        return response
+    raise EgressError("too many redirects")
 
 
 def apply_preset(security: Optional[Dict[str, Any]], preset: str) -> Dict[str, Any]:

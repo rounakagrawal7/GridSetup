@@ -39,7 +39,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlparse
 
-from grid_permissions import PermissionPolicy, classify_tool
+from grid_permissions import (
+    PermissionPolicy,
+    classify_tool,
+    effective_risk,
+    policy_from_config,
+)
 from grid_dna import DnaBudgetExceeded, DnaError, DnaNotFound, DnaStore
 from grid_dna_skills import (
     STAGING_DIR,
@@ -630,6 +635,7 @@ class GridAPIServer:
         self._discovery: Optional[DiscoveryResponder] = None
         self._httpd = None
         self._thread = None
+        self.tls_enabled = False
         self._approvals_lock = threading.Lock()
         self._approvals: Dict[str, Dict[str, Any]] = {}
         web_cfg = (
@@ -811,14 +817,34 @@ class GridAPIServer:
         if not clean:
             return ""
         session_id = f"gateway:{channel}" if channel else "gateway"
+        # Gateway messages and scheduled prompts run outside a chat request,
+        # so they must install their own policy (ask by default = no approver,
+        # therefore non-read tools are refused unless config allows them).
+        policy = policy_from_config(getattr(self, "config", None))
         try:
-            if self.run_lock is None:
-                reply = self.orchestrator.process(clean, stream=False)
-                self._record_turn(clean, reply, session_id=session_id)
-            else:
-                with self.run_lock:
+            from grid_tools import Tools as _LiveTools
+
+            scope = _LiveTools.policy_scope(policy)
+        except Exception:
+            scope = None
+        try:
+            if scope is None:
+                if self.run_lock is None:
                     reply = self.orchestrator.process(clean, stream=False)
                     self._record_turn(clean, reply, session_id=session_id)
+                else:
+                    with self.run_lock:
+                        reply = self.orchestrator.process(clean, stream=False)
+                        self._record_turn(clean, reply, session_id=session_id)
+            else:
+                with scope:
+                    if self.run_lock is None:
+                        reply = self.orchestrator.process(clean, stream=False)
+                        self._record_turn(clean, reply, session_id=session_id)
+                    else:
+                        with self.run_lock:
+                            reply = self.orchestrator.process(clean, stream=False)
+                            self._record_turn(clean, reply, session_id=session_id)
         except Exception as exc:
             raise RuntimeError(str(exc) or exc.__class__.__name__) from exc
         text = "" if reply is None else str(reply)
@@ -856,7 +882,8 @@ class GridAPIServer:
         jobs = list_jobs(limit=200, workspace=workspace)
         if not any(job.get("status") in ("queued", "running") for job in jobs):
             return
-        resume_pending_jobs(
+        policy = policy_from_config(getattr(self, "config", None))
+        common = dict(
             backend=backend,
             config=self.config,
             registry=getattr(tools, "registry", None),
@@ -865,7 +892,17 @@ class GridAPIServer:
             parse_tool_call=getattr(tools, "parse_tool_call", None),
             workspace=workspace,
             db=getattr(tools, "db", None),
+            policy=policy,
         )
+        try:
+            scope = tools.policy_scope(policy)
+        except Exception:
+            scope = None
+        if scope is None:
+            resume_pending_jobs(**common)
+        else:
+            with scope:
+                resume_pending_jobs(**common)
 
     def _run_scheduled_job(self, job: Dict[str, Any]) -> str:
         channel = str(job.get("channel") or "local").strip().lower()
@@ -1071,9 +1108,15 @@ class GridAPIServer:
         }
 
     def _gateway_inbound(
-        self, channel: str, body: Dict[str, Any], headers: Any
+        self,
+        channel: str,
+        body: Dict[str, Any],
+        headers: Any,
+        raw_body: Any = b"",
     ) -> Tuple[int, Dict[str, Any]]:
-        result = self.gateway.process_inbound(channel, body, headers)
+        result = self.gateway.process_inbound(
+            channel, body, headers, raw_body=raw_body
+        )
         try:
             self._audit(f"gateway inbound {channel} status={result[0]}")
         except Exception:
@@ -1375,6 +1418,19 @@ class GridAPIServer:
         for token, record in list(self._web_sessions.items()):
             if float(record.get("expires_at") or 0) <= now:
                 self._web_sessions.pop(token, None)
+
+    def _forwarded_https(self, headers: Any) -> bool:
+        """True when the request arrived over HTTPS directly or via a proxy."""
+        try:
+            proto = str(headers.get("X-Forwarded-Proto") or "").strip().lower()
+            if proto.split(",", 1)[0].strip() == "https":
+                return True
+            forwarded = str(headers.get("Forwarded") or "").lower()
+            if "proto=https" in forwarded:
+                return True
+        except Exception:
+            pass
+        return False
 
     def _create_web_session(self, client_ip: str = "") -> Tuple[str, int]:
         token = secrets.token_urlsafe(32)
@@ -3952,21 +4008,13 @@ class GridAPIServer:
             return 404, {"ok": False, "error": f"unknown tool: {name}"}
         if name not in enabled:
             return 400, {"ok": False, "error": f"tool is disabled: {name}"}
-        risk = classify_tool(name)
-        if name == "subagent":
-            from grid_core.subagents import subagent_input_risk
-
-            risk = subagent_input_risk(tool_input, config=self.config)
-        if name == "browser":
-            from grid_permissions import browser_is_read_only
-
-            if browser_is_read_only(tool_input):
-                risk = "read"
-        if name == "voice":
-            from grid_permissions import voice_is_read_only
-
-            if voice_is_read_only(tool_input):
-                risk = "read"
+        risk = effective_risk(name, tool_input, config=self.config)
+        policy = policy_from_config(self.config)
+        if name.lower() in policy.deny:
+            return 403, {
+                "ok": False,
+                "error": f"tool is denied by permissions.deny: {name}",
+            }
         if risk != "read" and not bool(body.get("approve")):
             return 409, {
                 "ok": False,
@@ -4828,6 +4876,8 @@ class GridAPIServer:
                     "tool": tool_name,
                 }
             self._audit(f"ask {approval_id} {tool_name} {risk}")
+            from grid_core.audit import redact_text
+
             stream.send(
                 {
                     "type": "CUSTOM",
@@ -4835,7 +4885,7 @@ class GridAPIServer:
                     "value": {
                         "approvalId": approval_id,
                         "tool": tool_name,
-                        "input": tool_input[:2000],
+                        "input": redact_text(tool_input, limit=2000),
                         "risk": risk,
                     },
                 }
@@ -5278,6 +5328,7 @@ class GridAPIServer:
                 return origin_host in loopback and host_name in loopback
 
             def _read_json(self, max_bytes: int = MAX_BODY_BYTES) -> Dict[str, Any]:
+                self._last_raw_body = b""
                 try:
                     length = int(self.headers.get("Content-Length") or 0)
                 except ValueError:
@@ -5285,7 +5336,9 @@ class GridAPIServer:
                 if length <= 0 or length > max_bytes:
                     return {}
                 try:
-                    payload = json.loads(self.rfile.read(length) or b"{}")
+                    raw = self.rfile.read(length) or b"{}"
+                    self._last_raw_body = raw
+                    payload = json.loads(raw)
                 except (ValueError, json.JSONDecodeError):
                     return {}
                 return payload if isinstance(payload, dict) else {}
@@ -5527,14 +5580,22 @@ class GridAPIServer:
                                 "expires_in": expires_in,
                                 "message": "Signed in to GRID web",
                             },
-                            server._web_cookie(token, expires_in),
+                            server._web_cookie(
+                                token,
+                                expires_in,
+                                secure=server._forwarded_https(self.headers),
+                            ),
                         )
                         return
                     code, payload, token, expires_in = server._web_login(
                         body, self.client_address[0]
                     )
                     cookie = (
-                        server._web_cookie(token, expires_in)
+                        server._web_cookie(
+                            token,
+                            expires_in,
+                            secure=server._forwarded_https(self.headers),
+                        )
                         if token
                         else ""
                     )
@@ -5549,7 +5610,11 @@ class GridAPIServer:
                         self,
                         200,
                         {"ok": True, "message": "Signed out of GRID web"},
-                        server._web_cookie("", 0),
+                        server._web_cookie(
+                            "",
+                            0,
+                            secure=server._forwarded_https(self.headers),
+                        ),
                     )
                     return
                 if path.startswith("/api/v1/gateway/inbound/"):
@@ -5558,7 +5623,12 @@ class GridAPIServer:
                         server._json(self, 404, {"ok": False, "error": "not found"})
                         return
                     body = self._read_json()
-                    code, payload = server._gateway_inbound(channel, body, self.headers)
+                    code, payload = server._gateway_inbound(
+                        channel,
+                        body,
+                        self.headers,
+                        raw_body=getattr(self, "_last_raw_body", b""),
+                    )
                     server._json(self, code, payload)
                     return
                 if not self._authorized(allow_dna=path.startswith("/api/v1/dna/")):
@@ -5858,6 +5928,33 @@ class GridAPIServer:
             self._httpd = None
             return False
         self._httpd.daemon_threads = True
+        api_cfg = (
+            self.config.get("api") if isinstance(self.config, dict) else {}
+        )
+        api_cfg = api_cfg if isinstance(api_cfg, dict) else {}
+        cert_file = str(api_cfg.get("tls_cert") or "").strip()
+        key_file = str(api_cfg.get("tls_key") or "").strip()
+        if cert_file and key_file:
+            cert_path = Path(os.path.expanduser(cert_file))
+            key_path = Path(os.path.expanduser(key_file))
+            if cert_path.is_file() and key_path.is_file():
+                try:
+                    import ssl
+
+                    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                    try:
+                        context.minimum_version = ssl.TLSVersion.TLSv1_2
+                    except Exception:
+                        pass
+                    context.load_cert_chain(
+                        certfile=str(cert_path), keyfile=str(key_path)
+                    )
+                    self._httpd.socket = context.wrap_socket(
+                        self._httpd.socket, server_side=True
+                    )
+                    self.tls_enabled = True
+                except Exception:
+                    self.tls_enabled = False
         self.port = self._httpd.server_address[1]
         self._thread = threading.Thread(
             target=self._httpd.serve_forever, name="grid-api-http", daemon=True

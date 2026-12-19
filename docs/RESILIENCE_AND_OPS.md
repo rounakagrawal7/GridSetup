@@ -23,6 +23,17 @@ Inbound allowlists are fail-closed for the new channels: WhatsApp/Signal require
 `allowed_conversation_ids`; Matrix requires `allowed_room_ids` and/or
 `allowed_user_ids`. Secrets stay in `config.json` only.
 
+**Signed callbacks:** keep `inbound_secret` for private shared-secret setups, or
+configure provider-native verification — Slack `signing_secret` (timestamp + HMAC
+over the raw body), Discord `public_key` (Ed25519), WhatsApp `app_secret`
+(`X-Hub-Signature-256`), or generic `signing_secret` with
+`X-Grid-Gateway-Timestamp` + `X-Grid-Gateway-Signature`
+(`hmac-sha256(secret, timestamp + "." + raw_body)`). Set `require_signature: true`
+to reject unsigned legacy callbacks. Gateway replies, scheduled jobs and
+background subagents run under the configured `permissions` policy; in `ask`
+mode an unattended gateway cannot prompt, so non-read tools are refused unless
+you switch to `auto`/`life` or approve from a connected client.
+
 **Voice notes:** inbound payloads that carry `audio_path`/`voice_path`, `audio_url`,
 or nested `audio`/`voice`/`attachment` `{path|url, caption}` are downloaded to
 `refs/gateway/voice/` (25 MB cap) and transcribed with the existing local host
