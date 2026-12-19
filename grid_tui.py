@@ -4846,6 +4846,10 @@ class GridTuiApp(App):
             )
             return
         if self.busy:
+            if self.host is not None and callable(getattr(self.host, "steer", None)):
+                self.write_activity(f"[{M_WARN}]Steering queued:[/] {text[:100]}")
+                self._host_steer_worker(text)
+                return
             self.queue.append(text)
             self.write_activity(f"[{M_WARN}]Queued:[/] {text[:100]}")
             return
@@ -5584,6 +5588,19 @@ class GridTuiApp(App):
             except RuntimeError:
                 pass
 
+    @work(thread=True, group="host-steer")
+    def _host_steer_worker(self, text: str) -> None:
+        try:
+            self.host.steer(text)
+        except Exception as exc:
+            try:
+                self.call_from_thread(
+                    self.write_activity,
+                    f"[{M_ERROR}]Steering failed:[/] {exc}",
+                )
+            except RuntimeError:
+                pass
+
     def _host_event(self, event: dict) -> None:
         kind = str(event.get("type") or "")
         if kind == "TEXT_MESSAGE_CONTENT":
@@ -5601,6 +5618,40 @@ class GridTuiApp(App):
                 self._tool_event(event)
             elif name == "grid.tool" and isinstance(value, dict):
                 self._tool_event(event)
+            elif name == "grid.steer_queued" and isinstance(value, dict):
+                text = str(value.get("text") or "")[:100]
+                try:
+                    self.call_from_thread(
+                        self.write_activity,
+                        f"[{M_WARN}]Steering queued:[/] {text}",
+                    )
+                except RuntimeError:
+                    pass
+            elif name == "grid.steer_applied" and isinstance(value, dict):
+                try:
+                    self.call_from_thread(
+                        self.write_activity,
+                        f"[{M_DIM}]Steering applied to the active run.[/]",
+                    )
+                except RuntimeError:
+                    pass
+            elif name == "grid.run_resumed" and isinstance(value, dict):
+                try:
+                    self.call_from_thread(
+                        self.write_activity,
+                        f"[{M_DIM}]Resumed host run {str(value.get('runId') or '')}[/]",
+                    )
+                except RuntimeError:
+                    pass
+            elif name == "grid.approval_resolved" and isinstance(value, dict):
+                try:
+                    self.call_from_thread(
+                        self.write_activity,
+                        f"[{M_DIM}]Approval {str(value.get('approvalId') or '')}: "
+                        f"{str(value.get('decision') or 'resolved')}[/]",
+                    )
+                except RuntimeError:
+                    pass
         elif kind == "RUN_ERROR":
             self.host_run_error = str(event.get("message") or "host run failed")
 
@@ -5831,6 +5882,20 @@ class GridTuiApp(App):
         except RuntimeError:
             pass
 
+    def _consume_steer_queue(self) -> list[str]:
+        items = list(self.queue)
+        self.queue.clear()
+        if items:
+            preview = "; ".join(item[:80] for item in items)
+            try:
+                self.call_from_thread(
+                    self.write_activity,
+                    f"[{M_WARN}]Steering applied to the active run:[/] {preview}",
+                )
+            except RuntimeError:
+                pass
+        return items
+
     @work(thread=True, exclusive=True)
     def run_prompt(self, prompt: str) -> None:
         answer = ""
@@ -5842,13 +5907,27 @@ class GridTuiApp(App):
             if self.agent_module is not None:
                 self.agent_module.set_event_sink(self._tool_event)
             try:
+                process_kwargs = {
+                    "stream": True,
+                    "step_logs": logs,
+                    "stream_cb": self._stream_chunk,
+                }
+                try:
+                    import inspect
+
+                    if (
+                        "steer_provider"
+                        in inspect.signature(
+                            self.orchestrator.process
+                        ).parameters
+                    ):
+                        process_kwargs["steer_provider"] = (
+                            self._consume_steer_queue
+                        )
+                except (TypeError, ValueError):
+                    pass
                 with self.run_lock:
-                    answer = self.orchestrator.process(
-                        prompt,
-                        stream=True,
-                        step_logs=logs,
-                        stream_cb=self._stream_chunk,
-                    )
+                    answer = self.orchestrator.process(prompt, **process_kwargs)
             finally:
                 if self.agent_module is not None:
                     self.agent_module.set_event_sink(None)
@@ -6020,7 +6099,11 @@ class GridTuiApp(App):
             self.api_server = None
         if self.host is not None:
             try:
-                self.host.cancel()
+                disconnect = getattr(self.host, "disconnect", None)
+                if callable(disconnect):
+                    disconnect()
+                else:
+                    self.host.cancel()
             except Exception:
                 pass
             return

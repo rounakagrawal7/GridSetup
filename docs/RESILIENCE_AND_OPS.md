@@ -81,6 +81,35 @@ Example config:
   `last_result` stays the raw agent reply.
 - `/schedule edit <id> | <new prompt>` updates a pending job in place.
 
+### Durable main turns (reconnect, approvals, steering)
+- Every main chat run is persisted under `run/main_runs/<runId>.json`
+  (`api.runs_dir` to override, `api.approval_timeout_seconds` default 300) with
+  its ordered AG-UI event log (`seq`), messages/checkpoint, steering queue,
+  approvals and status. `GET /api/v1/agent/runs?active=1` lists active work.
+- **Resumable:** closing the Web/TUI/Desktop/Android stream does not stop the
+  run. `POST /api/v1/agent/resume` with `{runId, threadId, after}` replays every
+  event after `after` and then follows live events; AG-UI SDK clients can send
+  their normal `RunAgentInput` body with `?after=N` (the host synthesizes
+  `RUN_STARTED` if the replay starts mid-run). Web/TUI/Desktop/Android
+  automatically reconnect with replay; Web also shows a reconnect banner and
+  an **Attach** banner for an active run on the host.
+- **Durable approvals:** approval requests are stored with the run and every
+  connected client sees `grid.approval_required` / `grid.approval_resolved`.
+  An approval can be resolved from another client or after a host restart;
+  resolving a pending approval resumes the waiting run from its checkpoint.
+  One-off host fallback approvals remain one-off and are never auto-approved.
+- **Steerable:** `POST /api/v1/agent/steer` `{runId, text}` (or
+  `/api/v1/agent/runs/<id>/steer`) queues a steering update with
+  `grid.steer_queued`; the orchestrator consumes it at the next safe boundary
+  (before the next model turn or after a final answer) and emits
+  `grid.steer_applied`. Follow-ups queued while a run is active are not lost;
+  `POST /api/v1/agent/cancel` cooperatively cancels between steps and emits
+  `RUN_FINISHED` with `outcome.type = "cancelled"`. Local TUI queue entries are
+  consumed as steering between turns too.
+- Checkpoints are saved after model/tool steps; pending tool calls resume from
+  the last checkpoint, and consumed approvals are not re-prompted. Cancellation
+  and permission policy remain enforced on resumed runs.
+
 ### Subagents
 - Per-role config in `subagents.roles`:
   - override built-ins (`researcher`, `coder`, `reviewer`, `planner`, `general`)

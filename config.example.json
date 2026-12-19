@@ -172,6 +172,8 @@
     "port": 8771,
     "token_file": "run/api_token",
     "threads_file": "run/api_threads.json",
+    "runs_dir": "run/main_runs",
+    "approval_timeout_seconds": 300,
     "canvas_file": "run/canvas.json",
     "tls_cert": "",
     "tls_key": ""

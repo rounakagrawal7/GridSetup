@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Callable, Optional
@@ -82,6 +83,8 @@ class HostClient:
         self._active = None
         self._active_lock = threading.Lock()
         self._cancelled = threading.Event()
+        self.active_run_id = ""
+        self.active_thread_id = ""
 
     # -- plumbing -------------------------------------------------------
 
@@ -190,6 +193,18 @@ class HostClient:
     def thread(self, thread_id: str) -> dict:
         thread = quote(str(thread_id), safe="")
         return self._request("GET", f"/api/v1/threads/{thread}")
+
+    def runs(self, active_only: bool = False, thread_id: str = "") -> dict:
+        params: dict[str, str] = {}
+        if active_only:
+            params["active"] = "1"
+        if thread_id:
+            params["threadId"] = str(thread_id)
+        return self._request("GET", "/api/v1/agent/runs", params=params or None)
+
+    def run_info(self, run_id: str) -> dict:
+        run = quote(str(run_id), safe="")
+        return self._request("GET", f"/api/v1/agent/runs/{run}")
 
     # -- actions --------------------------------------------------------
 
@@ -318,6 +333,118 @@ class HostClient:
 
     # -- streaming run --------------------------------------------------
 
+    def _iter_sse_response(
+        self,
+        response,
+        on_event: Callable[[dict], None],
+        last_seq: int,
+        state: dict,
+    ) -> int:
+        for raw in response.iter_lines(decode_unicode=True):
+            if self._cancelled.is_set():
+                break
+            if not raw:
+                continue
+            if isinstance(raw, bytes):
+                raw = raw.decode("utf-8", "replace")
+            line = raw.strip()
+            if not line or line.startswith(":"):
+                continue
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if not data:
+                continue
+            try:
+                event = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            try:
+                seq = int(event.get("seq") or 0)
+            except (TypeError, ValueError):
+                seq = 0
+            if seq:
+                last_seq = max(last_seq, seq)
+            on_event(event)
+            if event.get("type") in ("RUN_FINISHED", "RUN_ERROR"):
+                state["completed"] = True
+                break
+        return last_seq
+
+    def _stream_resume(
+        self,
+        run_id: str,
+        thread_id: str,
+        after: int,
+        on_event: Callable[[dict], None],
+    ) -> dict:
+        headers = {
+            "Authorization": f"Bearer {self.token}",
+            "Accept": "text/event-stream",
+        }
+        self._cancelled.clear()
+        state = {"completed": False}
+        payload = {
+            "runId": str(run_id),
+            "threadId": str(thread_id),
+            "after": int(after),
+        }
+        try:
+            response = requests.post(
+                f"{self.base_url}/api/v1/agent/resume",
+                json=payload,
+                headers=headers,
+                stream=True,
+                timeout=(self.timeout, self.stream_timeout),
+            )
+        except requests.RequestException as exc:
+            raise HostError(f"cannot resume host run: {exc}") from exc
+        if response.status_code >= 400:
+            detail = (response.text or "").strip()[:300]
+            response.close()
+            raise HostError(
+                f"host resume failed with HTTP {response.status_code}"
+                + (f": {detail}" if detail else "")
+            )
+        with self._active_lock:
+            self._active = response
+        last_seq = int(after)
+        try:
+            last_seq = self._iter_sse_response(
+                response, on_event, last_seq, state
+            )
+        except Exception as exc:
+            if not self._cancelled.is_set():
+                raise HostError(f"host resume stream failed: {exc}") from exc
+        finally:
+            with self._active_lock:
+                self._active = None
+            try:
+                response.close()
+            except Exception:
+                pass
+        state["last_seq"] = last_seq
+        return state
+
+    def resume(
+        self,
+        run_id: str,
+        thread_id: str,
+        on_event: Callable[[dict], None],
+        after: int = 0,
+    ) -> None:
+        run_id = str(run_id or self.active_run_id or "").strip()
+        if not run_id:
+            raise HostError("a run id is required to resume")
+        thread_id = str(thread_id or self.active_thread_id or "").strip()
+        self.active_run_id = run_id
+        self.active_thread_id = thread_id
+        result = self._stream_resume(run_id, thread_id, after, on_event)
+        if not result.get("completed") and not self._cancelled.is_set():
+            raise HostError("host stream ended before the run finished")
+
     def run(
         self,
         prompt: str,
@@ -325,9 +452,11 @@ class HostClient:
         on_event: Callable[[dict], None],
         run_id: Optional[str] = None,
     ) -> None:
+        run_id = str(run_id or f"run-{uuid.uuid4().hex[:16]}")
         payload = {
             "threadId": str(thread_id),
-            "runId": str(run_id or f"run-{uuid.uuid4().hex[:16]}"),
+            "runId": run_id,
+            "displayPrompt": str(prompt),
             "messages": [
                 {
                     "id": f"msg-{uuid.uuid4().hex[:16]}",
@@ -341,6 +470,8 @@ class HostClient:
             "Accept": "text/event-stream",
         }
         self._cancelled.clear()
+        self.active_run_id = run_id
+        self.active_thread_id = str(thread_id)
         try:
             response = requests.post(
                 f"{self.base_url}/api/v1/agent",
@@ -360,31 +491,12 @@ class HostClient:
             )
         with self._active_lock:
             self._active = response
+        state = {"completed": False}
+        last_seq = 0
         try:
-            for raw in response.iter_lines(decode_unicode=True):
-                if self._cancelled.is_set():
-                    break
-                if not raw:
-                    continue
-                if isinstance(raw, bytes):
-                    raw = raw.decode("utf-8", "replace")
-                line = raw.strip()
-                if not line or line.startswith(":"):
-                    continue
-                if not line.startswith("data:"):
-                    continue
-                data = line[5:].strip()
-                if not data:
-                    continue
-                try:
-                    event = json.loads(data)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(event, dict):
-                    continue
-                on_event(event)
-                if event.get("type") in ("RUN_FINISHED", "RUN_ERROR"):
-                    break
+            last_seq = self._iter_sse_response(
+                response, on_event, last_seq, state
+            )
         except Exception as exc:
             if not self._cancelled.is_set():
                 raise HostError(f"host stream failed: {exc}") from exc
@@ -395,13 +507,67 @@ class HostClient:
                 response.close()
             except Exception:
                 pass
+        # Connection dropped mid-run: the host keeps the durable run alive;
+        # replay missed events and continue streaming until it finishes.
+        attempts = 0
+        while (
+            not state.get("completed")
+            and not self._cancelled.is_set()
+            and attempts < 8
+        ):
+            attempts += 1
+            if attempts > 1:
+                time.sleep(min(2.0, 0.25 * attempts))
+            try:
+                result = self._stream_resume(
+                    run_id, str(thread_id), last_seq, on_event
+                )
+            except HostError:
+                if attempts >= 8:
+                    raise
+                continue
+            last_seq = int(result.get("last_seq", last_seq))
+            if result.get("completed"):
+                state["completed"] = True
+                break
 
-    def cancel(self) -> None:
+    def steer(self, text: str, run_id: Optional[str] = None) -> dict:
+        target = str(run_id or self.active_run_id or "").strip()
+        if not target:
+            raise HostError("no active host run to steer")
+        return self._request(
+            "POST",
+            "/api/v1/agent/steer",
+            {"runId": target, "text": str(text or "")},
+        )
+
+    def disconnect(self) -> None:
         self._cancelled.set()
         with self._active_lock:
             response = self._active
         if response is not None:
             try:
                 response.close()
+            except Exception:
+                pass
+
+    def cancel(self, run_id: Optional[str] = None) -> None:
+        self._cancelled.set()
+        with self._active_lock:
+            response = self._active
+        if response is not None:
+            try:
+                response.close()
+            except Exception:
+                pass
+        target = str(run_id or self.active_run_id or "").strip()
+        if target:
+            try:
+                self._request(
+                    "POST",
+                    "/api/v1/agent/cancel",
+                    {"runId": target},
+                    timeout=2.0,
+                )
             except Exception:
                 pass

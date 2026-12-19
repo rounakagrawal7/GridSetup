@@ -591,6 +591,7 @@ private fun App(
     var setupBusy by remember { mutableStateOf(false) }
     var setupMessage by remember { mutableStateOf("") }
     val client = remember(baseUrl, token) { GridAgentClient(baseUrl, token) }
+    val seenRunIds = remember { mutableSetOf<String>() }
 
     LaunchedEffect(baseUrl, token, refreshTick) {
         var candidate = token
@@ -708,7 +709,28 @@ private fun App(
 
     fun send(promptOverride: String? = null) {
         val visiblePrompt = (promptOverride ?: input.text).trim()
-        if (visiblePrompt.isEmpty() || busy || commandBusy) return
+        if (visiblePrompt.isEmpty() || commandBusy) return
+        if (busy) {
+            val runId = client.activeRunId
+            if (runId.isBlank() || visiblePrompt.startsWith("/")) return
+            if (promptOverride == null) input = TextFieldValue("")
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        postAgentSteer(baseUrl, token, runId, visiblePrompt)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    items.add(
+                        GridItem.Error(
+                            "Could not queue steering: ${error.message ?: "request failed"}"
+                        )
+                    )
+                }
+            }
+            return
+        }
         val attached = attachmentPath
         val prompt = if (attached.isNotBlank()) {
             promptWithAttachment(attached, visiblePrompt)
@@ -717,20 +739,57 @@ private fun App(
         }
         if (promptOverride == null) input = TextFieldValue("")
         attachmentPath = ""
+        val runId = GridAgentClient.newId("run")
+        seenRunIds.add(runId)
         items.add(GridItem.User(visiblePrompt))
         items.add(GridItem.Activity())
         busy = true
         status = "Sending"
         runJob = scope.launch {
+            var completed = false
+            var attempts = 0
+            fun resetTransientItems() {
+                val lastUser = items.indexOfLast { it is GridItem.User }
+                if (lastUser >= 0) {
+                    while (items.lastIndex > lastUser) items.removeAt(items.lastIndex)
+                }
+                items.add(GridItem.Activity())
+            }
             try {
-                client.run(prompt, threadId).collect { handle(it) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                finishActivity(items)
-                val message = connectionAwareMessage(error, baseUrl)
-                items.add(GridItem.Error(message))
-                status = if (message.startsWith("GRID API is offline")) "API offline" else "Error"
+                while (!completed && attempts <= 6) {
+                    try {
+                        val flow = if (attempts == 0) {
+                            client.run(prompt, threadId, runId)
+                        } else {
+                            status = if (attempts == 1) {
+                                "Reconnecting\u2026"
+                            } else {
+                                "Reconnecting\u2026 (attempt ${attempts + 1})"
+                            }
+                            delay(500L * attempts)
+                            resetTransientItems()
+                            client.resume(threadId, runId, 0)
+                        }
+                        flow.collect { event ->
+                            handle(event)
+                            if (event is GridEvent.RunFinished || event is GridEvent.Error) {
+                                completed = true
+                            }
+                        }
+                        if (!completed) attempts += 1
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        attempts += 1
+                        if (attempts > 6) {
+                            finishActivity(items)
+                            val message = connectionAwareMessage(error, baseUrl)
+                            items.add(GridItem.Error(message))
+                            status = if (message.startsWith("GRID API is offline")) "API offline" else "Error"
+                            break
+                        }
+                    }
+                }
             } finally {
                 finishActivity(items)
                 busy = false
@@ -1099,11 +1158,88 @@ private fun App(
 
     fun stopRun() {
         if (!busy) return
+        val runId = client.activeRunId
         runJob?.cancel()
         runJob = null
         busy = false
         finishActivity(items)
         status = "Stopped"
+        if (runId.isNotBlank()) {
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    runCatching { postAgentCancel(baseUrl, token, runId) }
+                }
+            }
+        }
+    }
+
+    fun attachActiveRun(run: ActiveAgentRun) {
+        if (busy || run.runId.isBlank() || run.runId in seenRunIds) return
+        seenRunIds.add(run.runId)
+        if (run.threadId.isNotBlank()) threadId = run.threadId
+        items.clear()
+        items.add(
+            GridItem.User(
+                run.displayPrompt.ifBlank {
+                    run.prompt.ifBlank { "Resumed run" }
+                }
+            )
+        )
+        items.add(GridItem.Activity())
+        busy = true
+        status = "Reconnecting\u2026"
+        runJob = scope.launch {
+            var completed = false
+            var attempts = 0
+            fun resetTransientItems() {
+                val lastUser = items.indexOfLast { it is GridItem.User }
+                if (lastUser >= 0) {
+                    while (items.lastIndex > lastUser) items.removeAt(items.lastIndex)
+                }
+                items.add(GridItem.Activity())
+            }
+            try {
+                while (!completed && attempts <= 6) {
+                    try {
+                        if (attempts > 0) {
+                            status = "Reconnecting\u2026 (attempt ${attempts + 1})"
+                            delay(500L * attempts)
+                            resetTransientItems()
+                        }
+                        client.resume(threadId, run.runId, 0).collect { event ->
+                            handle(event)
+                            if (event is GridEvent.RunFinished || event is GridEvent.Error) {
+                                completed = true
+                            }
+                        }
+                        if (!completed) attempts += 1
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        attempts += 1
+                        if (attempts > 6) {
+                            finishActivity(items)
+                            val message = connectionAwareMessage(error, baseUrl)
+                            items.add(GridItem.Error(message))
+                            status = if (message.startsWith("GRID API is offline")) "API offline" else "Error"
+                            break
+                        }
+                    }
+                }
+            } finally {
+                finishActivity(items)
+                busy = false
+                runJob = null
+            }
+        }
+    }
+
+    LaunchedEffect(baseUrl, token, apiOnline, busy) {
+        if (apiOnline != true || busy || token.isBlank()) return@LaunchedEffect
+        val active = withContext(Dispatchers.IO) {
+            runCatching { fetchActiveAgentRun(baseUrl, token) }.getOrNull()
+        }
+        if (active != null) attachActiveRun(active)
     }
 
     fun openThread(id: String) {
@@ -5601,7 +5737,11 @@ private fun Composer(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "Enter to send  \u00b7  Shift+Enter new line  \u00b7  / commands",
+                        if (runActive) {
+                            "Enter to steer active run  \u00b7  Stop cancels the durable run"
+                        } else {
+                            "Enter to send  \u00b7  Shift+Enter new line  \u00b7  / commands"
+                        },
                         color = Muted.copy(alpha = 0.75f),
                         fontSize = 10.sp,
                     )
@@ -7043,6 +7183,102 @@ private fun postUiAction(
         connection.disconnect()
     }
 }
+
+private data class ActiveAgentRun(
+    val runId: String,
+    val threadId: String,
+    val displayPrompt: String,
+    val prompt: String,
+    val status: String,
+)
+
+private fun fetchActiveAgentRun(baseUrl: String, token: String): ActiveAgentRun? {
+    val connection = URI.create("$baseUrl/api/v1/agent/runs?active=1")
+        .toURL().openConnection() as HttpURLConnection
+    connection.requestMethod = "GET"
+    connection.setRequestProperty("Authorization", "Bearer $token")
+    connection.connectTimeout = 3000
+    connection.readTimeout = 10000
+    try {
+        val code = connection.responseCode
+        if (code !in 200..299) return null
+        val text = connection.inputStream.bufferedReader().use { it.readText() }
+        val root = Json.parseToJsonElement(text.ifBlank { "{}" }).jsonObject
+        val first = root["runs"]?.jsonArray?.firstOrNull()?.jsonObject ?: return null
+        val runId = first["runId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (runId.isBlank()) return null
+        val prompt = first["prompt"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        return ActiveAgentRun(
+            runId = runId,
+            threadId = first["threadId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            displayPrompt = first["displayPrompt"]?.jsonPrimitive?.contentOrNull
+                .orEmpty().ifBlank { prompt },
+            prompt = prompt,
+            status = first["status"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        )
+    } catch (_: Exception) {
+        return null
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun postAgentJson(
+    baseUrl: String,
+    token: String,
+    path: String,
+    payload: JsonObject,
+): JsonObject {
+    val connection = URI.create("$baseUrl/api/v1$path")
+        .toURL().openConnection() as HttpURLConnection
+    connection.requestMethod = "POST"
+    connection.doOutput = true
+    connection.setRequestProperty("Authorization", "Bearer $token")
+    connection.setRequestProperty("Content-Type", "application/json")
+    connection.connectTimeout = 5000
+    connection.readTimeout = 15000
+    try {
+        connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        val root = Json.parseToJsonElement(text.ifBlank { "{}" }).jsonObject
+        if (code !in 200..299) {
+            throw IllegalStateException(
+                root["error"]?.jsonPrimitive?.contentOrNull ?: "Request failed (HTTP $code)"
+            )
+        }
+        return root
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun postAgentSteer(
+    baseUrl: String,
+    token: String,
+    runId: String,
+    text: String,
+): JsonObject = postAgentJson(
+    baseUrl,
+    token,
+    "/agent/steer",
+    buildJsonObject {
+        put("runId", runId)
+        put("text", text)
+    },
+)
+
+private fun postAgentCancel(
+    baseUrl: String,
+    token: String,
+    runId: String,
+): JsonObject = postAgentJson(
+    baseUrl,
+    token,
+    "/agent/cancel",
+    buildJsonObject { put("runId", runId) },
+)
 
 private fun postCommand(baseUrl: String, token: String, command: String): String {
     val connection = URI.create("$baseUrl/api/v1/command").toURL().openConnection() as HttpURLConnection

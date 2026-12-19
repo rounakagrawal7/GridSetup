@@ -230,8 +230,53 @@ fun reduceGridEvent(
                 risk = event.risk,
             ),
         )
-        GridEventEffects()
+        GridEventEffects(status = "Awaiting approval")
     }
+
+    is GridEvent.ApprovalResolved -> {
+        val index = items.indexOfLast {
+            it is GridItem.Approval && it.id == event.approvalId
+        }
+        if (index >= 0) {
+            val old = items[index] as GridItem.Approval
+            items[index] = old.copy(resolved = true)
+        }
+        val pending = items.any { it is GridItem.Approval && !it.resolved }
+        GridEventEffects(
+            status = if (pending) "Awaiting approval" else "Running",
+        )
+    }
+
+    is GridEvent.SteerQueued -> {
+        addDuringRun(
+            items,
+            GridItem.Note(
+                if (event.text.isNotBlank()) {
+                    "Steering queued \u2014 ${event.text}"
+                } else {
+                    "Steering queued."
+                }
+            ),
+        )
+        GridEventEffects(status = "Steering queued")
+    }
+
+    is GridEvent.SteerApplied -> {
+        val joined = event.texts.joinToString(" \u00b7 ")
+        addDuringRun(
+            items,
+            GridItem.Note(
+                if (joined.isNotBlank()) "Steering applied: $joined"
+                else "Steering applied."
+            ),
+        )
+        GridEventEffects(status = "Running with steering")
+    }
+
+    is GridEvent.RunResumed -> GridEventEffects(
+        status = "Resumed run",
+        clearAssistant = true,
+    )
 
     is GridEvent.Stats -> {
         finishActivity(items)

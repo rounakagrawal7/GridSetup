@@ -1114,12 +1114,22 @@ class GridOrchestrator:
         return remaining if remaining else "(table rendered above)"
 
     def process(self, user_input: str, stream: bool = True, step_logs: list = None,
-                auto_detect: bool = True, stream_cb: Optional[Callable[[str], None]] = None) -> str:
+                auto_detect: bool = True, stream_cb: Optional[Callable[[str], None]] = None,
+                steer_provider: Optional[Callable[[], Any]] = None,
+                checkpoint: Optional[Callable[[Dict[str, Any]], None]] = None,
+                resume_state: Optional[Dict[str, Any]] = None) -> str:
         try:
             Tools.backend = self.backend
         except Exception:
             pass
-        if auto_detect and re.search(
+        resume = (
+            resume_state
+            if isinstance(resume_state, dict)
+            and isinstance(resume_state.get("messages"), list)
+            and resume_state.get("messages")
+            else None
+        )
+        if auto_detect and not resume and re.search(
             r"\b(?:what|which|where)\b[^\n?]*\b(?:searched|searches?|"
             r"search history|looked up)\b",
             user_input,
@@ -1169,7 +1179,7 @@ class GridOrchestrator:
             if error and step_logs is not None:
                 step_logs.append(f"[red]Tool error:[/] {tool_name}: {error}")
 
-        if getattr(Tools, "recaller", None):
+        if not resume and getattr(Tools, "recaller", None):
             remembered = self._explicit_remember(user_input)
             if remembered:
                 return Tools.recaller.remember(remembered)
@@ -1188,7 +1198,7 @@ class GridOrchestrator:
 
         # Questions about GRID's own life are answered from the iLog, not by
         # guessing or by calling a skill.
-        if getattr(Tools, "life", None) and re.search(
+        if not resume and getattr(Tools, "life", None) and re.search(
             r"\b(?:what (?:have|did) you (?:been )?doing|while i was away|"
             r"your (?:ilog|i-log|log|status|goals)|what are you working on)\b",
             user_input,
@@ -1207,7 +1217,7 @@ class GridOrchestrator:
 
         # "Summarize this session" should summarize the conversation, not run
         # a procedural skill or a shell tool.
-        if re.search(
+        if not resume and re.search(
             r"\b(?:summari[sz]e|summarise)\b.*\b(?:session|conversation|chat|our talk)\b",
             user_input,
             re.IGNORECASE,
@@ -1246,7 +1256,7 @@ class GridOrchestrator:
 
         # First: try auto-detect from user input directly (always one-shot).
         # Autopilot prompts contain instruction text, so they disable this.
-        if auto_detect:
+        if not resume and auto_detect:
             auto_call = self._auto_detect_tool(user_input, "")
             if auto_call:
                 tool_name, tool_input = auto_call
@@ -1268,6 +1278,31 @@ class GridOrchestrator:
         # If no auto-detect, use LLM with multi-turn chain
         tool_chain = []
         llm_response = ""
+        start_turn = 0
+        resume_pending_calls: List[Any] = []
+        resume_native = False
+        if resume:
+            messages = [
+                dict(message) if isinstance(message, dict) else {
+                    "role": "user",
+                    "content": str(message),
+                }
+                for message in (resume.get("messages") or [])
+            ]
+            for item in resume.get("tool_chain") or []:
+                if isinstance(item, (list, tuple)) and len(item) >= 3:
+                    tool_chain.append(
+                        (str(item[0]), str(item[1]), str(item[2]))
+                    )
+            try:
+                start_turn = max(0, int(resume.get("turn") or 0))
+            except (TypeError, ValueError):
+                start_turn = 0
+            resume_pending_calls = [
+                dict(call) if isinstance(call, dict) else call
+                for call in (resume.get("pending_calls") or [])
+            ]
+            resume_native = bool(resume.get("native"))
         try:
             cfg = load_config() or {}
         except Exception:
@@ -1275,6 +1310,60 @@ class GridOrchestrator:
         comp_settings = get_compaction_settings(cfg)
         limits = resolve_limits(self._context_limit(), comp_settings)
         native_enabled = bool(getattr(self, "_native_active", False))
+
+        def _take_steering() -> List[str]:
+            if steer_provider is None:
+                return []
+            try:
+                raw_values = steer_provider() or []
+            except Exception:
+                return []
+            if isinstance(raw_values, str):
+                raw_values = [raw_values]
+            texts: List[str] = []
+            for item in raw_values:
+                text = (
+                    str(item.get("text") or "").strip()
+                    if isinstance(item, dict)
+                    else str(item or "").strip()
+                )
+                if text:
+                    texts.append(text)
+            return texts
+
+        def _apply_steering(texts: List[str]) -> None:
+            for text in texts:
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "[Steering update while you were working]\n"
+                            + text
+                        ),
+                    }
+                )
+
+        def _checkpoint(
+            turn_value: int,
+            pending_calls: Optional[List[Any]] = None,
+            native_flag: bool = False,
+        ) -> None:
+            if checkpoint is None:
+                return
+            try:
+                state = {
+                    "messages": messages,
+                    "tool_chain": [list(item) for item in tool_chain],
+                    "turn": int(turn_value),
+                    "pending_calls": list(pending_calls or []),
+                    "native": bool(native_flag),
+                }
+                checkpoint(json.loads(json.dumps(state, ensure_ascii=False, default=str)))
+            except Exception:
+                pass
+
+        if not resume:
+            _checkpoint(start_turn, [], bool(native_enabled))
 
         def _offload(tool_name: str, tool_input: str, result: str) -> str:
             effective_name = tool_name
@@ -1297,134 +1386,167 @@ class GridOrchestrator:
             )
             return content_text
 
-        for turn in range(MAX_TOOL_TURNS + 1):
+        for turn in range(start_turn, MAX_TOOL_TURNS + 1):
             if Tools.cancel_token is not None and Tools.cancel_token.is_set():
                 return "[Cancelled by user]"
-            native_result = None
-            if native_enabled and callable(getattr(self.backend, "chat_with_tools", None)):
-                native_result = self._native_tool_turn(
-                    messages, stream, turn, stream_cb
-                )
-                if native_result.get("_unsupported"):
-                    native_enabled = False
-                    self._native_active = False
-                    self._native_disabled_reason = str(
-                        native_result.get("error") or "native tools unsupported"
+            tool_calls = []
+            is_native = False
+            have_pending_calls = False
+            if turn == start_turn and resume_pending_calls:
+                tool_calls = list(resume_pending_calls)
+                is_native = bool(resume_native)
+                resume_pending_calls = []
+                have_pending_calls = True
+                _checkpoint(turn, tool_calls, is_native)
+            else:
+                top_steer = _take_steering()
+                if top_steer:
+                    _apply_steering(top_steer)
+                _checkpoint(turn, [], bool(native_enabled))
+            if not have_pending_calls:
+                native_result = None
+                if native_enabled and callable(getattr(self.backend, "chat_with_tools", None)):
+                    native_result = self._native_tool_turn(
+                        messages, stream, turn, stream_cb
                     )
-                    if isinstance(self.last_prompt_stats, dict):
-                        self.last_prompt_stats["protocol"] = "text"
-                        self.last_prompt_stats["native_tool_tokens"] = 0
-                    native_result = None
-            is_native = native_result is not None
+                    if native_result.get("_unsupported"):
+                        native_enabled = False
+                        self._native_active = False
+                        self._native_disabled_reason = str(
+                            native_result.get("error") or "native tools unsupported"
+                        )
+                        if isinstance(self.last_prompt_stats, dict):
+                            self.last_prompt_stats["protocol"] = "text"
+                            self.last_prompt_stats["native_tool_tokens"] = 0
+                        native_result = None
+                is_native = native_result is not None
 
-            if is_native:
-                llm_response = str(native_result.get("content") or "")
-                tool_calls = list(native_result.get("tool_calls") or [])
-                if not tool_calls and llm_response.strip():
-                    # Some local models answer with the text protocol even
-                    # when native schemas are offered.
-                    textual = Tools.parse_tool_call(llm_response)
-                    if textual:
-                        tool_name, tool_input = self._skill_fallback(
-                            textual[0], textual[1]
-                        )
-                        tool_name, tool_input = self._guard_tool_choice(
-                            tool_name, tool_input
-                        )
-                        tool_calls = [
-                            {
-                                "id": f"call_{uuid.uuid4().hex[:12]}",
-                                "name": tool_name,
-                                "text_input": tool_input,
-                                "arguments": None,
-                            }
-                        ]
-                if not tool_calls:
-                    if not llm_response.strip():
-                        return f"[{M_DIM}]I'm having trouble. Try a larger model via /model.[/]"
-                    return self._capture_remembers(
-                        self._render_pipe_table(llm_response)
-                    )
-                assistant_calls = []
-                for call in tool_calls:
-                    raw_args = call.get("raw_arguments")
-                    if not raw_args:
-                        try:
-                            raw_args = json.dumps(
-                                call.get("arguments") or {}, ensure_ascii=False
+                if is_native:
+                    llm_response = str(native_result.get("content") or "")
+                    tool_calls = list(native_result.get("tool_calls") or [])
+                    if not tool_calls and llm_response.strip():
+                        # Some local models answer with the text protocol even
+                        # when native schemas are offered.
+                        textual = Tools.parse_tool_call(llm_response)
+                        if textual:
+                            tool_name, tool_input = self._skill_fallback(
+                                textual[0], textual[1]
                             )
-                        except Exception:
-                            raw_args = "{}"
-                    assistant_calls.append(
+                            tool_name, tool_input = self._guard_tool_choice(
+                                tool_name, tool_input
+                            )
+                            tool_calls = [
+                                {
+                                    "id": f"call_{uuid.uuid4().hex[:12]}",
+                                    "name": tool_name,
+                                    "text_input": tool_input,
+                                    "arguments": None,
+                                }
+                            ]
+                    if not tool_calls:
+                        if not llm_response.strip():
+                            return f"[{M_DIM}]I'm having trouble. Try a larger model via /model.[/]"
+                        late_steer = _take_steering()
+                        if late_steer:
+                            messages.append(
+                                {"role": "assistant", "content": llm_response}
+                            )
+                            _apply_steering(late_steer)
+                            _checkpoint(turn + 1, [], True)
+                            continue
+                        return self._capture_remembers(
+                            self._render_pipe_table(llm_response)
+                        )
+                    assistant_calls = []
+                    for call in tool_calls:
+                        raw_args = call.get("raw_arguments")
+                        if not raw_args:
+                            try:
+                                raw_args = json.dumps(
+                                    call.get("arguments") or {}, ensure_ascii=False
+                                )
+                            except Exception:
+                                raw_args = "{}"
+                        assistant_calls.append(
+                            {
+                                "id": str(call.get("id") or f"call_{uuid.uuid4().hex[:12]}"),
+                                "type": "function",
+                                "function": {
+                                    "name": str(call.get("name") or ""),
+                                    "arguments": raw_args,
+                                },
+                            }
+                        )
+                    messages.append(
                         {
-                            "id": str(call.get("id") or f"call_{uuid.uuid4().hex[:12]}"),
-                            "type": "function",
-                            "function": {
-                                "name": str(call.get("name") or ""),
-                                "arguments": raw_args,
-                            },
+                            "role": "assistant",
+                            "content": llm_response,
+                            "tool_calls": assistant_calls,
                         }
                     )
-                messages.append(
-                    {
-                        "role": "assistant",
-                        "content": llm_response,
-                        "tool_calls": assistant_calls,
-                    }
-                )
-            else:
-                for attempt in range(2):
-                    if stream and turn == 0 and attempt == 0:
-                        collected = ""
-                        for chunk in self.backend.chat_stream(
-                            messages, temperature=0.1
-                        ):
-                            collected += chunk
-                            if stream_cb is not None:
-                                try:
-                                    stream_cb(chunk)
-                                except Exception:
-                                    pass
-                        llm_response = collected
-                    else:
-                        llm_response = self.backend.chat(messages, temperature=0.1)
-
-                    if Tools.cancel_token is not None and Tools.cancel_token.is_set():
-                        return "[Cancelled by user]"
-                    if llm_response and llm_response.strip():
-                        break
-                    if attempt == 0:
-                        err_msg = f"[{M_DIM}][!] Empty response, retrying without stream...[/]"
-                        if step_logs is not None:
-                            step_logs.append(err_msg)
-                        else:
-                            console.print(f"  {err_msg}")
+                    _checkpoint(turn, tool_calls, True)
                 else:
-                    return f"[{M_DIM}]I'm having trouble. Try a larger model via /model.[/]"
+                    for attempt in range(2):
+                        if stream and turn == 0 and attempt == 0:
+                            collected = ""
+                            for chunk in self.backend.chat_stream(
+                                messages, temperature=0.1
+                            ):
+                                collected += chunk
+                                if stream_cb is not None:
+                                    try:
+                                        stream_cb(chunk)
+                                    except Exception:
+                                        pass
+                            llm_response = collected
+                        else:
+                            llm_response = self.backend.chat(messages, temperature=0.1)
 
-                tool_call = Tools.parse_tool_call(llm_response)
-                if not tool_call:
-                    return self._capture_remembers(
-                        self._render_pipe_table(llm_response)
+                        if Tools.cancel_token is not None and Tools.cancel_token.is_set():
+                            return "[Cancelled by user]"
+                        if llm_response and llm_response.strip():
+                            break
+                        if attempt == 0:
+                            err_msg = f"[{M_DIM}][!] Empty response, retrying without stream...[/]"
+                            if step_logs is not None:
+                                step_logs.append(err_msg)
+                            else:
+                                console.print(f"  {err_msg}")
+                    else:
+                        return f"[{M_DIM}]I'm having trouble. Try a larger model via /model.[/]"
+
+                    tool_call = Tools.parse_tool_call(llm_response)
+                    if not tool_call:
+                        late_steer = _take_steering()
+                        if late_steer:
+                            messages.append(
+                                {"role": "assistant", "content": llm_response}
+                            )
+                            _apply_steering(late_steer)
+                            _checkpoint(turn + 1, [], False)
+                            continue
+                        return self._capture_remembers(
+                            self._render_pipe_table(llm_response)
+                        )
+                    tool_name, tool_input = self._skill_fallback(
+                        tool_call[0], tool_call[1]
                     )
-                tool_name, tool_input = self._skill_fallback(
-                    tool_call[0], tool_call[1]
-                )
-                tool_name, tool_input = self._guard_tool_choice(
-                    tool_name, tool_input
-                )
-                tool_calls = [
-                    {
-                        "id": f"call_{uuid.uuid4().hex[:12]}",
-                        "name": tool_name,
-                        "text_input": tool_input,
-                        "arguments": None,
-                    }
-                ]
-                messages.append({"role": "assistant", "content": llm_response})
+                    tool_name, tool_input = self._guard_tool_choice(
+                        tool_name, tool_input
+                    )
+                    tool_calls = [
+                        {
+                            "id": f"call_{uuid.uuid4().hex[:12]}",
+                            "name": tool_name,
+                            "text_input": tool_input,
+                            "arguments": None,
+                        }
+                    ]
+                    messages.append({"role": "assistant", "content": llm_response})
+                    _checkpoint(turn, tool_calls, False)
 
             cancelled = False
-            for call in tool_calls:
+            for call_index, call in enumerate(tool_calls):
                 raw_name = str(call.get("name") or "")
                 tool_name = raw_name
                 tool_input = ""
@@ -1497,6 +1619,12 @@ class GridOrchestrator:
                             "content": f"[Tool result for {tool_name}]:\n{result_content}",
                         }
                     )
+                remaining_calls = list(tool_calls[call_index + 1 :])
+                _checkpoint(
+                    turn if remaining_calls else turn + 1,
+                    remaining_calls,
+                    is_native,
+                )
                 if cancelled:
                     return f"[Cancelled by user]\n{result[:1000]}"
 

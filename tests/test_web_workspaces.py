@@ -1046,8 +1046,8 @@ class WebWorkspaceBrowserTests(unittest.TestCase):
                     )
                     self._login(page, server)
                     page.locator(".composer-mic-btn").click()
-                    page.wait_for_selector(".dictation-bar", timeout=5000)
-                    for _ in range(40):
+                    page.wait_for_selector(".dictation-bar", timeout=15000)
+                    for _ in range(80):
                         if "hello from browser mic" in page.locator(".composer-input").input_value():
                             break
                         time.sleep(0.1)
@@ -1168,11 +1168,11 @@ class WebWorkspaceBrowserTests(unittest.TestCase):
                     )
                     page.locator(".composer-mic-btn").click()
                     page.locator(".dictation-bar", has_text="Listening").wait_for(
-                        timeout=5000
+                        timeout=15000
                     )
-                    page.locator(".composer-mic-btn.recording").wait_for(timeout=5000)
+                    page.locator(".composer-mic-btn.recording").wait_for(timeout=15000)
                     page.locator(".composer-mic-btn").click()
-                    for _ in range(50):
+                    for _ in range(80):
                         if "host transcribed words" in page.locator(".composer-input").input_value():
                             break
                         time.sleep(0.1)

@@ -9,7 +9,7 @@
 [![CI](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml/badge.svg)](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE.md)
-[![Tests](https://img.shields.io/badge/Tests-732%20passing-brightgreen.svg)](#validation)
+[![Tests](https://img.shields.io/badge/Tests-748%20passing-brightgreen.svg)](#validation)
 [![Clients](https://img.shields.io/badge/Clients-TUI%20%7C%20Desktop%20%7C%20Android%20%7C%20Web-7F52FF.svg)](#clients)
 [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00b894.svg)](docs/ADR-0002-kmp-agent-ui.md)
 [![Local-first](https://img.shields.io/badge/Local--First-No%20account%20required-green.svg)](#security-and-privacy)
@@ -107,8 +107,8 @@ One Python host owns the runtime, the database and the tool policy. Every client
 - **DNA Level 2 rooms** — live SSE transcripts, `@grid` / `@opencode` mentions, Level 2 proposals with tests, diffs, Request changes, Approve/Reject and generation records.
 - **Subagents, browser automation, local TTS, Agent Skills, MCP client/server, OpenCode bridge.**
 - **Bundled ecosystem tools & skills** — offline local video editing (`video`, 42 FFmpeg tools), last-30-days social/web research (`last30days`), CLI-Anything harness catalog/runner for 100+ apps and CLIs (`cli_harness`), plus curated Claude-BugHunter and Superpowers Agent Skills — MIT/Apache/CC BY with notices pinned to upstream commits; see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md).
-- **Resilience, remote execution, learning loop & ops** — eight messaging channels with local voice-note transcription; retry-once schedules with job announcements and in-flight protection; per-role model/limit subagents with background checkpointed runs, steering and resume; named SSH/Docker `machines` with approval; usage-tracked skills, auto-drafted (human-approved) DNA proposals and a license-vetted `catalog`; `ops` security audit/fix, storage retention and redacted diagnostics — see [docs/RESILIENCE_AND_OPS.md](docs/RESILIENCE_AND_OPS.md).
-- **Extensive verification** - 732 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
+- **Resilience, remote execution, learning loop & ops** — durable resumable/steerable main-chat runs (persisted event log, reconnect/replay, persistent approvals, mid-turn steering and queued follow-ups); eight messaging channels with local voice-note transcription; retry-once schedules with job announcements and in-flight protection; per-role model/limit subagents with background checkpointed runs, steering and resume; named SSH/Docker `machines` with approval; usage-tracked skills, auto-drafted (human-approved) DNA proposals and a license-vetted `catalog`; `ops` security audit/fix, storage retention and redacted diagnostics — see [docs/RESILIENCE_AND_OPS.md](docs/RESILIENCE_AND_OPS.md).
+- **Extensive verification** - 748 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
 - **Runs offline** — web bundle is prebuilt in `web/dist`; no Node.js needed to use the Web Command Deck.
 
 ---
@@ -927,6 +927,7 @@ Default bind: `127.0.0.1:8771`. Every authenticated request uses `Authorization:
 |---|---|
 | **Health / models / providers** | `GET /api/v1/health`, `GET/POST /api/v1/model`, `GET/POST /api/v1/provider`, `POST /api/v1/provider/models` |
 | **Chat** | `POST /api/v1/agent` (`RunAgentInput` → SSE stream), `POST /api/v1/approvals/<id>`, `POST /api/v1/command` |
+| **Durable runs** | `POST /api/v1/agent/resume` (SSE replay + live follow), `POST /api/v1/agent/steer`, `POST /api/v1/agent/cancel`, `GET /api/v1/agent/runs` (`active=1`, `threadId`), `GET /api/v1/agent/runs/<id>` |
 | **Threads** | `GET /api/v1/threads`, `GET /api/v1/threads/<id>`, `POST /api/v1/threads/clear` |
 | **Tools & UI** | `GET /api/v1/tools`, `POST /api/v1/tools/run`, `GET /api/v1/ui/catalog`, `POST /api/v1/ui/action` |
 | **Subagents / browser / voice** | `GET /api/v1/subagents`, `GET /api/v1/browser`, `GET /api/v1/voice`, `GET /api/v1/stt/status`, `POST /api/v1/stt/transcribe` |
@@ -941,7 +942,7 @@ Default bind: `127.0.0.1:8771`. Every authenticated request uses `Authorization:
 | **Updates** | `GET /api/v1/update/status`, `POST /api/v1/update/check`, `POST /api/v1/update/download`, `POST /api/v1/update/install` |
 | **Host** | `POST /api/v1/shutdown` |
 
-The AG-UI 1.0 stream follows `RUN_STARTED`, `STEP_STARTED`, `TEXT_MESSAGE_*`, `TOOL_CALL_*`, `ACTIVITY_*`, `CUSTOM`, `STEP_FINISHED`, `RUN_FINISHED`. Dangerous tools emit `CUSTOM grid.approval_required` and wait for the approval endpoint; REA results emit `CUSTOM grid.artifact`; tool surfaces emit `CUSTOM grid.ui` component trees (never HTML/JS) with a plain-text fallback.
+The AG-UI 1.0 stream follows `RUN_STARTED`, `STEP_STARTED`, `TEXT_MESSAGE_*`, `TOOL_CALL_*`, `ACTIVITY_*`, `CUSTOM`, `STEP_FINISHED`, `RUN_FINISHED`. Every durable run event carries a monotonically increasing `seq` and is saved under `run/main_runs/<runId>.json`; `/api/v1/agent/resume` replays events after `after` (or `?after=` for AG-UI SDK clients) and follows the live run. Dangerous tools emit `CUSTOM grid.approval_required` and persist the approval with the run, so it can be resolved from any connected client or after a host restart; steering emits `CUSTOM grid.steer_queued` / `grid.steer_applied` and is applied between model/tool steps; REA results emit `CUSTOM grid.artifact`; tool surfaces emit `CUSTOM grid.ui` component trees (never HTML/JS) with a plain-text fallback.
 
 **LAN discovery:** a host on a LAN interface answers `GRID_DISCOVER` UDP broadcasts on port **8772**; Android derives the host URL from the packet source plus advertised port.
 
@@ -950,7 +951,9 @@ The AG-UI 1.0 stream follows `RUN_STARTED`, `STEP_STARTED`, `TEXT_MESSAGE_*`, `T
   "host": "127.0.0.1",
   "port": 8771,
   "token_file": "run/api_token",
-  "threads_file": "run/api_threads.json"
+  "threads_file": "run/api_threads.json",
+  "runs_dir": "run/main_runs",
+  "approval_timeout_seconds": 300
 }
 ```
 
@@ -982,7 +985,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **732 tests** (including 16 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **10 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
+Current suite: **748 tests** (including 16 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **13 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
 
 CI runs on every push and pull request: a Windows job (web build, syntax checks, secret scan, Python tests, routing evals, wheel with bundled web/skills, portable bundle) and an Ubuntu job (shared Kotlin tests, desktop compile, Android unit tests and debug APK).
 

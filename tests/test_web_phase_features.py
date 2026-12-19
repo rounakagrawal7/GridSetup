@@ -1,8 +1,11 @@
 import json
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+
+import requests
 
 from grid_api import GridAPIServer, ThreadStore
 from grid_dna import DnaStore
@@ -702,6 +705,163 @@ class WebPhaseFeatureTests(unittest.TestCase):
         page.locator(".voice-panel button[aria-label='Close']").click()
         page.wait_for_selector(".voice-panel", state="detached", timeout=5000)
         self.assertEqual(self.errors, [])
+
+    def test_steering_active_run_from_composer(self):
+        state = {
+            "started": threading.Event(),
+            "release": threading.Event(),
+            "steered": [],
+        }
+        original = self.server.orchestrator.process
+
+        def process(
+            prompt,
+            stream=True,
+            stream_cb=None,
+            steer_provider=None,
+            checkpoint=None,
+            resume_state=None,
+        ):
+            if callable(stream_cb):
+                stream_cb("working adjusted")
+            state["started"].set()
+            state["release"].wait(timeout=8)
+            texts = (
+                list(steer_provider() or [])
+                if callable(steer_provider)
+                else []
+            )
+            state["steered"].extend(str(text) for text in texts)
+            return "working adjusted"
+
+        self.server.orchestrator.process = process
+        try:
+            page = self._open_page()
+            page.locator(".composer-input").fill("start task")
+            page.locator(".composer-input").press("Enter")
+            self.assertTrue(state["started"].wait(6))
+            page.wait_for_selector(".status-pill.running", timeout=5000)
+            page.locator(".composer-input").fill("change course")
+            page.locator(".composer-input").press("Enter")
+            page.locator(
+                ".note-row", has_text="Steering queued"
+            ).wait_for(timeout=5000)
+            state["release"].set()
+            page.locator(
+                ".briefing-card", has_text="working adjusted"
+            ).wait_for(timeout=8000)
+            self.assertEqual(state["steered"], ["change course"])
+            self.assertIn(
+                "Steering applied",
+                page.locator(".chat-stream").inner_text(),
+            )
+            self.assertEqual(self.errors, [])
+        finally:
+            state["release"].set()
+            self.server.orchestrator.process = original
+
+    def test_web_attaches_to_active_run_and_reconnects(self):
+        state = {"started": threading.Event(), "release": threading.Event()}
+        original = self.server.orchestrator.process
+
+        def process(
+            prompt,
+            stream=True,
+            stream_cb=None,
+            steer_provider=None,
+            checkpoint=None,
+            resume_state=None,
+        ):
+            state["started"].set()
+            state["release"].wait(timeout=8)
+            if callable(stream_cb):
+                stream_cb("resumed attached answer")
+            return "resumed attached answer"
+
+        self.server.orchestrator.process = process
+        api_thread = None
+        try:
+            page = self._open_page()
+            base = f"http://127.0.0.1:{self.server.port}/api/v1"
+            headers = {"Authorization": "Bearer test-token"}
+            api_events = []
+
+            def run_api():
+                with requests.post(
+                    base + "/agent",
+                    json={
+                        "threadId": "thr_web_attach",
+                        "runId": "run_web_attach",
+                        "displayPrompt": "attached task",
+                        "messages": [
+                            {
+                                "id": "m1",
+                                "role": "user",
+                                "content": "attached task",
+                            }
+                        ],
+                    },
+                    headers=headers,
+                    stream=True,
+                    timeout=15,
+                ) as response:
+                    for line in response.iter_lines(
+                        chunk_size=1, decode_unicode=True
+                    ):
+                        if not line or not line.startswith("data:"):
+                            continue
+                        try:
+                            event = json.loads(line[5:].strip())
+                        except json.JSONDecodeError:
+                            continue
+                        api_events.append(event)
+                        if event.get("type") in ("RUN_FINISHED", "RUN_ERROR"):
+                            break
+
+            api_thread = threading.Thread(target=run_api, daemon=True)
+            api_thread.start()
+            self.assertTrue(state["started"].wait(6))
+            page.locator(".attach-banner").wait_for(timeout=10000)
+            self.assertIn(
+                "attached task", page.locator(".attach-banner").inner_text()
+            )
+            route_state = {"calls": 0}
+
+            def resume_route(route):
+                route_state["calls"] += 1
+                if route_state["calls"] == 1:
+                    route.fulfill(
+                        status=503,
+                        content_type="application/json",
+                        body='{"ok":false,"error":"host restarting"}',
+                    )
+                else:
+                    route.continue_()
+
+            page.route("**/api/v1/agent/resume", resume_route)
+            page.locator(".attach-banner button", has_text="Attach").click()
+            page.locator(
+                ".reconnect-banner", has_text="Connection lost"
+            ).wait_for(timeout=5000)
+            state["release"].set()
+            page.locator(
+                ".briefing-card", has_text="resumed attached answer"
+            ).wait_for(timeout=10000)
+            page.wait_for_selector(
+                ".reconnect-banner", state="detached", timeout=5000
+            )
+            self.assertGreaterEqual(route_state["calls"], 2)
+            api_thread.join(timeout=8)
+            self.assertFalse(api_thread.is_alive())
+            unexpected = [
+                error
+                for error in self.errors
+                if "503" not in error and "404" not in error
+            ]
+            self.assertEqual(unexpected, [])
+        finally:
+            state["release"].set()
+            self.server.orchestrator.process = original
 
 
 if __name__ == "__main__":

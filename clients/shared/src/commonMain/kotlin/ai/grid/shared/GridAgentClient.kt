@@ -20,6 +20,7 @@ import com.agui.core.types.UserMessage
 import com.agui.core.types.RunAgentInput
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -39,7 +40,11 @@ class GridAgentClient(
     baseUrl: String,
     private val token: String,
 ) {
-    private val endpoint = baseUrl.trimEnd('/') + "/api/v1/agent"
+    private val root = baseUrl.trimEnd('/')
+    private val endpoint = root + "/api/v1/agent"
+    private val resumeEndpoint = root + "/api/v1/agent/resume"
+    var activeRunId: String = ""
+        private set
     private val agent = AgUiAgent(endpoint) {
         bearerToken = token
         requestTimeout = 600_000L
@@ -51,12 +56,36 @@ class GridAgentClient(
         threadId: String,
         runId: String = newId("run"),
     ): Flow<GridEvent> {
+        activeRunId = runId
         val input = RunAgentInput(
             threadId = threadId,
             runId = runId,
             messages = listOf(UserMessage(id = newId("msg"), content = prompt)),
         )
-        return agent.run(input).map { event -> event.toGridEvent() }
+        return agent.run(input).map { event ->
+            val mapped = event.toGridEvent()
+            if (mapped is GridEvent.RunStarted) activeRunId = mapped.runId
+            mapped
+        }
+    }
+
+    fun resume(
+        threadId: String,
+        runId: String = activeRunId,
+        after: Int = 0,
+    ): Flow<GridEvent> {
+        activeRunId = runId
+        val resumeAgent = AgUiAgent("$resumeEndpoint?after=${after.coerceAtLeast(0)}") {
+            bearerToken = token
+            requestTimeout = 600_000L
+            connectTimeout = 10_000L
+        }
+        val input = RunAgentInput(
+            threadId = threadId,
+            runId = runId,
+            messages = emptyList(),
+        )
+        return resumeAgent.run(input).map { event -> event.toGridEvent() }
     }
 
     companion object {
@@ -80,6 +109,14 @@ private fun JsonElement.long(key: String): Long =
 
 private fun JsonElement.boolean(key: String): Boolean =
     (this as? JsonObject)?.get(key)?.jsonPrimitive?.booleanOrNull ?: false
+
+private fun JsonElement.textItems(key: String): List<String> {
+    val array = (this as? JsonObject)?.get(key) as? JsonArray ?: return emptyList()
+    return array.mapNotNull { item ->
+        (item as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+    }
+}
 
 private fun BaseEvent.toGridEvent(): GridEvent = when (this) {
     is RunStartedEvent -> GridEvent.RunStarted(threadId, runId)
@@ -107,6 +144,20 @@ private fun BaseEvent.toGridEvent(): GridEvent = when (this) {
             tool = value.string("tool"),
             input = value.string("input"),
             risk = value.string("risk"),
+        )
+        "grid.approval_resolved" -> GridEvent.ApprovalResolved(
+            approvalId = value.string("approvalId"),
+            decision = value.string("decision"),
+        )
+        "grid.steer_queued" -> GridEvent.SteerQueued(
+            steerId = value.string("steerId"),
+            text = value.string("text"),
+        )
+        "grid.steer_applied" -> GridEvent.SteerApplied(
+            texts = value.textItems("items"),
+        )
+        "grid.run_resumed" -> GridEvent.RunResumed(
+            runId = value.string("runId"),
         )
         "grid.stats" -> GridEvent.Stats(
             durationMs = value.long("durationMs"),

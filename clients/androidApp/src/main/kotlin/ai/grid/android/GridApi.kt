@@ -775,6 +775,51 @@ internal fun postSecurityPreset(
     )
 )
 
+internal data class ActiveAgentRun(
+    val runId: String,
+    val threadId: String,
+    val displayPrompt: String,
+    val prompt: String,
+    val status: String,
+)
+
+internal fun fetchActiveAgentRun(baseUrl: String, token: String): ActiveAgentRun? {
+    val root = getJson(baseUrl, token, "/api/v1/agent/runs?active=1")
+    val first = root.optJSONArray("runs")?.optJSONObject(0) ?: return null
+    val runId = first.optString("runId")
+    if (runId.isBlank()) return null
+    return ActiveAgentRun(
+        runId = runId,
+        threadId = first.optString("threadId"),
+        displayPrompt = first.optString("displayPrompt").ifBlank { first.optString("prompt") },
+        prompt = first.optString("prompt"),
+        status = first.optString("status"),
+    )
+}
+
+internal fun postAgentSteer(
+    baseUrl: String,
+    token: String,
+    runId: String,
+    text: String,
+): JSONObject = postJson(
+    baseUrl,
+    token,
+    "/api/v1/agent/steer",
+    JSONObject().put("runId", runId).put("text", text),
+)
+
+internal fun postAgentCancel(
+    baseUrl: String,
+    token: String,
+    runId: String,
+): JSONObject = postJson(
+    baseUrl,
+    token,
+    "/api/v1/agent/cancel",
+    JSONObject().put("runId", runId),
+)
+
 private fun getJson(baseUrl: String, token: String, path: String): JSONObject {
     val connection = URL("$baseUrl$path").openConnection() as HttpURLConnection
     connection.requestMethod = "GET"

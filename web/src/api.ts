@@ -1,4 +1,5 @@
 import type {
+  AgentRunSummary,
   ApiKeyInfo,
   CanvasDocument,
   DnaDiffFile,
@@ -360,6 +361,7 @@ export async function streamAgent(
   runId: string,
   onEvent: (event: GridEvent) => void,
   signal?: AbortSignal,
+  displayPrompt?: string,
 ): Promise<void> {
   const messageId = `msg-${crypto.randomUUID()}`;
   const response = await fetch(`${API_ROOT}/agent`, {
@@ -374,9 +376,38 @@ export async function streamAgent(
     body: JSON.stringify({
       threadId,
       runId,
+      displayPrompt: displayPrompt || prompt,
       messages: [{ id: messageId, role: "user", content: prompt }],
     }),
   });
+  await consumeSseResponse(response, onEvent);
+}
+
+export async function resumeAgent(
+  runId: string,
+  threadId: string,
+  after: number,
+  onEvent: (event: GridEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetch(`${API_ROOT}/agent/resume`, {
+    method: "POST",
+    credentials: "same-origin",
+    signal,
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+      "X-Grid-Client": "web",
+    },
+    body: JSON.stringify({ runId, threadId: threadId || undefined, after }),
+  });
+  await consumeSseResponse(response, onEvent);
+}
+
+async function consumeSseResponse(
+  response: Response,
+  onEvent: (event: GridEvent) => void,
+): Promise<void> {
   if (!response.ok) {
     const payload = await parseJson(response);
     const message =
@@ -418,6 +449,40 @@ export async function streamAgent(
   }
   buffer += decoder.decode();
   if (buffer.trim()) emitBlock(buffer);
+}
+
+export function getRuns(
+  activeOnly = false,
+  threadId = "",
+): Promise<{ ok: boolean; runs: AgentRunSummary[] }> {
+  const params = new URLSearchParams();
+  if (activeOnly) params.set("active", "1");
+  if (threadId) params.set("threadId", threadId);
+  const suffix = params.toString() ? `?${params.toString()}` : "";
+  return request(`/agent/runs${suffix}`);
+}
+
+export function getRun(runId: string): Promise<{ ok: boolean; run: AgentRunSummary }> {
+  return request(`/agent/runs/${encodeURIComponent(runId)}`);
+}
+
+export function steerAgent(
+  runId: string,
+  text: string,
+): Promise<{ ok: boolean; runId: string; steerId: string; queued: string; pending: number }> {
+  return request("/agent/steer", {
+    method: "POST",
+    body: JSON.stringify({ runId, text }),
+  });
+}
+
+export function cancelAgent(
+  runId: string,
+): Promise<{ ok: boolean; runId: string; cancelled: boolean; status: string }> {
+  return request("/agent/cancel", {
+    method: "POST",
+    body: JSON.stringify({ runId }),
+  });
 }
 
 export function getLifeStatus(): Promise<LifeStatus> {

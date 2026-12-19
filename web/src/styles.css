@@ -3105,3 +3105,45 @@ a {
     scroll-behavior: auto !important;
   }
 }
+
+.reconnect-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(940px, calc(100% - 32px));
+  margin: 8px auto 0;
+  padding: 10px 14px;
+  border: 1px solid rgba(255, 196, 87, 0.45);
+  border-radius: 12px;
+  background: rgba(255, 196, 87, 0.1);
+  color: var(--text, #e8f5e9);
+  font-size: 13px;
+  position: relative;
+  z-index: 5;
+}
+
+.reconnect-banner > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.reconnect-banner strong {
+  font-size: 13px;
+  letter-spacing: 0.01em;
+}
+
+.reconnect-banner span {
+  color: var(--muted, #9fb3a5);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reconnect-banner.attach-banner {
+  border-color: rgba(0, 255, 128, 0.35);
+  background: rgba(0, 255, 128, 0.08);
+}

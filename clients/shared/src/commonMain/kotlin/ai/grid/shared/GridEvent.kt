@@ -29,6 +29,13 @@ sealed interface GridEvent {
         val input: String,
         val risk: String,
     ) : GridEvent
+    data class ApprovalResolved(
+        val approvalId: String,
+        val decision: String,
+    ) : GridEvent
+    data class SteerQueued(val steerId: String, val text: String) : GridEvent
+    data class SteerApplied(val texts: List<String>) : GridEvent
+    data class RunResumed(val runId: String) : GridEvent
     data class Stats(
         val durationMs: Long,
         val inputTokens: Int,

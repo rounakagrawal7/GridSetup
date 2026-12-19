@@ -124,6 +124,78 @@ class HostClientTests(unittest.TestCase):
         client.cancel()
         self.assertTrue(response.closed)
 
+    def test_steer_and_cancel_post_to_run_endpoints(self):
+        client = HostClient("http://host", "token")
+        client.active_run_id = "run-1"
+        response = FakeResponse({"ok": True, "runId": "run-1", "queued": "focus"})
+        with mock.patch("grid_tui_host.requests.request", return_value=response) as req:
+            payload = client.steer("focus")
+        self.assertTrue(payload["ok"])
+        args, kwargs = req.call_args
+        self.assertEqual(args, ("POST", "http://host/api/v1/agent/steer"))
+        self.assertEqual(kwargs["json"], {"runId": "run-1", "text": "focus"})
+        cancel_response = FakeResponse({"ok": True, "cancelled": True})
+        with mock.patch(
+            "grid_tui_host.requests.request", return_value=cancel_response
+        ) as req:
+            client.cancel("run-1")
+        args, kwargs = req.call_args
+        self.assertEqual(args, ("POST", "http://host/api/v1/agent/cancel"))
+        self.assertEqual(kwargs["json"], {"runId": "run-1"})
+
+    def test_resume_streams_events_after_sequence(self):
+        client = HostClient("http://host", "token")
+        lines = [
+            'data: {"type": "TEXT_MESSAGE_CONTENT", "delta": "more", "seq": 4}',
+            'data: {"type": "RUN_FINISHED", "threadId": "thr-1", "runId": "run-1", "seq": 5}',
+        ]
+        response = FakeResponse({"ok": True}, lines=lines)
+        events = []
+        with mock.patch("grid_tui_host.requests.post", return_value=response) as post:
+            client.resume("run-1", "thr-1", events.append, after=3)
+        args, kwargs = post.call_args
+        self.assertEqual(args[0], "http://host/api/v1/agent/resume")
+        self.assertEqual(
+            kwargs["json"],
+            {"runId": "run-1", "threadId": "thr-1", "after": 3},
+        )
+        self.assertEqual(
+            [event["type"] for event in events],
+            ["TEXT_MESSAGE_CONTENT", "RUN_FINISHED"],
+        )
+
+    def test_run_reconnects_after_stream_drop(self):
+        client = HostClient("http://host", "token")
+        first = FakeResponse(
+            {"ok": True},
+            lines=[
+                'data: {"type": "RUN_STARTED", "threadId": "thr-1", "runId": "run-1", "seq": 1}',
+                'data: {"type": "TEXT_MESSAGE_CONTENT", "delta": "part", "seq": 2}',
+            ],
+        )
+        second = FakeResponse(
+            {"ok": True},
+            lines=[
+                'data: {"type": "TEXT_MESSAGE_CONTENT", "delta": " two", "seq": 3}',
+                'data: {"type": "RUN_FINISHED", "threadId": "thr-1", "runId": "run-1", "seq": 4}',
+            ],
+        )
+        events = []
+        with mock.patch(
+            "grid_tui_host.requests.post", side_effect=[first, second]
+        ) as post:
+            client.run("hi", "thr-1", events.append, run_id="run-1")
+        self.assertEqual(post.call_count, 2)
+        self.assertEqual(post.call_args_list[0].args[0], "http://host/api/v1/agent")
+        self.assertEqual(
+            post.call_args_list[1].args[0], "http://host/api/v1/agent/resume"
+        )
+        self.assertEqual(post.call_args_list[1].kwargs["json"]["after"], 2)
+        self.assertEqual(
+            [event["type"] for event in events],
+            ["RUN_STARTED", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_CONTENT", "RUN_FINISHED"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

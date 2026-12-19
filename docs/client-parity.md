@@ -22,6 +22,7 @@ GRID has four first-class clients. They should not all become the same app.
 | Capability | TUI | Desktop | Android |
 |---|---|---|---|
 | Streaming chat | Yes | Yes | Yes |
+| Durable runs / reconnect + steer | Yes | Yes | Yes |
 | Tool cards | Yes | Yes | Yes |
 | Sources / artifacts | Yes | Yes | Partial |
 | Approvals | Yes | Yes | Yes |
@@ -52,7 +53,7 @@ GRID has four first-class clients. They should not all become the same app.
 
 ### Shared
 
-- AG-UI transport and `GridEvent`
+- AG-UI transport and `GridEvent` (including durable-run steering, approval-resolved and resume events, plus `resume(threadId, runId, after)`)
 - `GridUiNode` parser for `grid.ui` surfaces
 - conversation reducer and activity counters
 - tool card, source and artifact models
@@ -66,6 +67,7 @@ GRID has four first-class clients. They should not all become the same app.
 - Host lifecycle, provider/model switching, pairing
 - Launch-on-demand defaults: no Startup shortcuts, tray or resident at install; closing Desktop stops a host it started; optional Life resident/tray are opt-in via `install_autostart.ps1` / `uninstall_autostart.ps1`
 - Native tool cards, tables, forms, approvals and artifacts
+- Durable chat runs: auto-reconnect/resume with replay, mid-run steering from the composer (Enter), server-side cancel, active-run attach on startup
 - Light/dark theme with a shared palette
 - Chat and DNA attachments
 - Settings for API keys, security policy and channels
@@ -75,6 +77,7 @@ GRID has four first-class clients. They should not all become the same app.
 
 - Pairing and encrypted token storage
 - Chat, streaming, tool cards, approvals and history
+- Durable chat runs: auto-reconnect/resume with replay, mid-run steering while busy, Stop cancels the host run, active-run attach on startup
 - Life: Start/Pause/Resume/Stop, Status/Goals/Diary
 - DNA: rooms, messages, gaps, proposals, generations, notifications
 - Tables and key/value cards from `grid.ui`
@@ -93,6 +96,7 @@ Android explicitly does **not** get:
 - React + TypeScript + Vite; static bundle served same-origin by `grid_api.py`
 - Pairing-code login exchanged for an HttpOnly SameSite=Strict session cookie
 - Streaming chat, threads/replay, approvals, tool cards, artifacts, tool dock + quick runner, slash command palette
+- **Durable runs:** auto-reconnect to an active run with event replay and reconnect banner, attach to an active host run, mid-run steering from the composer, Stop cancels the server run, cross-client approval resolution
 - Brain provider + model routing: sidebar provider selector and deck brain chip open a Model & provider modal (Ollama, LM Studio, Magnitude, OpenRouter, OpenAI; availability/key status, base URL, cloud/optional Magnitude remote API key input, model list + filter, per-provider switch via `/provider` and same-provider model switch via `/model`)
 - Browser speech synthesis default + host `/voice` mode + gender/voice/rate settings
 - **Life workspace:** Start (optional focus) / Pause / Resume / Stop, 2.5s live activity feed, Status / Goals / Diary views, graceful host-unavailable state, `/life` slash shortcut

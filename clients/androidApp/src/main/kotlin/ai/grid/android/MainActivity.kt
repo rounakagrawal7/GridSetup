@@ -1796,6 +1796,7 @@ private fun ChatScreen(
     var currentAssistantId by remember { mutableStateOf<String?>(null) }
     var attachmentName by remember { mutableStateOf("") }
     var attachmentPayload by remember { mutableStateOf("") }
+    val seenRunIds = remember { mutableSetOf<String>() }
     val context = LocalContext.current
     val attachmentPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -1901,19 +1902,56 @@ private fun ChatScreen(
     }
 
     fun runPrompt(prompt: String, modelPrompt: String = prompt) {
+        val runId = GridAgentClient.newId("run")
+        seenRunIds.add(runId)
         items.add(GridItem.User(prompt))
         items.add(GridItem.Activity())
         busy = true
         status = "Sending"
         scope.launch {
+            var completed = false
+            var attempts = 0
+            fun resetTransientItems() {
+                val lastUser = items.indexOfLast { it is GridItem.User }
+                if (lastUser >= 0) {
+                    while (items.lastIndex > lastUser) items.removeAt(items.lastIndex)
+                }
+                items.add(GridItem.Activity())
+            }
             try {
-                client.run(modelPrompt, threadId).collect { handle(it) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                val message = connectionAwareMessage(error, baseUrl)
-                items.add(GridItem.Error(message))
-                status = if (message.startsWith("GRID API is offline")) "API offline" else "Error"
+                while (!completed && attempts <= 6) {
+                    try {
+                        val flow = if (attempts == 0) {
+                            client.run(modelPrompt, threadId, runId)
+                        } else {
+                            status = if (attempts == 1) {
+                                "Reconnecting…"
+                            } else {
+                                "Reconnecting… (attempt ${attempts + 1})"
+                            }
+                            delay(500L * attempts)
+                            resetTransientItems()
+                            client.resume(threadId, runId, 0)
+                        }
+                        flow.collect { event ->
+                            handle(event)
+                            if (event is GridEvent.RunFinished || event is GridEvent.Error) {
+                                completed = true
+                            }
+                        }
+                        if (!completed) attempts += 1
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        attempts += 1
+                        if (attempts > 6) {
+                            val message = connectionAwareMessage(error, baseUrl)
+                            items.add(GridItem.Error(message))
+                            status = if (message.startsWith("GRID API is offline")) "API offline" else "Error"
+                            break
+                        }
+                    }
+                }
             } finally {
                 busy = false
                 finishActivity(items)
@@ -2059,7 +2097,28 @@ private fun ChatScreen(
 
     fun send() {
         val prompt = input.text.trim()
-        if (prompt.isEmpty() || busy) return
+        if (prompt.isEmpty()) return
+        if (busy) {
+            val runId = client.activeRunId
+            if (prompt.startsWith("/") || runId.isBlank()) return
+            input = TextFieldValue("")
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        postAgentSteer(baseUrl, token, runId, prompt)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    items.add(
+                        GridItem.Error(
+                            "Could not queue steering: ${error.message ?: "request failed"}"
+                        )
+                    )
+                }
+            }
+            return
+        }
         input = TextFieldValue("")
         if (prompt.startsWith("/") && handleSlash(prompt)) return
         val attached = attachmentPayload
@@ -2072,6 +2131,93 @@ private fun ChatScreen(
         attachmentName = ""
         attachmentPayload = ""
         runPrompt(visiblePrompt, modelPrompt)
+    }
+
+    fun stopActiveRun() {
+        if (!busy) return
+        val runId = client.activeRunId
+        status = "Stopping…"
+        if (runId.isBlank()) {
+            busy = false
+            finishActivity(items)
+            status = "Stopped"
+            return
+        }
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { postAgentCancel(baseUrl, token, runId) }
+            }
+        }
+    }
+
+    fun attachActiveRun(run: ActiveAgentRun) {
+        if (busy || run.runId.isBlank() || run.runId in seenRunIds) return
+        seenRunIds.add(run.runId)
+        if (run.threadId.isNotBlank()) threadId = run.threadId
+        items.clear()
+        items.add(
+            GridItem.User(
+                run.displayPrompt.ifBlank {
+                    run.prompt.ifBlank { "Resumed run" }
+                }
+            )
+        )
+        items.add(GridItem.Activity())
+        busy = true
+        status = "Reconnecting…"
+        scope.launch {
+            var completed = false
+            var attempts = 0
+            fun resetTransientItems() {
+                val lastUser = items.indexOfLast { it is GridItem.User }
+                if (lastUser >= 0) {
+                    while (items.lastIndex > lastUser) items.removeAt(items.lastIndex)
+                }
+                items.add(GridItem.Activity())
+            }
+            try {
+                while (!completed && attempts <= 6) {
+                    try {
+                        if (attempts > 0) {
+                            status = "Reconnecting… (attempt ${attempts + 1})"
+                            delay(500L * attempts)
+                            resetTransientItems()
+                        }
+                        client.resume(threadId, run.runId, 0).collect { event ->
+                            handle(event)
+                            if (event is GridEvent.RunFinished || event is GridEvent.Error) {
+                                completed = true
+                            }
+                        }
+                        if (!completed) attempts += 1
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        attempts += 1
+                        if (attempts > 6) {
+                            val message = connectionAwareMessage(error, baseUrl)
+                            items.add(GridItem.Error(message))
+                            status = if (message.startsWith("GRID API is offline")) "API offline" else "Error"
+                            break
+                        }
+                    }
+                }
+            } finally {
+                busy = false
+                finishActivity(items)
+            }
+            threads = runCatching {
+                withContext(Dispatchers.IO) { fetchThreads(baseUrl, token) }
+            }.getOrDefault(threads)
+        }
+    }
+
+    LaunchedEffect(baseUrl, token, busy) {
+        if (busy || token.isBlank()) return@LaunchedEffect
+        val active = withContext(Dispatchers.IO) {
+            runCatching { fetchActiveAgentRun(baseUrl, token) }.getOrNull()
+        }
+        if (active != null) attachActiveRun(active)
     }
 
     val allCommands = remember(toolCommands) {
@@ -2334,7 +2480,9 @@ private fun ChatScreen(
                     value = input,
                     onValueChange = { input = it },
                     modifier = Modifier.weight(1f).focusRequester(focusRequester),
-                    placeholder = { Text("Ask GRID…", color = Muted) },
+                    placeholder = {
+                        Text(if (busy) "Steer active run…" else "Ask GRID…", color = Muted)
+                    },
                     maxLines = 4,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { send() }),
@@ -2347,17 +2495,23 @@ private fun ChatScreen(
                 ) { Text("Attach", fontSize = 10.sp) }
                 Spacer(Modifier.width(8.dp))
                 Button(
-                    onClick = { send() },
-                    enabled = !busy && input.text.isNotBlank(),
+                    onClick = {
+                        if (busy) {
+                            stopActiveRun()
+                        } else {
+                            send()
+                        }
+                    },
+                    enabled = if (busy) {
+                        client.activeRunId.isNotBlank()
+                    } else {
+                        input.text.isNotBlank()
+                    },
                     colors = ButtonDefaults.buttonColors(containerColor = GridGreen, contentColor = Color.Black),
                     modifier = Modifier.height(56.dp),
                 ) {
                     if (busy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            color = Color.Black,
-                            strokeWidth = 2.dp,
-                        )
+                        Text("Stop", fontSize = 10.sp)
                     } else {
                         Text("Send")
                     }

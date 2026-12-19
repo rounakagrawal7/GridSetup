@@ -17,6 +17,7 @@ import base64
 import difflib
 import hmac
 import hashlib
+import inspect
 import json
 import math
 import mimetypes
@@ -61,6 +62,12 @@ from grid_dna_skills import (
     write_genome,
 )
 from grid_core.gateway import GatewayError, GatewayHub
+from grid_core.main_runs import (
+    MainRunError,
+    MainRunManager,
+    new_run_record,
+    validate_run_id,
+)
 from grid_core.scheduler import (
     ScheduleError,
     ScheduleStore,
@@ -374,7 +381,10 @@ class _QuietHTTPServer(ThreadingHTTPServer):
         import sys
 
         error = sys.exc_info()[1]
-        if isinstance(error, (ConnectionResetError, BrokenPipeError)):
+        if isinstance(
+            error,
+            (ConnectionResetError, BrokenPipeError, ConnectionAbortedError),
+        ) or getattr(error, "winerror", 0) in (10053, 10054):
             return
         super().handle_error(request, client_address)
 
@@ -578,6 +588,34 @@ class GridAPIServer:
         self.threads = thread_store or ThreadStore()
         self.dna = dna_store or DnaStore()
         self.run_lock = run_lock
+        self._main_run_lock = threading.Lock()
+        api_run_cfg = (
+            (self.config.get("api") or {})
+            if isinstance(self.config, dict)
+            else {}
+        )
+        api_run_cfg = api_run_cfg if isinstance(api_run_cfg, dict) else {}
+        runs_dir_cfg = str(api_run_cfg.get("runs_dir") or "").strip()
+        if runs_dir_cfg:
+            runs_dir = _path(runs_dir_cfg, RUN_DIR / "main_runs")
+        else:
+            thread_path = getattr(self.threads, "path", None)
+            runs_dir = (
+                Path(thread_path).expanduser().parent / "main_runs"
+                if thread_path
+                else RUN_DIR / "main_runs"
+            )
+        try:
+            approval_timeout = float(
+                api_run_cfg.get("approval_timeout_seconds", 300)
+            )
+        except (TypeError, ValueError):
+            approval_timeout = 300.0
+        self.main_runs = MainRunManager(
+            runs_dir,
+            self._execute_main_run,
+            approval_timeout=max(1.0, approval_timeout),
+        )
         dna_cfg = self.config.get("dna") if isinstance(self.config, dict) else {}
         dna_cfg = dna_cfg if isinstance(dna_cfg, dict) else {}
         self.dna_wake_enabled = bool(enable_dna_wake) and bool(dna_cfg.get("wake", True))
@@ -4959,64 +4997,20 @@ class GridAPIServer:
         except OSError:
             pass
 
-    def _handle_run(self, body: Dict[str, Any], handler: "BaseHTTPRequestHandler") -> None:
-        messages = body.get("messages")
-        if not isinstance(messages, list):
-            self._json(handler, 400, {"ok": False, "error": "messages must be a list"})
-            return
-        prompt = ""
-        for message in reversed(messages):
-            if not isinstance(message, dict) or message.get("role") != "user":
-                continue
-            content = message.get("content")
-            if isinstance(content, str):
-                prompt = content.strip()
-            elif isinstance(content, list):
-                prompt = "\n".join(
-                    str(part.get("text", ""))
-                    for part in content
-                    if isinstance(part, dict) and part.get("type") == "text"
-                ).strip()
-            if prompt:
-                break
-        if not prompt:
-            self._json(handler, 400, {"ok": False, "error": "a user message is required"})
-            return
+    def _process_accepts_hook(self, name: str) -> bool:
+        try:
+            return name in inspect.signature(self.orchestrator.process).parameters
+        except (TypeError, ValueError):
+            return False
 
-        thread_id = str(body.get("threadId") or f"thr_{uuid.uuid4().hex[:16]}")
-        run_id = str(body.get("runId") or f"run_{uuid.uuid4().hex[:16]}")
-        if not ID_RE.match(thread_id) or not ID_RE.match(run_id):
-            self._json(handler, 400, {"ok": False, "error": "invalid threadId or runId"})
-            return
-
-        handler.close_connection = True
-        handler.send_response(200)
-        handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
-        handler.send_header("Cache-Control", "no-cache")
-        handler.send_header("Connection", "close")
-        handler.send_header("X-Accel-Buffering", "no")
-        handler.end_headers()
-
-        stream = SSEStream(handler.wfile)
-        message_id = f"msg_{uuid.uuid4().hex[:16]}"
-        step_name = "agent"
-        policy = policy_from_config(
-            self.config or {},
-            approval_callback=self._approval_callback(stream),
-        )
-        assistant_text = ""
-        tool_results: List[str] = []
+    @staticmethod
+    def _tool_state_from_events(events: List[Dict[str, Any]]):
         tool_calls: Dict[str, Dict[str, Any]] = {}
-        tool_order: List[str] = []
-        started_at = time.time()
-        backend = getattr(self.orchestrator, "backend", None)
-        if hasattr(backend, "reset_usage"):
-            try:
-                backend.reset_usage()
-            except Exception:
-                pass
-
-        def sink(event: Dict[str, Any]) -> None:
+        order: List[str] = []
+        results: List[str] = []
+        for event in events or []:
+            if not isinstance(event, dict):
+                continue
             kind = event.get("type")
             call_id = str(event.get("toolCallId") or "")
             if kind == "TOOL_CALL_START" and call_id:
@@ -5027,7 +5021,8 @@ class GridAPIServer:
                     "args": "",
                     "content": "",
                 }
-                tool_order.append(call_id)
+                if call_id not in order:
+                    order.append(call_id)
             elif kind == "TOOL_CALL_ARGS" and call_id in tool_calls:
                 delta = str(event.get("delta") or "")
                 try:
@@ -5040,7 +5035,7 @@ class GridAPIServer:
                     tool_calls[call_id]["args"] += delta
             elif kind == "TOOL_CALL_RESULT":
                 content = str(event.get("content") or "")
-                tool_results.append(content)
+                results.append(content)
                 if call_id in tool_calls:
                     tool_calls[call_id]["content"] = content
             elif kind == "CUSTOM" and event.get("name") == "grid.ui":
@@ -5049,32 +5044,127 @@ class GridAPIServer:
                     surface_call = str(value.get("toolCallId") or "")
                     if surface_call in tool_calls:
                         tool_calls[surface_call]["ui"] = value.get("root")
-                        tool_calls[surface_call]["surfaceId"] = value.get("surfaceId") or ""
-            stream.send(event)
+                        tool_calls[surface_call]["surfaceId"] = (
+                            value.get("surfaceId") or ""
+                        )
+        return tool_calls, order, results
 
-        try:
-            stream.send(
-                {
-                    "type": "RUN_STARTED",
-                    "threadId": thread_id,
-                    "runId": run_id,
-                    "protocolVersion": PROTOCOL_VERSION,
-                }
+    def _execute_main_run(
+        self,
+        run_id: str,
+        cancel_event: threading.Event,
+        resume: bool,
+    ) -> None:
+        runtime = self.runtime
+        Tools = getattr(runtime, "Tools", None)
+        lock = self.run_lock or self._main_run_lock
+        backend = getattr(self.orchestrator, "backend", None)
+        model_name = str(getattr(backend, "model", "") or "")
+        backend_type = str(getattr(backend, "type", "") or "")
+
+        def emit(event: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            return self.main_runs.emit(run_id, event)
+
+        with lock:
+            run = self.main_runs.store.get(run_id)
+            if run is None:
+                return
+            thread_id = str(run.get("thread_id") or "")
+            prompt = str(run.get("prompt") or "")
+            if run.get("cancel_requested") or cancel_event.is_set():
+                self.main_runs.finish_run(
+                    run_id,
+                    status="cancelled",
+                    result="[Cancelled by user]",
+                    terminal_event={
+                        "type": "RUN_FINISHED",
+                        "threadId": thread_id,
+                        "runId": run_id,
+                        "outcome": {"type": "cancelled"},
+                    },
+                )
+                return
+            self.main_runs.set_status(
+                run_id,
+                "running",
+                model=model_name,
+                backend=backend_type,
+                active_approval="",
             )
-            stream.send({"type": "STEP_STARTED", "stepName": step_name})
-            self.runtime.set_event_sink(sink)
-            self.runtime.set_policy_override(policy)
+            checkpoint_state = (
+                run.get("checkpoint")
+                if resume and isinstance(run.get("checkpoint"), dict)
+                else None
+            )
+            started_at = float(run.get("started_at") or time.time())
+            client_header = str(run.get("client") or "").lower()
+            if hasattr(backend, "reset_usage"):
+                try:
+                    backend.reset_usage()
+                except Exception:
+                    pass
+
+            if not resume:
+                emit(
+                    {
+                        "type": "RUN_STARTED",
+                        "threadId": thread_id,
+                        "runId": run_id,
+                        "protocolVersion": PROTOCOL_VERSION,
+                    }
+                )
+                emit({"type": "STEP_STARTED", "stepName": "agent"})
+            else:
+                emit(
+                    {
+                        "type": "CUSTOM",
+                        "name": "grid.run_resumed",
+                        "value": {
+                            "runId": run_id,
+                            "threadId": thread_id,
+                            "resumeCount": int(run.get("resume_count") or 0),
+                        },
+                    }
+                )
+
+            def sink(event: Dict[str, Any]) -> None:
+                emit(event)
+
+            def approval_callback(
+                tool_name: str, tool_input: str, risk: str
+            ) -> str:
+                try:
+                    if str(tool_name or "").strip().lower() in self._tool_always:
+                        return "yes"
+                    return self.main_runs.request_approval(
+                        run_id, tool_name, tool_input, risk
+                    )
+                except Exception:
+                    return "no"
+
+            policy = policy_from_config(
+                self.config or {},
+                approval_callback=approval_callback,
+            )
+
+            def steer_provider():
+                return self.main_runs.consume_steering(run_id)
+
+            def checkpoint_cb(state: Dict[str, Any]) -> None:
+                self.main_runs.save_checkpoint(run_id, state)
 
             message_started = False
             streamed_text = ""
             stream_buffer = ""
             stream_toolish = False
             stream_decided = False
+            message_id = f"msg_{uuid.uuid4().hex[:16]}"
+            step_name = "agent"
 
             def _start_message() -> None:
                 nonlocal message_started
                 if not message_started:
-                    stream.send(
+                    emit(
                         {
                             "type": "TEXT_MESSAGE_START",
                             "messageId": message_id,
@@ -5088,7 +5178,7 @@ class GridAPIServer:
                 if not value:
                     return
                 _start_message()
-                stream.send(
+                emit(
                     {
                         "type": "TEXT_MESSAGE_CONTENT",
                         "messageId": message_id,
@@ -5120,33 +5210,62 @@ class GridAPIServer:
                 _send_delta(text)
                 stream_buffer = ""
 
-            def _run_turn() -> str:
-                reply = self.orchestrator.process(
-                    prompt, stream=True, stream_cb=_stream_cb
-                ) or ""
-                self._record_turn(
-                    prompt,
-                    reply if isinstance(reply, str) else str(reply),
-                    session_id=thread_id,
-                )
-                return reply
+            assistant_text = ""
+            previous_cancel = getattr(Tools, "cancel_token", None) if Tools else None
+            try:
+                if Tools is not None:
+                    try:
+                        Tools.cancel_token = cancel_event
+                    except Exception:
+                        pass
+                runtime.set_event_sink(sink)
+                runtime.set_policy_override(policy)
+                process_kwargs: Dict[str, Any] = {
+                    "stream": True,
+                    "stream_cb": _stream_cb,
+                }
+                if self._process_accepts_hook("steer_provider"):
+                    process_kwargs["steer_provider"] = steer_provider
+                if self._process_accepts_hook("checkpoint"):
+                    process_kwargs["checkpoint"] = checkpoint_cb
+                if checkpoint_state is not None and self._process_accepts_hook(
+                    "resume_state"
+                ):
+                    process_kwargs["resume_state"] = checkpoint_state
+                reply = self.orchestrator.process(prompt, **process_kwargs)
+                assistant_text = "" if reply is None else str(reply)
+            finally:
+                try:
+                    runtime.set_event_sink(None)
+                    runtime.set_policy_override(None)
+                except Exception:
+                    pass
+                if Tools is not None:
+                    try:
+                        Tools.cancel_token = previous_cancel
+                    except Exception:
+                        pass
 
-            if self.run_lock is None:
-                assistant_text = _run_turn()
-            else:
-                with self.run_lock:
-                    assistant_text = _run_turn()
-            if not isinstance(assistant_text, str):
-                assistant_text = str(assistant_text)
+            current_run = self.main_runs.store.get(run_id) or run
+            cancelled = bool(
+                cancel_event.is_set() or current_run.get("cancel_requested")
+            )
+            if cancelled and assistant_text.startswith("[Cancelled by user]"):
+                assistant_text = assistant_text.split("\n", 1)[1].strip() if "\n" in assistant_text else ""
             display_text = assistant_text
-            cleaner = getattr(self.runtime, "strip_markdown", None)
+            cleaner = getattr(runtime, "strip_markdown", None)
             if callable(cleaner):
                 display_text = cleaner(display_text)
+            tool_calls, tool_order, tool_results = self._tool_state_from_events(
+                current_run.get("events") or []
+            )
             if tool_results:
                 cleaned = re.sub(
                     r"^\[Tool:\s*[^\]]+\]\s*\n?", "", assistant_text
                 ).strip()
-                normalized = [result.strip() for result in tool_results if result.strip()]
+                normalized = [
+                    result.strip() for result in tool_results if result.strip()
+                ]
                 if cleaned and any(cleaned == result for result in normalized):
                     display_text = ""
                 elif assistant_text.strip() in normalized:
@@ -5168,12 +5287,14 @@ class GridAPIServer:
                 )
             except Exception:
                 context_payload = {}
-            stream.send(
+            emit(
                 {
                     "type": "CUSTOM",
                     "name": "grid.stats",
                     "value": {
-                        "durationMs": int((time.time() - started_at) * 1000),
+                        "durationMs": max(
+                            0, int((time.time() - started_at) * 1000)
+                        ),
                         "inputTokens": input_tokens,
                         "outputTokens": output_tokens,
                         "totalTokens": input_tokens + output_tokens,
@@ -5194,57 +5315,64 @@ class GridAPIServer:
                 if not message_started and display_text:
                     _send_delta(display_text)
                 if message_started:
-                    stream.send(
+                    emit(
                         {"type": "TEXT_MESSAGE_END", "messageId": message_id}
                     )
             elif display_text:
                 _send_delta(display_text)
                 if message_started:
-                    stream.send(
+                    emit(
                         {"type": "TEXT_MESSAGE_END", "messageId": message_id}
                     )
             try:
                 from grid_core.voice import voice_auto_speak
 
-                loader = getattr(self.runtime, "load_config", None)
+                loader = getattr(runtime, "load_config", None)
                 voice_cfg = loader() if callable(loader) else {}
-                client_header = ""
-                try:
-                    client_header = str(
-                        handler.headers.get("X-Grid-Client", "") or ""
-                    ).lower()
-                except Exception:
-                    client_header = ""
                 if voice_cfg and client_header != "web":
                     voice_auto_speak(display_text, voice_cfg)
             except Exception:
                 pass
-            stream.send({"type": "STEP_FINISHED", "stepName": step_name})
-            stream.send(
-                {
-                    "type": "RUN_FINISHED",
-                    "threadId": thread_id,
-                    "runId": run_id,
-                    "outcome": {"type": "success"},
-                }
-            )
+            emit({"type": "STEP_FINISHED", "stepName": step_name})
+
+            current_run = self.main_runs.store.get(run_id) or current_run
             incoming = [
                 {
                     "id": str(message.get("id") or f"msg_{uuid.uuid4().hex[:12]}"),
                     "role": str(message.get("role") or "user"),
                     "content": message.get("content") or "",
                 }
-                for message in messages
-                if isinstance(message, dict) and message.get("role") in {"user", "assistant"}
+                for message in (current_run.get("incoming") or [])
+                if isinstance(message, dict)
+                and message.get("role") in {"user", "assistant"}
             ]
             turn_messages = list(incoming)
+            for index, item in enumerate(
+                current_run.get("steering_applied") or []
+            ):
+                if not isinstance(item, dict):
+                    continue
+                text = str(item.get("text") or "").strip()
+                if not text:
+                    continue
+                turn_messages.append(
+                    {
+                        "id": str(item.get("id") or f"steer_{index}"),
+                        "role": "user",
+                        "content": text,
+                    }
+                )
             turn_messages.extend(
                 tool_calls[call_id]
                 for call_id in tool_order
                 if call_id in tool_calls
             )
             turn_messages.append(
-                {"id": message_id, "role": "assistant", "content": display_text}
+                {
+                    "id": message_id,
+                    "role": "assistant",
+                    "content": display_text,
+                }
             )
             existing = self.threads.get(thread_id) or {}
             prior = existing.get("messages") if isinstance(existing, dict) else None
@@ -5252,20 +5380,336 @@ class GridAPIServer:
                 stored = list(prior) + turn_messages
             else:
                 stored = turn_messages
-            self.threads.put(thread_id, stored)
-        except Exception as exc:
-            stream.send({"type": "STEP_FINISHED", "stepName": step_name})
-            stream.send(
-                {
-                    "type": "RUN_ERROR",
-                    "message": f"{type(exc).__name__}: {exc}",
-                    "code": "grid_run_failed",
-                }
+            if assistant_text or tool_calls or cancelled:
+                self.threads.put(thread_id, stored)
+            if assistant_text and not cancelled:
+                try:
+                    self._record_turn(
+                        prompt, assistant_text, session_id=thread_id
+                    )
+                except Exception:
+                    pass
+            status = "cancelled" if cancelled else "completed"
+            outcome_type = "cancelled" if cancelled else "success"
+            self.main_runs.finish_run(
+                run_id,
+                status=status,
+                result=assistant_text,
+                display_text=display_text,
+                terminal_event={
+                    "type": "RUN_FINISHED",
+                    "threadId": thread_id,
+                    "runId": run_id,
+                    "outcome": {"type": outcome_type},
+                },
             )
+
+    def _write_sse_headers(self, handler: "BaseHTTPRequestHandler") -> None:
+        handler.close_connection = True
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        handler.send_header("Cache-Control", "no-cache")
+        handler.send_header("Connection", "close")
+        handler.send_header("X-Accel-Buffering", "no")
+        handler.end_headers()
+
+    def _serve_run_stream(
+        self,
+        run_id: str,
+        handler: "BaseHTTPRequestHandler",
+        after_seq: int = 0,
+        ensure_started: bool = False,
+    ) -> None:
+        try:
+            clean_run_id = validate_run_id(run_id)
+        except MainRunError as exc:
+            self._json(handler, 400, {"ok": False, "error": str(exc)})
+            return
+        run_record = self.main_runs.store.get(clean_run_id)
+        if run_record is None:
+            self._json(handler, 404, {"ok": False, "error": "run not found"})
+            return
+        stream = None
+        subscriber = None
+        try:
+            self._write_sse_headers(handler)
+            stream = SSEStream(handler.wfile)
+            if ensure_started:
+                has_start = any(
+                    isinstance(event, dict)
+                    and event.get("type") == "RUN_STARTED"
+                    and int(event.get("seq") or 0) > int(after_seq or 0)
+                    for event in (run_record.get("events") or [])
+                )
+                if not has_start:
+                    stream.send(
+                        {
+                            "type": "RUN_STARTED",
+                            "threadId": str(run_record.get("thread_id") or ""),
+                            "runId": clean_run_id,
+                            "protocolVersion": PROTOCOL_VERSION,
+                        }
+                    )
+            subscriber, _info, error = self.main_runs.subscribe(
+                clean_run_id, after_seq
+            )
+            if subscriber is None:
+                stream.send(
+                    {
+                        "type": "RUN_ERROR",
+                        "message": error or "run not found",
+                        "code": "grid_run_not_found",
+                    }
+                )
+                return
+            while True:
+                try:
+                    event = subscriber.get(timeout=0.25)
+                except queue.Empty:
+                    run = self.main_runs.store.get(clean_run_id) or {}
+                    status = str(run.get("status") or "")
+                    if status not in (
+                        "completed",
+                        "error",
+                        "failed",
+                        "cancelled",
+                        "timeout",
+                    ):
+                        continue
+                    terminal_sent = False
+                    while True:
+                        try:
+                            pending = subscriber.get_nowait()
+                        except queue.Empty:
+                            break
+                        if not isinstance(pending, dict) or pending.get("internal"):
+                            continue
+                        if not stream.send(pending):
+                            terminal_sent = True
+                            break
+                        if pending.get("type") in ("RUN_FINISHED", "RUN_ERROR"):
+                            terminal_sent = True
+                            break
+                    if not terminal_sent:
+                        if status in ("error", "failed", "timeout"):
+                            stream.send(
+                                {
+                                    "type": "RUN_ERROR",
+                                    "message": str(
+                                        run.get("error") or "Run failed"
+                                    ),
+                                    "code": "grid_run_failed",
+                                    "threadId": str(run.get("thread_id") or ""),
+                                    "runId": clean_run_id,
+                                }
+                            )
+                        else:
+                            outcome = (
+                                "cancelled"
+                                if status == "cancelled"
+                                else "success"
+                            )
+                            stream.send(
+                                {
+                                    "type": "RUN_FINISHED",
+                                    "threadId": str(run.get("thread_id") or ""),
+                                    "runId": clean_run_id,
+                                    "outcome": {"type": outcome},
+                                }
+                            )
+                    break
+                if not isinstance(event, dict) or event.get("internal"):
+                    continue
+                if not stream.send(event):
+                    break
+                if event.get("type") in ("RUN_FINISHED", "RUN_ERROR"):
+                    break
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
         finally:
-            self.runtime.set_event_sink(None)
-            self.runtime.set_policy_override(None)
-            stream.close()
+            if subscriber is not None:
+                self.main_runs.unsubscribe(clean_run_id, subscriber)
+            if stream is not None:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+
+    def _handle_run(self, body: Dict[str, Any], handler: "BaseHTTPRequestHandler") -> None:
+        messages = body.get("messages")
+        if not isinstance(messages, list):
+            self._json(handler, 400, {"ok": False, "error": "messages must be a list"})
+            return
+        prompt = ""
+        for message in reversed(messages):
+            if not isinstance(message, dict) or message.get("role") != "user":
+                continue
+            content = message.get("content")
+            if isinstance(content, str):
+                prompt = content.strip()
+            elif isinstance(content, list):
+                prompt = "\n".join(
+                    str(part.get("text", ""))
+                    for part in content
+                    if isinstance(part, dict) and part.get("type") == "text"
+                ).strip()
+            if prompt:
+                break
+        if not prompt:
+            self._json(handler, 400, {"ok": False, "error": "a user message is required"})
+            return
+
+        thread_id = str(body.get("threadId") or f"thr_{uuid.uuid4().hex[:16]}")
+        run_id = str(body.get("runId") or f"run_{uuid.uuid4().hex[:16]}")
+        if not ID_RE.match(thread_id) or not ID_RE.match(run_id):
+            self._json(handler, 400, {"ok": False, "error": "invalid threadId or runId"})
+            return
+        try:
+            validate_run_id(run_id)
+        except MainRunError as exc:
+            self._json(handler, 400, {"ok": False, "error": str(exc)})
+            return
+        existing = self.main_runs.store.get(run_id)
+        if existing is not None:
+            after = 0
+            try:
+                after = max(0, int(body.get("after") or 0))
+            except (TypeError, ValueError):
+                after = 0
+            self._serve_run_stream(run_id, handler, after_seq=after)
+            return
+        incoming = [
+            {
+                "id": str(message.get("id") or f"msg_{uuid.uuid4().hex[:12]}"),
+                "role": str(message.get("role") or "user"),
+                "content": message.get("content") or "",
+            }
+            for message in messages
+            if isinstance(message, dict)
+            and message.get("role") in {"user", "assistant"}
+        ]
+        client_header = ""
+        try:
+            client_header = str(handler.headers.get("X-Grid-Client", "") or "")
+        except Exception:
+            client_header = ""
+        backend = getattr(self.orchestrator, "backend", None)
+        display_prompt = str(
+            body.get("displayPrompt")
+            or body.get("display_prompt")
+            or prompt
+        )
+        record = new_run_record(
+            run_id=run_id,
+            thread_id=thread_id,
+            prompt=prompt,
+            display_prompt=display_prompt,
+            incoming=incoming,
+            client=client_header,
+            model=str(getattr(backend, "model", "") or ""),
+            backend=str(getattr(backend, "type", "") or ""),
+        )
+        try:
+            self.main_runs.create_run(record)
+        except MainRunError as exc:
+            self._json(handler, 409, {"ok": False, "error": str(exc)})
+            return
+        ok, error, _summary = self.main_runs.start_run(run_id, resume=False)
+        if not ok:
+            self._json(handler, 409, {"ok": False, "error": error})
+            return
+        self._serve_run_stream(run_id, handler, after_seq=0)
+
+    def _resolve_run_id_from_body(
+        self,
+        body: Dict[str, Any],
+        *,
+        active_only: bool = False,
+    ) -> str:
+        run_id = str(body.get("runId") or body.get("run_id") or "").strip()
+        if run_id:
+            return run_id
+        thread_id = str(
+            body.get("threadId") or body.get("thread_id") or ""
+        ).strip()
+        if thread_id and ID_RE.match(thread_id):
+            found = self.main_runs.latest_run_id(
+                thread_id=thread_id, active_only=active_only
+            )
+            if found:
+                return found
+        return self.main_runs.latest_run_id(active_only=active_only)
+
+    def _handle_resume(
+        self, body: Dict[str, Any], handler: "BaseHTTPRequestHandler"
+    ) -> None:
+        run_id = self._resolve_run_id_from_body(body, active_only=False)
+        if not run_id:
+            self._json(handler, 404, {"ok": False, "error": "no run to resume"})
+            return
+        run = self.main_runs.store.get(run_id)
+        if run is None:
+            self._json(handler, 404, {"ok": False, "error": "run not found"})
+            return
+        try:
+            after = int(
+                body.get("after")
+                if body.get("after") is not None
+                else body.get("afterSeq") or 0
+            )
+        except (TypeError, ValueError):
+            after = 0
+        after = max(0, after)
+        status = str(run.get("status") or "")
+        if (
+            status not in ("completed", "error", "failed", "cancelled", "timeout")
+            and not self.main_runs.is_active(run_id)
+            and status in ("queued", "running", "resuming")
+        ):
+            self.main_runs.start_run(run_id, resume=True)
+        is_agui_client = isinstance(body.get("messages"), list)
+        self._serve_run_stream(
+            run_id,
+            handler,
+            after_seq=after,
+            ensure_started=is_agui_client,
+        )
+
+    def _handle_steer(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+        run_id = self._resolve_run_id_from_body(body, active_only=True)
+        if not run_id:
+            return 404, {"ok": False, "error": "no active run to steer"}
+        text = str(body.get("text") or body.get("message") or body.get("input") or "")
+        return self.main_runs.steer(run_id, text)
+
+    def _handle_cancel(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+        run_id = self._resolve_run_id_from_body(body, active_only=True)
+        if not run_id:
+            return 404, {"ok": False, "error": "no active run to cancel"}
+        return self.main_runs.cancel_run(run_id)
+
+    def _agent_runs_payload(
+        self,
+        *,
+        active_only: bool = False,
+        thread_id: str = "",
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        return {
+            "ok": True,
+            "runs": self.main_runs.list_runs(
+                active_only=active_only,
+                thread_id=thread_id,
+                limit=max(1, min(200, int(limit))),
+            ),
+        }
+
+    def _agent_run_detail(self, run_id: str) -> Tuple[int, Dict[str, Any]]:
+        run = self.main_runs.store.get(run_id)
+        if run is None:
+            return 404, {"ok": False, "error": "run not found"}
+        summary = self.main_runs.summary(run)
+        return 200, {"ok": True, "run": summary}
 
     def _handle_approval(self, approval_id: str, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
         decision = str(body.get("decision") or "").strip().lower()
@@ -5273,18 +5717,33 @@ class GridAPIServer:
             return 400, {"ok": False, "error": "decision must be approve, deny or always"}
         with self._approvals_lock:
             record = self._approvals.get(approval_id)
-            if record is None:
-                return 404, {"ok": False, "error": "approval not found"}
-            if decision == "always":
-                tool = str(record.get("tool") or "").strip().lower()
-                if tool:
-                    self._tool_always.add(tool)
-                record["decision"] = "approve"
-            else:
-                record["decision"] = decision
-            record["event"].set()
+        if record is not None:
+            with self._approvals_lock:
+                if decision == "always":
+                    tool = str(record.get("tool") or "").strip().lower()
+                    if tool:
+                        self._tool_always.add(tool)
+                    record["decision"] = "approve"
+                else:
+                    record["decision"] = decision
+                record["event"].set()
+            self._audit(f"decision {approval_id} {decision}")
+            return 200, {"ok": True, "approvalId": approval_id, "decision": decision}
+        resolved = self.main_runs.resolve_approval(approval_id, decision)
+        if resolved is None:
+            return 404, {"ok": False, "error": "approval not found"}
+        if decision == "always":
+            tool = str(resolved.get("tool") or "").strip().lower()
+            if tool:
+                self._tool_always.add(tool)
         self._audit(f"decision {approval_id} {decision}")
-        return 200, {"ok": True, "approvalId": approval_id, "decision": decision}
+        return 200, {
+            "ok": True,
+            "approvalId": approval_id,
+            "decision": decision,
+            "runId": str(resolved.get("runId") or ""),
+            "duplicate": bool(resolved.get("duplicate")),
+        }
 
     # ── HTTP plumbing ────────────────────────────────────────
 
@@ -5566,6 +6025,35 @@ class GridAPIServer:
                     except ValueError:
                         limit = 5
                     server._json(self, 200, server._memory_search(q, limit=max(1, min(limit, 20))))
+                elif path == "/api/v1/agent/runs":
+                    query = parse_qs(urlparse(self.path).query)
+                    active_flag = str(
+                        (query.get("active") or ["0"])[0]
+                    ).strip().lower() in ("1", "true", "yes", "on")
+                    thread_filter = str(
+                        (
+                            query.get("threadId")
+                            or query.get("thread_id")
+                            or [""]
+                        )[0]
+                    ).strip()
+                    try:
+                        limit_value = int((query.get("limit") or ["50"])[0])
+                    except (TypeError, ValueError):
+                        limit_value = 50
+                    server._json(
+                        self,
+                        200,
+                        server._agent_runs_payload(
+                            active_only=active_flag,
+                            thread_id=thread_filter,
+                            limit=limit_value,
+                        ),
+                    )
+                elif path.startswith("/api/v1/agent/runs/"):
+                    run_id = unquote(path[len("/api/v1/agent/runs/") :])
+                    code, payload = server._agent_run_detail(run_id)
+                    server._json(self, code, payload)
                 elif path == "/api/v1/threads":
                     server._json(self, 200, {"ok": True, "threads": server.threads.summaries()})
                 elif path.startswith("/api/v1/threads/"):
@@ -5955,17 +6443,43 @@ class GridAPIServer:
                     code, payload = server._handle_approval(approval_id, self._read_json())
                     server._json(self, code, payload)
                     return
-                if path == "/api/v1/agent/resume":
-                    self._read_json()
-                    server._json(
-                        self,
-                        501,
-                        {
-                            "ok": False,
-                            "error": "resume is handled by the approval endpoint in this build",
-                        },
-                    )
+                if path == "/api/v1/agent/steer":
+                    code, payload = server._handle_steer(self._read_json())
+                    server._json(self, code, payload)
                     return
+                if path == "/api/v1/agent/cancel":
+                    code, payload = server._handle_cancel(self._read_json())
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/agent/resume":
+                    body = self._read_json()
+                    query = parse_qs(urlparse(self.path).query)
+                    if "after" not in body and (query.get("after") or []):
+                        body["after"] = (query.get("after") or ["0"])[0]
+                    server._handle_resume(body, self)
+                    return
+                if path.startswith("/api/v1/agent/runs/"):
+                    rest = unquote(path[len("/api/v1/agent/runs/") :])
+                    if rest.endswith("/steer"):
+                        body = self._read_json()
+                        body["runId"] = rest[: -len("/steer")]
+                        code, payload = server._handle_steer(body)
+                        server._json(self, code, payload)
+                        return
+                    if rest.endswith("/cancel"):
+                        body = self._read_json()
+                        body["runId"] = rest[: -len("/cancel")]
+                        code, payload = server._handle_cancel(body)
+                        server._json(self, code, payload)
+                        return
+                    if rest.endswith("/resume"):
+                        body = self._read_json()
+                        body["runId"] = rest[: -len("/resume")]
+                        query = parse_qs(urlparse(self.path).query)
+                        if "after" not in body and (query.get("after") or []):
+                            body["after"] = (query.get("after") or ["0"])[0]
+                        server._handle_resume(body, self)
+                        return
                 server._json(self, 404, {"ok": False, "error": "not found"})
 
         return Handler
@@ -6027,6 +6541,10 @@ class GridAPIServer:
                 pass
         try:
             self.gateway.start()
+        except Exception:
+            pass
+        try:
+            self.main_runs.resume_pending()
         except Exception:
             pass
         try:

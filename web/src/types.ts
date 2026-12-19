@@ -259,8 +259,25 @@ export interface SessionState {
   lastContext: ContextBreakdown | null;
 }
 
+export interface AgentRunSummary {
+  runId: string;
+  threadId: string;
+  status: string;
+  active?: boolean;
+  prompt?: string;
+  displayPrompt?: string;
+  steering_count?: number;
+  pending_approvals?: ApprovalItem[];
+  seq?: number;
+  result?: string;
+  error?: string;
+  created_at?: number;
+  updated_at?: number;
+}
+
 export interface GridEvent {
   type?: string;
+  seq?: number;
   [key: string]: unknown;
 }
 

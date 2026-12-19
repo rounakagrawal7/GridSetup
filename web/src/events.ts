@@ -406,6 +406,58 @@ function reduceEvent(state: SessionState, event: GridEvent): SessionState {
         items = insertDuringRun(items, approval);
       }
       status = "Awaiting approval";
+    } else if (name === "grid.approval_resolved") {
+      const value = (rawValue || {}) as Record<string, unknown>;
+      const approvalId = String(value.approvalId || "");
+      const decision = String(value.decision || "resolved");
+      if (approvalId) {
+        items = items.map((item) =>
+          item.kind === "approval" && item.approvalId === approvalId
+            ? { ...item, resolved: true, decision }
+            : item,
+        );
+        status = items.some(
+          (item) => item.kind === "approval" && !item.resolved,
+        )
+          ? "Awaiting approval"
+          : "Running";
+      }
+    } else if (name === "grid.steer_queued") {
+      const value = (rawValue || {}) as Record<string, unknown>;
+      const text = String(value.text || "");
+      const note: NoteItem = {
+        kind: "note",
+        id: uid("steer"),
+        text: text ? `Steering queued — ${text}` : "Steering queued.",
+        tone: "info",
+        at: Date.now(),
+      };
+      items = insertDuringRun(items, note);
+      status = "Steering queued";
+    } else if (name === "grid.steer_applied") {
+      const value = (rawValue || {}) as Record<string, unknown>;
+      const list = Array.isArray(value.items)
+        ? (value.items as Array<Record<string, unknown>>)
+        : [];
+      const texts = list
+        .map((entry) => String(entry?.text || "").trim())
+        .filter(Boolean);
+      const note: NoteItem = {
+        kind: "note",
+        id: uid("steer-applied"),
+        text: texts.length
+          ? `Steering applied: ${texts.join(" · ")}`
+          : "Steering applied.",
+        tone: "system",
+        at: Date.now(),
+      };
+      items = insertDuringRun(items, note);
+      status = "Running with steering";
+    } else if (name === "grid.run_resumed") {
+      status = "Resumed run";
+      running = true;
+    } else if (name === "grid.cancel_requested") {
+      status = "Stopping…";
     } else if (name === "grid.artifact") {
       const value = (rawValue || {}) as Record<string, unknown>;
       items = addUniqueArtifact(

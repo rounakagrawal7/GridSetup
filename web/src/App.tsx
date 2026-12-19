@@ -33,17 +33,21 @@ import {
 } from "lucide-react";
 import {
   ApiError,
+  cancelAgent,
   getHealth,
   getModel,
   getProvider,
+  getRuns,
   getThread,
   getThreads,
   getTools,
   newRunId,
   newThreadId,
   resolveApproval,
+  resumeAgent,
   runCommand,
   setModel,
+  steerAgent,
   streamAgent,
   uploadAttachment,
   webLogin,
@@ -69,7 +73,9 @@ import {
   type VoiceModePrefs,
 } from "./voice";
 import type {
+  AgentRunSummary,
   AttachmentKind,
+  ChatItem,
   GridEvent,
   HealthInfo,
   ModelInfo,
@@ -129,6 +135,31 @@ function storeActiveThread(id: string): void {
   } catch {
     // ignore storage failures
   }
+}
+
+function isAbortError(value: unknown): boolean {
+  return (
+    (value instanceof DOMException && value.name === "AbortError") ||
+    (value instanceof Error && value.name === "AbortError")
+  );
+}
+
+function waitWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, Math.max(0, ms));
+    function onAbort() {
+      window.clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function readChromeHidden(): boolean {
@@ -287,6 +318,19 @@ export default function App() {
   const [soundEnabled, setSoundEnabled] = useState(loadSoundEnabled);
   const [cinematic, setCinematic] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const activeRunRef = useRef<{
+    runId: string;
+    threadId: string;
+    after: number;
+  } | null>(null);
+  const [reconnectState, setReconnectState] = useState<{
+    runId: string;
+    threadId: string;
+    attempt: number;
+  } | null>(null);
+  const [attachableRun, setAttachableRun] = useState<AgentRunSummary | null>(
+    null,
+  );
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dragDepthRef = useRef(0);
@@ -339,11 +383,12 @@ export default function App() {
     try {
       const healthInfo = await getHealth();
       setHealth(healthInfo);
-      const [modelRes, providerRes, toolsRes, threadsRes] = await Promise.all([
+      const [modelRes, providerRes, toolsRes, threadsRes, runsRes] = await Promise.all([
         getModel().catch(() => null),
         getProvider().catch(() => null),
         getTools().catch(() => null),
         getThreads().catch(() => null),
+        getRuns(true).catch(() => null),
       ]);
       if (modelRes) setModelInfo(modelRes);
       if (providerRes) setProviderInfo(providerRes);
@@ -351,7 +396,38 @@ export default function App() {
       const threadList = threadsRes?.threads || [];
       setThreads(threadList);
       let nextId = readStoredThread() || newThreadId();
+      const activeRuns = runsRes?.runs || [];
+      let activeForThread = activeRuns.find(
+        (run) => String(run.threadId || "") === nextId,
+      );
+      if (
+        !activeForThread &&
+        activeRuns.length > 0 &&
+        !threadList.some((thread) => thread.id === nextId)
+      ) {
+        activeForThread = activeRuns[0];
+      }
       let loaded = false;
+      if (activeForThread) {
+        nextId = String(activeForThread.threadId || nextId);
+        setActiveThreadId(nextId);
+        storeActiveThread(nextId);
+        let activePrior: ChatItem[] | undefined;
+        if (threadList.some((thread) => thread.id === nextId)) {
+          try {
+            const detail = await getThread(nextId);
+            activePrior = threadToItems(detail.thread);
+          } catch {
+            activePrior = [];
+          }
+        } else {
+          activePrior = [];
+        }
+        await speech.refreshHostVoice();
+        setPhase("ready");
+        void attachRun(activeForThread, activePrior);
+        return;
+      }
       if (nextId && threadList.some((thread) => thread.id === nextId)) {
         try {
           const detail = await getThread(nextId);
@@ -367,6 +443,7 @@ export default function App() {
       }
       setActiveThreadId(nextId);
       storeActiveThread(nextId);
+      setAttachableRun(activeRuns[0] || null);
       await speech.refreshHostVoice();
       setPhase("ready");
     } catch (exc) {
@@ -383,6 +460,29 @@ export default function App() {
     // Run once on load; bootstrap intentionally captures initial callbacks.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (phase !== "ready" || session.running || activeRunRef.current) return;
+    let disposed = false;
+    const refreshActive = async () => {
+      if (disposed || activeRunRef.current) return;
+      try {
+        const result = await getRuns(true);
+        if (disposed || activeRunRef.current) return;
+        setAttachableRun((result.runs || [])[0] || null);
+      } catch {
+        // active-run polling is best-effort
+      }
+    };
+    void refreshActive();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refreshActive();
+    }, 5000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [phase, session.running, activeThreadId]);
 
   useEffect(() => {
     storeWorkspace(workspace);
@@ -820,10 +920,161 @@ export default function App() {
     }
   }
 
+  async function attachRun(run: AgentRunSummary, preloaded?: ChatItem[]) {
+    const runId = String(run.runId || "");
+    const threadId = String(run.threadId || "");
+    if (!runId || !threadId || activeRunRef.current) return;
+    setAttachableRun(null);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let priorItems: ChatItem[] = [];
+    if (preloaded) {
+      priorItems = preloaded;
+    } else if (threads.some((thread) => thread.id === threadId)) {
+      try {
+        const detail = await getThread(threadId);
+        priorItems = threadToItems(detail.thread);
+      } catch {
+        priorItems = [];
+      }
+    }
+    setActiveThreadId(threadId);
+    storeActiveThread(threadId);
+    dispatch({ type: "load", items: priorItems });
+    dispatch({
+      type: "start_run",
+      text: String(run.displayPrompt || run.prompt || "Resumed run"),
+    });
+    activeRunRef.current = { runId, threadId, after: 0 };
+    setReconnectState({ runId, threadId, attempt: 0 });
+    dispatch({ type: "set_running", running: true, status: "Reconnecting…" });
+    let lastSeq = 0;
+    let completed = false;
+    let attempts = 0;
+    const onEvent = (event: GridEvent) => {
+      const seq = Number(event.seq || 0);
+      if (seq > lastSeq) {
+        lastSeq = seq;
+        if (activeRunRef.current?.runId === runId) {
+          activeRunRef.current.after = lastSeq;
+        }
+      }
+      setReconnectState((current) => (current ? null : current));
+      dispatch({ type: "event", event });
+      if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
+        completed = true;
+      }
+    };
+    try {
+      while (!completed && !controller.signal.aborted) {
+        try {
+          attempts += 1;
+          if (attempts > 1) {
+            setReconnectState({ runId, threadId, attempt: attempts });
+            dispatch({
+              type: "set_running",
+              running: true,
+              status: "Reconnecting…",
+            });
+            await waitWithAbort(Math.min(2000, 500 * attempts), controller.signal);
+          }
+          await resumeAgent(runId, threadId, lastSeq, onEvent, controller.signal);
+          if (!completed) {
+            throw new Error("Connection closed before the run finished.");
+          }
+        } catch (exc) {
+          if (isAbortError(exc) || controller.signal.aborted) {
+            dispatch({ type: "stop", reason: "Run stopped." });
+            break;
+          }
+          if (exc instanceof ApiError && exc.status === 401) {
+            dispatch({ type: "stop" });
+            setPhase("login");
+            break;
+          }
+          if (
+            exc instanceof ApiError &&
+            (exc.status === 404 || exc.status === 409)
+          ) {
+            dispatch({
+              type: "stop",
+              reason: exc.message || "That run is no longer available.",
+            });
+            break;
+          }
+          if (attempts >= 8) {
+            playCue("error");
+            dispatch({
+              type: "stop",
+              reason:
+                exc instanceof Error
+                  ? `Connection lost: ${exc.message}`
+                  : "Connection lost.",
+            });
+            break;
+          }
+          setReconnectState({ runId, threadId, attempt: attempts + 1 });
+        }
+      }
+    } finally {
+      if (activeRunRef.current?.runId === runId) {
+        activeRunRef.current = null;
+      }
+      abortRef.current = null;
+      setReconnectState(null);
+      await refreshThreads();
+    }
+  }
+
+  async function steerActiveRun(text: string) {
+    const info = activeRunRef.current;
+    const clean = text.trim();
+    if (!info?.runId || !clean) return;
+    setInput("");
+    setSlashDismissed(false);
+    setSlashSelected(0);
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+    }
+    try {
+      await steerAgent(info.runId, clean);
+      playCue("send");
+    } catch (exc) {
+      if (exc instanceof ApiError && exc.status === 401) {
+        setPhase("login");
+        return;
+      }
+      if (exc instanceof ApiError && (exc.status === 404 || exc.status === 409)) {
+        dispatch({
+          type: "note",
+          text: "That run finished before the steering arrived. Send it again as a new message.",
+          tone: "error",
+        });
+        return;
+      }
+      setInput(clean);
+      dispatch({
+        type: "note",
+        text: `Could not queue steering: ${exc instanceof Error ? exc.message : "request failed"}`,
+        tone: "error",
+      });
+    }
+  }
+
   async function submitRaw(raw: string) {
     const text = raw.trim();
     const readyAttachments = attachments;
-    if ((!text && !readyAttachments.length) || session.running || attachBusy > 0) return;
+    if ((!text && !readyAttachments.length) || attachBusy > 0) return;
+    if (
+      text &&
+      !text.startsWith("/") &&
+      !readyAttachments.length &&
+      activeRunRef.current?.runId
+    ) {
+      await steerActiveRun(text);
+      return;
+    }
+    if (session.running) return;
     setPreviewState(null);
     const direct = text.toLowerCase();
     if (
@@ -899,45 +1150,117 @@ export default function App() {
 
     const controller = new AbortController();
     abortRef.current = controller;
+    const runId = newRunId();
+    const threadId = activeThreadId;
+    activeRunRef.current = { runId, threadId, after: 0 };
+    setReconnectState(null);
+    setAttachableRun(null);
     dispatch({ type: "start_run", text: displayText, attachments: userAttachments });
     let finalText = "";
     let completed = false;
+    let lastSeq = 0;
+    let attempts = 0;
+    let streamStarted = false;
     const onEvent = (event: GridEvent) => {
+      const seq = Number(event.seq || 0);
+      if (seq > lastSeq) {
+        lastSeq = seq;
+        if (activeRunRef.current?.runId === runId) {
+          activeRunRef.current.after = lastSeq;
+        }
+      }
+      setReconnectState((current) => (current ? null : current));
       dispatch({ type: "event", event });
       if (event.type === "TEXT_MESSAGE_CONTENT") {
         finalText += String(event.delta || "");
       }
-      if (event.type === "RUN_FINISHED") completed = true;
+      if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
+        completed = true;
+      }
     };
     try {
-      await streamAgent(
-        wireText,
-        activeThreadId,
-        newRunId(),
-        onEvent,
-        controller.signal,
-      );
-      if (!completed) {
-        dispatch({
-          type: "stop",
-          reason: "Connection closed before the run finished.",
-        });
-      }
-    } catch (exc) {
-      if (exc instanceof DOMException && exc.name === "AbortError") {
-        dispatch({ type: "stop", reason: "Run stopped." });
-      } else if (exc instanceof ApiError && exc.status === 401) {
-        dispatch({ type: "stop" });
-        setPhase("login");
-      } else {
-        playCue("error");
-        dispatch({
-          type: "stop",
-          reason: exc instanceof Error ? exc.message : "Run failed.",
-        });
+      while (!completed && !controller.signal.aborted) {
+        try {
+          if (!streamStarted) {
+            streamStarted = true;
+            await streamAgent(
+              wireText,
+              threadId,
+              runId,
+              onEvent,
+              controller.signal,
+              displayText,
+            );
+          } else {
+            await resumeAgent(
+              runId,
+              threadId,
+              lastSeq,
+              onEvent,
+              controller.signal,
+            );
+          }
+          if (!completed) {
+            throw new Error("Connection closed before the run finished.");
+          }
+        } catch (exc) {
+          if (isAbortError(exc) || controller.signal.aborted) {
+            dispatch({ type: "stop", reason: "Run stopped." });
+            break;
+          }
+          if (exc instanceof ApiError && exc.status === 401) {
+            dispatch({ type: "stop" });
+            setPhase("login");
+            break;
+          }
+          if (
+            exc instanceof ApiError &&
+            (exc.status === 404 || exc.status === 409)
+          ) {
+            dispatch({
+              type: "stop",
+              reason: exc.message || "Run failed.",
+            });
+            break;
+          }
+          attempts += 1;
+          if (attempts > 8) {
+            playCue("error");
+            dispatch({
+              type: "stop",
+              reason:
+                exc instanceof Error
+                  ? `Connection lost: ${exc.message}`
+                  : "Connection lost.",
+            });
+            break;
+          }
+          setReconnectState({ runId, threadId, attempt: attempts });
+          dispatch({
+            type: "set_running",
+            running: true,
+            status: "Reconnecting…",
+          });
+          try {
+            await waitWithAbort(
+              Math.min(2000, 500 * attempts),
+              controller.signal,
+            );
+          } catch (abortExc) {
+            if (isAbortError(abortExc)) {
+              dispatch({ type: "stop", reason: "Run stopped." });
+              break;
+            }
+            throw abortExc;
+          }
+        }
       }
     } finally {
       abortRef.current = null;
+      if (activeRunRef.current?.runId === runId) {
+        activeRunRef.current = null;
+      }
+      setReconnectState(null);
       if (completed && finalText) {
         playCue("receive");
         if (speech.settings.autoSpeak || voiceActiveRef.current) {
@@ -949,6 +1272,10 @@ export default function App() {
   }
 
   function stopRun() {
+    const info = activeRunRef.current;
+    if (info?.runId) {
+      void cancelAgent(info.runId).catch(() => undefined);
+    }
     if (abortRef.current) {
       abortRef.current.abort();
     } else {
@@ -1302,6 +1629,48 @@ export default function App() {
                 speakingLevel={voiceEnergy}
               />
 
+              {reconnectState ? (
+                <div className="reconnect-banner" role="status">
+                  <RefreshCw size={15} className="spin" />
+                  <div>
+                    <strong>Connection lost — reconnecting to run</strong>
+                    <span className="mono">
+                      {reconnectState.runId} · attempt {reconnectState.attempt + 1}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="ghost-btn small"
+                    onClick={stopRun}
+                  >
+                    Stop run
+                  </button>
+                </div>
+              ) : null}
+              {attachableRun && !reconnectState && !session.running ? (
+                <div className="reconnect-banner attach-banner" role="status">
+                  <Play size={15} />
+                  <div>
+                    <strong>Active run on the host</strong>
+                    <span>
+                      {String(
+                        attachableRun.displayPrompt ||
+                          attachableRun.prompt ||
+                          attachableRun.threadId ||
+                          "Durable run",
+                      ).slice(0, 120)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="primary-btn small"
+                    onClick={() => void attachRun(attachableRun)}
+                  >
+                    Attach
+                  </button>
+                </div>
+              ) : null}
+
               <ChatStream
                 items={session.items}
                 speaking={speech.speaking}
@@ -1489,7 +1858,7 @@ export default function App() {
                     rows={2}
                     placeholder={
                       session.running
-                        ? "GRID is working…"
+                        ? "GRID is working — type a steering note and press Enter"
                         : "Directive for GRID… type / for commands"
                     }
                     value={input}
@@ -1546,8 +1915,17 @@ export default function App() {
                 </div>
                 <div className="composer-meta">
                   <span>
-                    <kbd>/</kbd> commands · <kbd>Shift</kbd>+<kbd>Enter</kbd> newline ·{" "}
-                    attach / mic · <kbd>F</kbd> core
+                    {session.running ? (
+                      <>
+                        <kbd>Enter</kbd> steers active run ·{" "}
+                        <kbd>Shift</kbd>+<kbd>Enter</kbd> newline
+                      </>
+                    ) : (
+                      <>
+                        <kbd>/</kbd> commands · <kbd>Shift</kbd>+<kbd>Enter</kbd> newline ·{" "}
+                        attach / mic · <kbd>F</kbd> core
+                      </>
+                    )}
                   </span>
                   <span className="composer-meta-right">
                     {session.lastContext && Number(session.lastContext.total_tokens || 0) > 0 ? (

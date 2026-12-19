@@ -92,6 +92,26 @@ class ConversationReducerTest {
     }
 
     @Test
+    fun steeringAndApprovalResolutionUpdateItems() {
+        val items = mutableListOf<GridItem>()
+        reduceGridEvent(items, GridEvent.ApprovalRequired("apr-1", "delete_file", "x", "dangerous"))
+        val pendingEffects = reduceGridEvent(items, GridEvent.SteerQueued("steer-1", "focus"))
+        assertEquals("Steering queued", pendingEffects.status)
+        val appliedEffects = reduceGridEvent(
+            items,
+            GridEvent.SteerApplied(listOf("focus")),
+        )
+        assertEquals("Running with steering", appliedEffects.status)
+        val resolvedEffects = reduceGridEvent(
+            items,
+            GridEvent.ApprovalResolved("apr-1", "approve"),
+        )
+        assertEquals("Running", resolvedEffects.status)
+        assertTrue(items.filterIsInstance<GridItem.Approval>().single().resolved)
+        assertTrue(items.filterIsInstance<GridItem.Note>().any { it.text.contains("focus") })
+    }
+
+    @Test
     fun errorFinishesActivityAndAddsError() {
         val items = mutableListOf<GridItem>()
         reduceGridEvent(items, GridEvent.ToolStarted("call-1", "get_cwd"))
