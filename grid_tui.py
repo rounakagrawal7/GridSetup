@@ -75,87 +75,11 @@ M_BLUE = "#58A6FF"
 M_PURPLE = "#BC8CFF"
 M_CYAN = "#39C5CF"
 
-_PROVIDER_FALLBACK = [    {
-        "id": "ollama",
-        "name": "Ollama",
-        "description": "Local models on this machine",
-        "default_url": "http://localhost:11434",
-        "needs_key": False,
-    },
-    {
-        "id": "lm_studio",
-        "name": "LM Studio",
-        "description": "Local OpenAI-compatible server",
-        "default_url": "http://localhost:1234/v1",
-        "needs_key": False,
-    },
-    {
-        "id": "magnitude",
-        "name": "Magnitude",
-        "description": "Optional local server (run `magnitude serve`)",
-        "default_url": "http://127.0.0.1:10100/inference/v1",
-        "needs_key": False,
-        "key_optional": True,
-    },
-    {
-        "id": "openrouter",
-        "name": "OpenRouter",
-        "description": "Cloud models via openrouter.ai",
-        "default_url": "https://openrouter.ai/api/v1",
-        "needs_key": True,
-    },
-    {
-        "id": "openai",
-        "name": "OpenAI",
-        "description": "OpenAI or OpenAI-compatible API",
-        "default_url": "https://api.openai.com/v1",
-        "needs_key": True,
-    },
-    {
-        "id": "gemini",
-        "name": "Gemini",
-        "description": "Google Gemini via OpenAI-compatible API",
-        "default_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "needs_key": True,
-    },
-    {
-        "id": "groq",
-        "name": "Groq",
-        "description": "Fast cloud inference via Groq",
-        "default_url": "https://api.groq.com/openai/v1",
-        "needs_key": True,
-    },
-    {
-        "id": "deepseek",
-        "name": "DeepSeek",
-        "description": "DeepSeek cloud models",
-        "default_url": "https://api.deepseek.com/v1",
-        "needs_key": True,
-    },
-    {
-        "id": "xai",
-        "name": "xAI",
-        "description": "Grok models via xAI",
-        "default_url": "https://api.x.ai/v1",
-        "needs_key": True,
-    },
-    {
-        "id": "mistral",
-        "name": "Mistral",
-        "description": "Mistral cloud models",
-        "default_url": "https://api.mistral.ai/v1",
-        "needs_key": True,
-    },
-]
+from grid_core.provider_presets import PROVIDERS as _PROVIDER_FALLBACK
 
 
 def provider_definitions() -> list[dict]:
-    try:
-        from grid_api import PROVIDERS
-
-        return [dict(row) for row in PROVIDERS]
-    except Exception:
-        return [dict(row) for row in _PROVIDER_FALLBACK]
+    return [dict(row) for row in _PROVIDER_FALLBACK]
 
 
 TUI_COMMANDS = {
