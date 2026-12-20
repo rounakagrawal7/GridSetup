@@ -441,28 +441,36 @@ export function ChatStream({
         icon: <Monitor size={18} />,
         tag: "System",
         title: "Status briefing",
-        prompt: "Give me a status briefing on this machine",
+        hint: "Summarize this machine's status",
+        prompt:
+          "Use the system_info tool to give me a brief status summary of this machine.",
         tone: "green",
       },
       {
         icon: <Globe size={18} />,
         tag: "Browser",
-        title: "Open a page",
-        prompt: "Use the browser to open a local page",
+        title: "Inspect local web app",
+        hint: "Open http://127.0.0.1:8771/",
+        prompt:
+          "Use the browser tool to open http://127.0.0.1:8771/ and describe what is on the page.",
         tone: "cyan",
       },
       {
         icon: <Search size={18} />,
         tag: "Research",
         title: "Search and summarize",
-        prompt: "Search the web and summarize the sources",
+        hint: "Search the web and cite sources",
+        prompt:
+          "Use web_search to find recent news about local AI agents and summarize the sources.",
         tone: "violet",
       },
       {
         icon: <Volume2 size={18} />,
         tag: "Voice",
         title: "Test audio output",
-        prompt: "Speak a short audio test",
+        hint: "Speak a short test phrase",
+        prompt:
+          "Use the voice tool with input: speak GRID audio test complete.",
         tone: "amber",
       },
     ];
@@ -491,7 +499,7 @@ export function ChatStream({
                 <span className="mission-copy">
                   <span className="mission-tag">{mission.tag}</span>
                   <strong>{mission.title}</strong>
-                  <small>{mission.prompt}</small>
+                  <small>{mission.hint}</small>
                 </span>
                 <ChevronRight size={15} className="mission-arrow" />
               </button>
