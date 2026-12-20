@@ -433,9 +433,16 @@
     "prompt_text_tokens": 1261,
     "skill_tokens": 0,
     "tokenizer": {
+      "base_chars_per_token": 4.0,
       "calibrated": false,
+      "calibration_multiplier": 1.0,
+      "calibration_observations": 0,
+      "calibration_source": "",
       "chars_per_token": 4.0,
       "default_ratio": 4.0,
+      "encoding": "",
+      "mode": "ratio",
+      "mode_requested": "ratio",
       "model": "snapshot-model",
       "provider": "ollama",
       "source": "default"
@@ -571,9 +578,16 @@
     "prompt_text_tokens": 1796,
     "skill_tokens": 0,
     "tokenizer": {
+      "base_chars_per_token": 4.0,
       "calibrated": false,
+      "calibration_multiplier": 1.0,
+      "calibration_observations": 0,
+      "calibration_source": "",
       "chars_per_token": 4.0,
       "default_ratio": 4.0,
+      "encoding": "",
+      "mode": "ratio",
+      "mode_requested": "ratio",
       "model": "snapshot-model",
       "provider": "ollama",
       "source": "default"

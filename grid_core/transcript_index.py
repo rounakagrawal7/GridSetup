@@ -55,8 +55,15 @@ class TranscriptIndex:
                     "CREATE TABLE IF NOT EXISTS transcript_sessions ("
                     "session_id TEXT PRIMARY KEY, source TEXT, "
                     "updated_at REAL, turns INTEGER DEFAULT 0, "
-                    "summary TEXT DEFAULT '')"
+                    "summary TEXT DEFAULT '', project TEXT DEFAULT '')"
                 )
+                try:
+                    conn.execute(
+                        "ALTER TABLE transcript_sessions "
+                        "ADD COLUMN project TEXT DEFAULT ''"
+                    )
+                except sqlite3.Error:
+                    pass
                 conn.execute(
                     "CREATE VIRTUAL TABLE IF NOT EXISTS transcript_turns USING fts5("
                     "session_id UNINDEXED, turn_no UNINDEXED, role UNINDEXED, body)"
@@ -66,8 +73,13 @@ class TranscriptIndex:
             self._fts = False
 
     def _touch_session(
-        self, conn: sqlite3.Connection, session_id: str, source: str
+        self,
+        conn: sqlite3.Connection,
+        session_id: str,
+        source: str,
+        project: str = "",
     ) -> None:
+        project = str(project or "").strip()[:80]
         row = conn.execute(
             "SELECT turns FROM transcript_sessions WHERE session_id = ?",
             (session_id,),
@@ -75,16 +87,23 @@ class TranscriptIndex:
         if row is None:
             conn.execute(
                 "INSERT INTO transcript_sessions "
-                "(session_id, source, updated_at, turns, summary) "
-                "VALUES (?, ?, ?, 0, '')",
-                (session_id, source, time.time()),
+                "(session_id, source, updated_at, turns, summary, project) "
+                "VALUES (?, ?, ?, 0, '', ?)",
+                (session_id, source, time.time(), project),
             )
         else:
-            conn.execute(
-                "UPDATE transcript_sessions SET source = ?, updated_at = ? "
-                "WHERE session_id = ?",
-                (source, time.time(), session_id),
-            )
+            if project:
+                conn.execute(
+                    "UPDATE transcript_sessions SET source = ?, updated_at = ?, "
+                    "project = ? WHERE session_id = ?",
+                    (source, time.time(), project, session_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE transcript_sessions SET source = ?, updated_at = ? "
+                    "WHERE session_id = ?",
+                    (source, time.time(), session_id),
+                )
 
     def _refresh_turn_count(self, conn: sqlite3.Connection, session_id: str) -> int:
         row = conn.execute(
@@ -107,6 +126,7 @@ class TranscriptIndex:
         turns: Iterable[Any],
         source: str = "chat",
         replace: bool = True,
+        project: str = "",
     ) -> int:
         """Index an ordered list of turns for one session.
 
@@ -131,7 +151,7 @@ class TranscriptIndex:
             return 0
         try:
             with closing(self._connect()) as conn, conn:
-                self._touch_session(conn, session_id, source)
+                self._touch_session(conn, session_id, source, project=project)
                 if replace:
                     conn.execute(
                         "DELETE FROM transcript_turns "
@@ -166,9 +186,16 @@ class TranscriptIndex:
         history: Iterable[Dict[str, Any]],
         session_id: str = "local",
         source: str = "terminal",
+        project: str = "",
     ) -> int:
         """Replace a session with the given message history (e.g. memory.md)."""
-        return self.index_turns(session_id, history or [], source=source, replace=True)
+        return self.index_turns(
+            session_id,
+            history or [],
+            source=source,
+            replace=True,
+            project=project,
+        )
 
     def append_pair(
         self,
@@ -176,6 +203,7 @@ class TranscriptIndex:
         user_text: str,
         assistant_text: str,
         source: str = "chat",
+        project: str = "",
     ) -> int:
         """Append one user/assistant exchange to a session without rewriting it."""
         return self.index_turns(
@@ -183,9 +211,16 @@ class TranscriptIndex:
             [("user", user_text), ("assistant", assistant_text)],
             source=source,
             replace=False,
+            project=project,
         )
 
-    def store_summary(self, session_id: str, summary: str, source: str = "summary") -> bool:
+    def store_summary(
+        self,
+        session_id: str,
+        summary: str,
+        source: str = "summary",
+        project: str = "",
+    ) -> bool:
         """Store an LLM summary row for a session (replacing any previous one)."""
         session_id = str(session_id or "local").strip()[:80] or "local"
         text = _clean_turn_text(summary, 6000)
@@ -193,7 +228,7 @@ class TranscriptIndex:
             return False
         try:
             with closing(self._connect()) as conn, conn:
-                self._touch_session(conn, session_id, source)
+                self._touch_session(conn, session_id, source, project=project)
                 conn.execute(
                     "DELETE FROM transcript_turns "
                     "WHERE session_id = ? AND role = 'summary'",
@@ -214,10 +249,13 @@ class TranscriptIndex:
             return False
 
     # -- reading ---------------------------------------------------------
-    def search(self, query: str, limit: int = 5) -> List[Dict[str, Any]]:
+    def search(
+        self, query: str, limit: int = 5, *, project: str = ""
+    ) -> List[Dict[str, Any]]:
         query = str(query or "").strip()
         if not query or not self._fts:
             return []
+        project = str(project or "").strip()[:80]
         fts = _fts_query(query)
         if not fts:
             return []
@@ -229,7 +267,7 @@ class TranscriptIndex:
                     "bm25(transcript_turns) "
                     "FROM transcript_turns WHERE transcript_turns MATCH ? "
                     "ORDER BY bm25(transcript_turns) LIMIT ?",
-                    (fts, max(limit * 4, 12)),
+                    (fts, max(limit * 6, 24)),
                 ).fetchall()
         except sqlite3.Error:
             rows = []
@@ -247,13 +285,33 @@ class TranscriptIndex:
                         "SELECT session_id, turn_no, role, "
                         "substr(body, 1, 280), 0.0 FROM transcript_turns "
                         f"WHERE {where} LIMIT ?",
-                        [f"%{term}%" for term in terms] + [max(limit * 2, 6)],
+                        [f"%{term}%" for term in terms] + [max(limit * 4, 12)],
                     ).fetchall()
             except sqlite3.Error:
                 rows = []
+        session_projects: Dict[str, str] = {}
+        if project and rows:
+            session_ids = sorted({str(row[0] or "local") for row in rows})
+            placeholders = ",".join("?" for _ in session_ids)
+            try:
+                with closing(self._connect()) as conn:
+                    session_projects = {
+                        str(session_id): str(session_project or "")
+                        for session_id, session_project in conn.execute(
+                            "SELECT session_id, project FROM transcript_sessions "
+                            f"WHERE session_id IN ({placeholders})",
+                            session_ids,
+                        ).fetchall()
+                    }
+            except sqlite3.Error:
+                session_projects = {}
         results: List[Dict[str, Any]] = []
         seen_bodies = set()
         for session_id, turn_no, role, snippet, rank in rows:
+            sid = str(session_id or "local")
+            session_project = session_projects.get(sid, "")
+            if project and session_project and session_project != project:
+                continue
             key = re.sub(r"\s+", " ", str(snippet or "")).strip().lower()
             if not key or key in seen_bodies:
                 continue
@@ -263,7 +321,7 @@ class TranscriptIndex:
             except (TypeError, ValueError):
                 turn_value = -1
             results.append({
-                "session_id": str(session_id or "local"),
+                "session_id": sid,
                 "turn_no": turn_value,
                 "role": str(role or "turn"),
                 "snippet": str(snippet or ""),
@@ -305,26 +363,37 @@ class TranscriptIndex:
             )
         return ("", "")
 
-    def sessions(self, limit: int = 20) -> List[Dict[str, Any]]:
+    def sessions(self, limit: int = 20, *, project: str = "") -> List[Dict[str, Any]]:
         if not self._fts:
             return []
+        project = str(project or "").strip()[:80]
         try:
             with closing(self._connect()) as conn:
-                rows = conn.execute(
-                    "SELECT session_id, source, updated_at, turns, summary "
-                    "FROM transcript_sessions ORDER BY updated_at DESC LIMIT ?",
-                    (int(limit),),
-                ).fetchall()
+                if project:
+                    rows = conn.execute(
+                        "SELECT session_id, source, updated_at, turns, summary, project "
+                        "FROM transcript_sessions "
+                        "WHERE project = '' OR project = ? "
+                        "ORDER BY updated_at DESC LIMIT ?",
+                        (project, int(limit)),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT session_id, source, updated_at, turns, summary, project "
+                        "FROM transcript_sessions ORDER BY updated_at DESC LIMIT ?",
+                        (int(limit),),
+                    ).fetchall()
         except sqlite3.Error:
             return []
         out = []
-        for session_id, source, updated_at, turns, summary in rows:
+        for session_id, source, updated_at, turns, summary, item_project in rows:
             out.append({
                 "session_id": str(session_id),
                 "source": str(source or ""),
                 "updated_at": float(updated_at or 0.0),
                 "turns": int(turns or 0),
                 "summary": str(summary or ""),
+                "project": str(item_project or ""),
             })
         return out
 

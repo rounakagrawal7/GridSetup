@@ -172,12 +172,22 @@ limit it compacts at 24k estimated tokens and keeps about 6k. Override with
     "long_ttl_seconds": 3600,
     "retention_short": "in_memory",
     "retention_long": "24h",
-    "key": ""
+    "key": "",
+    "strategy": "openai",
+    "providers_strategy": {},
+    "anthropic_breakpoints": false,
+    "min_prefix_tokens": 0
   },
   "tokenizer": {
     "chars_per_token": 4.0,
     "provider_overrides": {},
-    "model_overrides": {}
+    "model_overrides": {},
+    "mode": "ratio",
+    "encoding": "cl100k_base",
+    "calibrate_from_usage": false,
+    "calibration_file": "refs/tokenizer_calibration.json",
+    "min_observations": 3,
+    "max_adjustment": 0.5
   }
 }
 ```
@@ -203,11 +213,23 @@ limit it compacts at 24k estimated tokens and keeps about 6k. Override with
   `prompt_tokens_details.cached_tokens` (or `prompt_cache_hit_tokens`) without
   changing the existing `last_usage` shape. Prompt stats show whether the hint
   applies, its provider, TTL and retention.
+- **Cache strategies:** `strategy` defaults to `"openai"` (hints as above);
+  set `providers_strategy` (or `strategy: "cache_control"`, or
+  `anthropic_breakpoints: true` for OpenRouter) to use Anthropic-style
+  `cache_control` blocks marked on the stable system block and latest user
+  message. `min_prefix_tokens` skips caching when the system prefix is shorter
+  than the threshold, and `cache_control` requests are only rewritten when the
+  provider strategy is explicitly selected.
 - **Tokenizer calibration:** `prompt.tokenizer.chars_per_token` (4.0 default,
   clamped 1.5–8.0) plus optional `provider_overrides` / `model_overrides`
   calibrate every prompt/context/compaction token estimate; exact model matches
   win, then longest substring, then provider, then default. Default behavior at
-  4.0 is unchanged and `/prompt` shows the active ratio/source.
+  4.0 is unchanged and `/prompt` shows the active ratio/source. Set
+  `mode: "tiktoken"` to use the optional local `tiktoken` package (never
+  auto-installed/downloaded; falls back to ratio mode with a reason) and
+  `calibrate_from_usage: true` to adjust estimates from observed provider usage
+  counts, persisted to `calibration_file` and clamped by `max_adjustment` after
+  `min_observations` samples.
 - **Prompt snapshots:** `tests/fixtures/prompt_snapshot.json` commits the
   deterministic text + native prompt surface, active/core tool names, native
   specs and budget stats for the 92-tool registry.

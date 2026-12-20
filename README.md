@@ -30,7 +30,7 @@
 
 > **New to GRID?** The **[GRID Tools Test Guide](GRID_Tools_Test_Guide.docx)** is the full manual with tool descriptions, command reference and examples.
 
-> **Latest - Dec 19, 2026:** memory depth pass and Web/Desktop polish - every host chat turn (Desktop, Web, Android, host-connected TUI, gateway) now feeds `memory.md`, transcript indexing and the every-5-turn distillation; new transcript FTS5 search with LLM session summaries; a confidence-scored **user model**; reviewable **memory nudges** + duplicate consolidation; and a live **CONTEXT** meter in chat with **User model** and **Nudges** tabs in the Memory workspace. See [CHANGELOG.md](CHANGELOG.md). **Compact prompt upgrade:** the always-on prompt is now ~1.9k estimated tokens (about 2.6k with native core-tool schemas) instead of ~10k, with deferred tool discovery, native tool calling, progressive skills, tool-result offload, auto-compaction and `/compact` / `/prompt` diagnostics - all 92 tools remain available; see [docs/PROMPT_AND_TOOLS.md](docs/PROMPT_AND_TOOLS.md). Also bundled: offline local video editing (`video`), recent social/web research (`last30days`), CLI-Anything app harnesses (`cli_harness`), and curated Claude-BugHunter + Superpowers Agent Skills — see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md). **Resilience & ops pass:** WhatsApp/Signal/Teams/Matrix channels + local voice-note transcription, retrying announced schedules, per-role/background/steerable/resumable subagents, named SSH/Docker machines (`machines`), auto-drafted DNA proposals + license-vetted `catalog`, skill usage (`/jobs usage|suggest`) and `ops` audit/storage/diagnostics — see [docs/RESILIENCE_AND_OPS.md](docs/RESILIENCE_AND_OPS.md).
+> **Latest - Dec 21, 2026:** memory depth pass and Web/Desktop polish - every host chat turn (Desktop, Web, Android, host-connected TUI, gateway) now feeds `memory.md`, transcript indexing and the every-5-turn distillation; new transcript FTS5 search with LLM session summaries; a confidence-scored **user model**; reviewable **memory nudges** + duplicate consolidation; and a live **CONTEXT** meter in chat with **User model** and **Nudges** tabs in the Memory workspace. **Memory & context depth:** project-scoped hybrid recall and transcript sessions, conflict/update supersession and recency-ranked recall, profile fact replacement, opt-in background summaries with deterministic fallback, optional `tiktoken` mode, observed-usage tokenizer calibration, and per-provider prompt-cache strategies/breakpoints (OpenAI hints vs Anthropic/OpenRouter `cache_control`) - verified by the committed offline `evals/memory_eval.py` harness (10/10). See [CHANGELOG.md](CHANGELOG.md). **Compact prompt upgrade:** the always-on prompt is now ~1.9k estimated tokens (about 2.6k with native core-tool schemas) instead of ~10k, with deferred tool discovery, native tool calling, progressive skills, tool-result offload, auto-compaction and `/compact` / `/prompt` diagnostics - all 92 tools remain available; see [docs/PROMPT_AND_TOOLS.md](docs/PROMPT_AND_TOOLS.md). Also bundled: offline local video editing (`video`), recent social/web research (`last30days`), CLI-Anything app harnesses (`cli_harness`), and curated Claude-BugHunter + Superpowers Agent Skills - see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md). **Resilience & ops pass:** WhatsApp/Signal/Teams/Matrix channels + local voice-note transcription, retrying announced schedules, per-role/background/steerable/resumable subagents, named SSH/Docker machines (`machines`), auto-drafted DNA proposals + license-vetted `catalog`, skill usage (`/jobs usage|suggest`) and `ops` audit/storage/diagnostics - see [docs/RESILIENCE_AND_OPS.md](docs/RESILIENCE_AND_OPS.md).
 
 ---
 
@@ -580,7 +580,9 @@ Memory works across sessions with zero new dependencies: DuckDB for structured m
 | **Refs** | Full verbatim tool outputs (offloaded) | `refs/<id>.md` + SQLite FTS5 index |
 | **Nudges** | Candidate durable facts from recent user turns awaiting accept/dismiss | `refs/memory_nudges.json` |
 
-- **Profile first:** `grid_persona.md` is injected as the `USER PROFILE` block on every turn.
+- **Profile first:** `grid_persona.md` is injected as the `USER PROFILE` block on every turn; a newer conflicting preference replaces the old one in place (explicitly forgotten facts stay tombstoned).
+- **Project scoping & quality ranking:** memory atoms and transcript sessions can be tagged with a project (config `memory.project`, a `[project:name]` tag, or the active project). Recall filters to the active project, supersedes older conflicting atoms in the same project, and ranks matches by hybrid score plus recency decay and importance (`memory.quality`).
+- **Background summaries:** set `memory.summaries.enabled` to refresh per-session summaries in a background worker every N turns (`every_turns`, default 8), with a deterministic extractive fallback if the model is unavailable; summary state persists in `refs/summary_state.json`.
 - **Automatic distillation:** every 5 turns GRID runs a local LLM pass over recent history to extract atoms, task scenarios and durable user facts (system specs, IPs and tool output are excluded from the profile). Turns from every client are recorded: classic CLI, local TUI, host API chat (`/api/v1/agent`, used by Desktop/Web/Android/host-connected TUI) and gateway messages all append to memory and advance the distillation counter.
 - **`REMEMBER:` lines:** when the model spots a durable fact about you it can append `REMEMBER: <fact>`; the harness stores it and hides the line.
 - **Relevant context only:** each turn injects the profile, the inferred user model, recalled memories relevant to the current request, matching past-session turns, pending nudges and recent history instead of a blind history dump.
@@ -611,6 +613,21 @@ The profile refuses credentials, API keys, passwords and secrets. Configuration 
 
 ```json
 "memory": {
+  "project": "",
+  "quality": {
+    "half_life_days": 90,
+    "recency_weight": 0.22,
+    "importance_weight": 0.18,
+    "conflict_threshold": 0.34,
+    "project_filter": true
+  },
+  "summaries": {
+    "enabled": false,
+    "every_turns": 8,
+    "background": true,
+    "max_wait_seconds": 15,
+    "state_file": "refs/summary_state.json"
+  },
   "semantic": {
     "enabled": true,
     "provider": "auto",

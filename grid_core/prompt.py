@@ -545,6 +545,19 @@ def get_prompt_settings(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
             1,
             int(cache_raw.get("long_ttl_seconds", 3600) or 3600),
         ),
+        "strategy": str(cache_raw.get("strategy") or "openai").strip().lower()
+        or "openai",
+        "providers_strategy": {
+            str(key).strip().lower(): str(value).strip().lower()
+            for key, value in (cache_raw.get("providers_strategy") or {}).items()
+            if str(key).strip() and str(value).strip()
+        }
+        if isinstance(cache_raw.get("providers_strategy"), dict)
+        else {},
+        "anthropic_breakpoints": bool(cache_raw.get("anthropic_breakpoints", False)),
+        "min_prefix_tokens": max(
+            0, int(cache_raw.get("min_prefix_tokens", 0) or 0)
+        ),
     }
     parallel_read = raw.get("parallel_read_tools", True)
     if isinstance(parallel_read, str):
@@ -640,27 +653,119 @@ def prompt_cache_plan(
     apply = bool(enabled and provider in providers)
     ttl = int(cache.get("ttl_seconds") or 0)
     long_ttl = int(cache.get("long_ttl_seconds") or 3600)
+    strategy_map = (
+        cache.get("providers_strategy")
+        if isinstance(cache.get("providers_strategy"), dict)
+        else {}
+    )
+    strategy = str(
+        strategy_map.get(provider)
+        or cache.get("strategy")
+        or "openai"
+    ).strip().lower()
+    if (
+        strategy == "openai"
+        and cache.get("anthropic_breakpoints")
+        and provider == "openrouter"
+        and provider not in strategy_map
+    ):
+        strategy = "cache_control"
+    if strategy in ("", "none", "off", "disabled"):
+        strategy = "none"
+        apply = False
+    try:
+        min_prefix = max(0, int(cache.get("min_prefix_tokens") or 0))
+    except (TypeError, ValueError):
+        min_prefix = 0
+    if apply and min_prefix > 0 and system_text:
+        try:
+            if estimate_tokens(system_text) < min_prefix:
+                apply = False
+        except Exception:
+            pass
     key = str(cache.get("key") or "").strip()
     if apply and not key:
         digest = hashlib.sha256(
             f"{provider}\n{model}\n{system_text}".encode("utf-8", "replace")
         ).hexdigest()[:24]
         key = f"grid-{digest}"
+    retention = (
+        str(cache.get("retention_long") or "24h")
+        if ttl >= long_ttl
+        else str(cache.get("retention_short") or "in_memory")
+    )
     return {
         "enabled": enabled,
         "apply": apply,
         "provider": provider,
         "providers": providers,
+        "strategy": strategy,
         "key": key if apply else "",
         "ttl_seconds": ttl,
-        "retention": (
-            str(cache.get("retention_long") or "24h")
-            if ttl >= long_ttl
-            else str(cache.get("retention_short") or "in_memory")
-        ),
+        "retention": retention,
+        "breakpoint_ttl": "1h" if ttl >= long_ttl else "5m",
+        "min_prefix_tokens": min_prefix,
         "field": str(cache.get("field") or "prompt_cache_key"),
         "retention_field": str(cache.get("retention_field") or "prompt_cache_retention"),
     }
+
+
+def apply_prompt_cache_markers(
+    messages: Sequence[Dict[str, Any]], plan: Optional[Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """Copy messages and add Anthropic/OpenRouter-style cache_control blocks.
+
+    Only used when the plan explicitly selects the ``cache_control`` strategy;
+    default OpenAI-compatible requests are never rewritten.
+    """
+    copied = [dict(message) if isinstance(message, dict) else message for message in (messages or [])]
+    plan = plan if isinstance(plan, dict) else {}
+    if (
+        not plan.get("apply")
+        or str(plan.get("strategy") or "").lower() != "cache_control"
+    ):
+        return copied
+    ttl = str(plan.get("breakpoint_ttl") or "5m")
+    control = {"type": "ephemeral", "ttl": ttl}
+
+    def mark(message: Any) -> Any:
+        if not isinstance(message, dict):
+            return message
+        content = message.get("content")
+        if content is None:
+            return message
+        item = dict(message)
+        if isinstance(content, str):
+            item["content"] = [
+                {"type": "text", "text": content, "cache_control": dict(control)}
+            ]
+            return item
+        if isinstance(content, list):
+            blocks = [
+                dict(block) if isinstance(block, dict) else {"type": "text", "text": str(block)}
+                for block in content
+            ]
+            for block in reversed(blocks):
+                if block.get("type") == "text":
+                    block.setdefault("cache_control", dict(control))
+                    break
+            item["content"] = blocks
+            return item
+        return message
+
+    marked_system = False
+    for index, message in enumerate(copied):
+        if isinstance(message, dict) and message.get("role") == "system" and not marked_system:
+            copied[index] = mark(message)
+            marked_system = True
+            break
+    for index in range(len(copied) - 1, -1, -1):
+        message = copied[index]
+        if isinstance(message, dict) and message.get("role") == "user":
+            if not (index == 0 and marked_system):
+                copied[index] = mark(message)
+            break
+    return copied
 
 
 # ── Compact prompt builders ───────────────────────────────────────────────────

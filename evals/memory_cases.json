@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "profile": {
+    "facts": [
+      "Prefers concise answers with tables",
+      "Building GRID agent in Python",
+      "Lives in Kathmandu"
+    ],
+    "update_old": "Prefers dark mode in the editor",
+    "update_new": "Actually I prefer light mode now instead",
+    "update_query": "What theme do I prefer in the editor?",
+    "secret": "My API key is sk-test-secret-1234567890"
+  },
+  "atoms": {
+    "project_alpha": {
+      "fact": "Alpha deploy target uses port 8080",
+      "keywords": "alpha deploy target port 8080"
+    },
+    "project_beta": {
+      "fact": "Beta deploy target uses port 9090",
+      "keywords": "beta deploy target port 9090"
+    },
+    "conflict_old": "Deploy target for project alpha is the staging server",
+    "conflict_new": "Actually the deploy target for project alpha is the production server now",
+    "conflict_query": "Where is project alpha deploy target"
+  },
+  "decay": {
+    "recent": "Release channel currently uses beta builds",
+    "old": "Release channel previously used stable builds",
+    "query": "Which release channel is active?",
+    "old_age_days": 120
+  },
+  "transcript": {
+    "project": "alpha",
+    "other_project": "beta",
+    "turns": 36,
+    "fact": "Nightjar satellite launch window opens on March 14",
+    "query": "Nightjar satellite launch window"
+  },
+  "compaction": {
+    "goal": "Ship the memory evaluation harness",
+    "decision": "We decided to use deterministic checkpoints first",
+    "todo": "TODO: add long-history regression tests",
+    "file": "grid_core/memory_search.py",
+    "noise_repeat": 18
+  },
+  "thresholds": {
+    "min_pass_rate": 1.0
+  }
+}

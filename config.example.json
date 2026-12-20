@@ -22,12 +22,22 @@
       "long_ttl_seconds": 3600,
       "retention_short": "in_memory",
       "retention_long": "24h",
-      "key": ""
+      "key": "",
+      "strategy": "openai",
+      "providers_strategy": {},
+      "anthropic_breakpoints": false,
+      "min_prefix_tokens": 0
     },
     "tokenizer": {
       "chars_per_token": 4.0,
       "provider_overrides": {},
-      "model_overrides": {}
+      "model_overrides": {},
+      "mode": "ratio",
+      "encoding": "cl100k_base",
+      "calibrate_from_usage": false,
+      "calibration_file": "refs/tokenizer_calibration.json",
+      "min_observations": 3,
+      "max_adjustment": 0.5
     }
   },
   "dna": {
@@ -205,6 +215,21 @@
     "from_addr": ""
   },
   "memory": {
+    "project": "",
+    "quality": {
+      "half_life_days": 90,
+      "recency_weight": 0.22,
+      "importance_weight": 0.18,
+      "conflict_threshold": 0.34,
+      "project_filter": true
+    },
+    "summaries": {
+      "enabled": false,
+      "every_turns": 8,
+      "background": true,
+      "max_wait_seconds": 15,
+      "state_file": "refs/summary_state.json"
+    },
     "semantic": {
       "enabled": true,
       "provider": "auto",

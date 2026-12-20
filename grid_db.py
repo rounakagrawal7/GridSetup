@@ -5,6 +5,7 @@ import threading
 import time
 import uuid
 from datetime import datetime, timezone
+from typing import Any, Dict
 
 import duckdb
 
@@ -184,6 +185,20 @@ class GridDB:
                 vector_json VARCHAR,
                 content_hash VARCHAR,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS memory_meta (
+                layer VARCHAR NOT NULL,
+                item_id VARCHAR NOT NULL,
+                project VARCHAR DEFAULT '',
+                importance DOUBLE DEFAULT 0.5,
+                created_ts DOUBLE DEFAULT 0,
+                last_accessed DOUBLE DEFAULT 0,
+                access_count INTEGER DEFAULT 0,
+                superseded_by VARCHAR DEFAULT '',
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (layer, item_id)
             )
         """)
         self.conn.execute("""
@@ -453,6 +468,161 @@ class GridDB:
             "updated_at": str(row[10] or ""),
         }
 
+    # -- memory metadata: project scope, importance, decay, supersession ----
+    def get_memory_meta(self, layer: str, item_id: str) -> dict:
+        try:
+            row = self.conn.execute(
+                "SELECT project, importance, created_ts, last_accessed, "
+                "access_count, superseded_by FROM memory_meta "
+                "WHERE layer = ? AND item_id = ?",
+                [str(layer), str(item_id)],
+            ).fetchone()
+        except Exception:
+            row = None
+        if not row:
+            return {
+                "project": "",
+                "importance": 0.5,
+                "created_ts": 0.0,
+                "last_accessed": 0.0,
+                "access_count": 0,
+                "superseded_by": "",
+            }
+        return {
+            "project": str(row[0] or ""),
+            "importance": float(row[1] if row[1] is not None else 0.5),
+            "created_ts": float(row[2] or 0.0),
+            "last_accessed": float(row[3] or 0.0),
+            "access_count": int(row[4] or 0),
+            "superseded_by": str(row[5] or ""),
+        }
+
+    def _memory_meta_map(self, layer: str) -> dict:
+        result = {}
+        try:
+            rows = self.conn.execute(
+                "SELECT item_id, project, importance, created_ts, last_accessed, "
+                "access_count, superseded_by FROM memory_meta WHERE layer = ?",
+                [str(layer)],
+            ).fetchall()
+        except Exception:
+            rows = []
+        for row in rows:
+            result[str(row[0])] = {
+                "project": str(row[1] or ""),
+                "importance": float(row[2] if row[2] is not None else 0.5),
+                "created_ts": float(row[3] or 0.0),
+                "last_accessed": float(row[4] or 0.0),
+                "access_count": int(row[5] or 0),
+                "superseded_by": str(row[6] or ""),
+            }
+        return result
+
+    def set_memory_meta(
+        self,
+        layer: str,
+        item_id: str,
+        *,
+        project: Any = None,
+        importance: Any = None,
+        created_ts: Any = None,
+        superseded_by: Any = None,
+    ) -> dict:
+        current = self.get_memory_meta(layer, item_id)
+        if project is not None:
+            current["project"] = str(project or "").strip()[:80]
+        if importance is not None:
+            try:
+                current["importance"] = max(0.0, min(1.0, float(importance)))
+            except (TypeError, ValueError):
+                pass
+        if created_ts is not None:
+            try:
+                current["created_ts"] = float(created_ts)
+            except (TypeError, ValueError):
+                pass
+        elif not current.get("created_ts"):
+            current["created_ts"] = time.time()
+        if superseded_by is not None:
+            current["superseded_by"] = str(superseded_by or "")
+        try:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO memory_meta "
+                "(layer, item_id, project, importance, created_ts, last_accessed, "
+                "access_count, superseded_by, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                [
+                    str(layer),
+                    str(item_id),
+                    str(current.get("project") or ""),
+                    float(current.get("importance", 0.5)),
+                    float(current.get("created_ts") or time.time()),
+                    float(current.get("last_accessed") or 0.0),
+                    int(current.get("access_count") or 0),
+                    str(current.get("superseded_by") or ""),
+                ],
+            )
+        except Exception:
+            pass
+        return current
+
+    def mark_memory_superseded(
+        self, layer: str, item_id: str, by_item_id: str = "", reason: str = "superseded"
+    ) -> bool:
+        if not item_id:
+            return False
+        self.set_memory_meta(layer, item_id, superseded_by=by_item_id or "superseded")
+        return True
+
+    def _supersede_conflicting_memory(
+        self,
+        layer: str,
+        new_id: str,
+        text: str,
+        *,
+        project: str = "",
+        threshold: float = 0.34,
+    ) -> int:
+        """Mark older same-project facts replaced by an explicit update."""
+        from grid_core.memory_quality import conflict_match, is_update_statement
+
+        if not is_update_statement(text):
+            return 0
+        marked = 0
+        meta_map = self._memory_meta_map(layer)
+        if layer == "atom":
+            try:
+                rows = self.conn.execute(
+                    "SELECT id, fact FROM memory_atoms ORDER BY id"
+                ).fetchall()
+            except Exception:
+                rows = []
+            candidates = [(str(row[0]), str(row[1])) for row in rows]
+        else:
+            try:
+                rows = self.conn.execute(
+                    "SELECT id, title, body FROM memory_scenarios ORDER BY id"
+                ).fetchall()
+            except Exception:
+                rows = []
+            candidates = [
+                (str(row[0]), f"{row[1]}: {row[2]}") for row in rows
+            ]
+        for item_id, old_text in candidates:
+            if item_id == str(new_id):
+                continue
+            meta = meta_map.get(item_id, {})
+            if meta.get("superseded_by"):
+                continue
+            if str(meta.get("project") or "") != str(project or ""):
+                continue
+            if conflict_match(
+                old_text, text, threshold=threshold, require_update_cue=False
+            ):
+                self.mark_memory_superseded(layer, item_id, str(new_id))
+                marked += 1
+        return marked
+
     def add_memory_atom(
         self,
         fact: str,
@@ -466,7 +636,14 @@ class GridDB:
         evidence_ref: str = "",
         origin: str = "",
         confidence: float = 1.0,
+        project: str = "",
+        importance: float = 0.5,
+        created_ts: float = None,
     ):
+        from grid_core.memory_quality import extract_project_tag
+
+        tagged_project, fact = extract_project_tag(fact)
+        project = str(project or tagged_project or "").strip()[:80]
         fact = str(fact or "").strip()
         if not fact or self._is_tombstoned("atom", fact):
             return None
@@ -484,6 +661,21 @@ class GridDB:
             source_message_id=source_message_id, evidence_ref=evidence_ref,
             origin=origin, confidence=confidence,
         )
+        self.set_memory_meta(
+            "atom",
+            item_id,
+            project=project,
+            importance=importance,
+            created_ts=created_ts,
+        )
+        try:
+            from grid_core.memory_quality import quality_settings
+            threshold = float(quality_settings({}).get("conflict_threshold", 0.34))
+            self._supersede_conflicting_memory(
+                "atom", item_id, fact, project=project, threshold=threshold
+            )
+        except Exception:
+            pass
         return item_id
 
     def add_memory_scenario(
@@ -498,6 +690,9 @@ class GridDB:
         evidence_ref: str = "",
         origin: str = "",
         confidence: float = 1.0,
+        project: str = "",
+        importance: float = 0.5,
+        created_ts: float = None,
     ):
         title = str(title or "").strip()
         body = str(body or "").strip()
@@ -517,6 +712,13 @@ class GridDB:
             session_id=session_id or self.session_id, turn_start=turn_start,
             turn_end=turn_end, source_message_id=source_message_id,
             evidence_ref=evidence_ref, origin=origin, confidence=confidence,
+        )
+        self.set_memory_meta(
+            "scenario",
+            item_id,
+            project=str(project or "").strip()[:80],
+            importance=importance,
+            created_ts=created_ts,
         )
         return item_id
 
@@ -605,15 +807,25 @@ class GridDB:
     def memory_items_for_embedding(self, limit: int = 500):
         rows = []
         try:
+            meta_maps = {
+                layer: self._memory_meta_map(layer)
+                for layer in ("atom", "scenario", "ref")
+            }
             for item_id, fact in self.conn.execute(
                 "SELECT id, fact FROM memory_atoms ORDER BY created_at DESC LIMIT ?", [int(limit)]
             ).fetchall():
+                meta = meta_maps["atom"].get(str(item_id), {})
+                if meta.get("superseded_by"):
+                    continue
                 if not self._is_tombstoned("atom", fact):
                     rows.append({"layer": "atom", "item_id": str(item_id), "text": fact,
                                  "content_hash": memory_content_hash("atom", fact)})
             for item_id, title, body in self.conn.execute(
                 "SELECT id, title, body FROM memory_scenarios ORDER BY created_at DESC LIMIT ?", [int(limit)]
             ).fetchall():
+                meta = meta_maps["scenario"].get(str(item_id), {})
+                if meta.get("superseded_by"):
+                    continue
                 combined = f"{title}: {body}"
                 if not self._is_tombstoned("scenario", combined):
                     rows.append({"layer": "scenario", "item_id": str(item_id), "text": combined,
@@ -629,43 +841,68 @@ class GridDB:
             pass
         return rows
 
-    def list_memory_items(self, limit: int = 200):
+    def list_memory_items(
+        self,
+        limit: int = 200,
+        *,
+        project: str = None,
+        include_superseded: bool = False,
+    ):
+        from grid_core.memory_quality import project_visible, resolve_project
+
         items = []
+        scope = resolve_project(None, project) if project is not None else ""
+        meta_maps = {
+            layer: self._memory_meta_map(layer)
+            for layer in ("atom", "scenario", "ref")
+        }
+
+        def visible(meta: dict) -> bool:
+            if not include_superseded and meta.get("superseded_by"):
+                return False
+            if project is not None and not project_visible(meta.get("project", ""), scope):
+                return False
+            return True
+
         try:
             for atom_id, session_id, fact, keywords, turn, created in self.conn.execute(
                 "SELECT id, session_id, fact, keywords, turn, created_at FROM memory_atoms ORDER BY created_at DESC LIMIT ?",
                 [int(limit)],
             ).fetchall():
+                meta = meta_maps["atom"].get(str(atom_id), {})
                 prov = self.get_memory_provenance("atom", str(atom_id))
-                if prov.get("status") == "forgotten":
+                if prov.get("status") == "forgotten" or not visible(meta):
                     continue
                 items.append({"layer": "atom", "item_id": str(atom_id), "text": fact,
                               "title": "", "keywords": keywords or "", "session_id": session_id or "",
-                              "turn": int(turn or 0), "created_at": str(created or ""), "provenance": prov})
+                              "turn": int(turn or 0), "created_at": str(created or ""),
+                              "provenance": prov, "meta": meta, "project": meta.get("project", "")})
             for scenario_id, session_id, title, body, turn_start, turn_end, created in self.conn.execute(
                 "SELECT id, session_id, title, body, turn_start, turn_end, created_at FROM memory_scenarios ORDER BY created_at DESC LIMIT ?",
                 [int(limit)],
             ).fetchall():
+                meta = meta_maps["scenario"].get(str(scenario_id), {})
                 prov = self.get_memory_provenance("scenario", str(scenario_id))
-                if prov.get("status") == "forgotten":
+                if prov.get("status") == "forgotten" or not visible(meta):
                     continue
                 items.append({"layer": "scenario", "item_id": str(scenario_id),
                               "text": f"{title}: {body}", "title": title or "", "body": body or "",
                               "session_id": session_id or "", "turn_start": int(turn_start or 0),
                               "turn_end": int(turn_end or 0), "created_at": str(created or ""),
-                              "provenance": prov})
+                              "provenance": prov, "meta": meta, "project": meta.get("project", "")})
             for ref_id, session_id, tool_name, target, preview, ref_path, created in self.conn.execute(
                 "SELECT id, session_id, tool_name, target, preview, ref_path, created_at FROM memory_refs ORDER BY created_at DESC LIMIT ?",
                 [int(limit)],
             ).fetchall():
+                meta = meta_maps["ref"].get(str(ref_id), {})
                 prov = self.get_memory_provenance("ref", str(ref_id))
-                if prov.get("status") == "forgotten":
+                if prov.get("status") == "forgotten" or not visible(meta):
                     continue
                 items.append({"layer": "ref", "item_id": str(ref_id), "text": preview or "",
                               "title": f"{tool_name}: {target}", "tool_name": tool_name or "",
                               "target": target or "", "ref_path": ref_path or "",
                               "session_id": session_id or "", "created_at": str(created or ""),
-                              "provenance": prov})
+                              "provenance": prov, "meta": meta, "project": meta.get("project", "")})
         except Exception:
             pass
         items.sort(key=lambda item: item.get("created_at") or "", reverse=True)
@@ -818,7 +1055,7 @@ class GridDB:
         return counts
 
     def clear_memory(self):
-        for tbl in ("memory_atoms", "memory_scenarios", "memory_refs", "memory_provenance", "memory_embeddings"):
+        for tbl in ("memory_atoms", "memory_scenarios", "memory_refs", "memory_provenance", "memory_embeddings", "memory_meta"):
             self.conn.execute(f"DELETE FROM {tbl}")
 
     def consolidate_memory(self) -> dict:
@@ -925,13 +1162,39 @@ class GridDB:
         return [{"layer": row[0] or "", "content_hash": row[1] or "", "preview": row[2] or "",
                  "reason": row[3] or "", "created_at": str(row[4] or "")} for row in rows]
 
-    def search_memory_rows(self, query: str, limit: int = 10):
+    def search_memory_rows(
+        self, query: str, limit: int = 10, *, project: str = None
+    ):
+        from grid_core.memory_quality import content_tokens, project_visible, resolve_project
+
         try:
-            tokens = [t for t in re.split(r"[^\w]+", str(query or "").lower()) if len(t) > 2]
+            tokens = content_tokens(query)
         except Exception:
             tokens = []
         if not tokens:
+            try:
+                tokens = [t for t in re.split(r"[^\w]+", str(query or "").lower()) if len(t) > 2]
+            except Exception:
+                tokens = []
+        if not tokens:
             return []
+        scope = resolve_project(None, project) if project is not None else ""
+        fetch_limit = min(240, max(int(limit) * 6, 24))
+        meta_maps = {
+            layer: self._memory_meta_map(layer)
+            for layer in ("atom", "scenario", "ref")
+        }
+
+        def allowed(layer: str, item_id: str) -> tuple:
+            meta = meta_maps[layer].get(str(item_id), {})
+            if meta.get("superseded_by"):
+                return False, meta
+            if project is not None and not project_visible(
+                meta.get("project", ""), scope
+            ):
+                return False, meta
+            return True, meta
+
         rows = []
         try:
             patterns = [f"%{token}%" for token in tokens]
@@ -941,59 +1204,82 @@ class GridDB:
                 atom_args.extend([pattern, pattern])
             for atom_id, fact in self.conn.execute(
                 f"SELECT id, fact FROM memory_atoms WHERE {atom_where} ORDER BY created_at DESC LIMIT ?",
-                atom_args + [int(limit)],
+                atom_args + [fetch_limit],
             ).fetchall():
                 if self._is_tombstoned("atom", fact):
+                    continue
+                ok, meta = allowed("atom", atom_id)
+                if not ok:
                     continue
                 prov = self.get_memory_provenance("atom", str(atom_id))
                 if prov.get("status") == "forgotten":
                     continue
                 hits = sum(1 for token in tokens if token in fact.lower())
+                phrase_bonus = 0.4 if " ".join(tokens) in fact.lower() else 0.0
                 rows.append({"layer": "atom", "item_id": str(atom_id), "text": fact,
-                             "title": "", "score": 1.0 + 0.15 * hits, "provenance": prov})
+                             "title": "", "score": 1.0 + 0.15 * hits + phrase_bonus,
+                             "provenance": prov, "meta": meta, "project": meta.get("project", "")})
             scen_where = " OR ".join("LOWER(title) LIKE ? OR LOWER(body) LIKE ?" for _ in tokens)
             scen_args = []
             for pattern in patterns:
                 scen_args.extend([pattern, pattern])
             for scenario_id, title, body in self.conn.execute(
                 f"SELECT id, title, body FROM memory_scenarios WHERE {scen_where} ORDER BY created_at DESC LIMIT ?",
-                scen_args + [int(limit)],
+                scen_args + [fetch_limit],
             ).fetchall():
                 combined = f"{title}: {body}"
                 if self._is_tombstoned("scenario", combined):
+                    continue
+                ok, meta = allowed("scenario", scenario_id)
+                if not ok:
                     continue
                 prov = self.get_memory_provenance("scenario", str(scenario_id))
                 if prov.get("status") == "forgotten":
                     continue
                 hits = sum(1 for token in tokens if token in combined.lower())
                 rows.append({"layer": "scenario", "item_id": str(scenario_id), "text": combined,
-                             "title": title or "", "score": 0.9 + 0.12 * hits, "provenance": prov})
+                             "title": title or "", "score": 0.9 + 0.12 * hits,
+                             "provenance": prov, "meta": meta, "project": meta.get("project", "")})
             ref_where = " OR ".join("LOWER(target) LIKE ? OR LOWER(preview) LIKE ?" for _ in tokens)
             ref_args = []
             for pattern in patterns:
                 ref_args.extend([pattern, pattern])
             for ref_id, tool_name, target, preview in self.conn.execute(
                 f"SELECT id, tool_name, target, preview FROM memory_refs WHERE {ref_where} ORDER BY created_at DESC LIMIT ?",
-                ref_args + [int(limit)],
+                ref_args + [fetch_limit],
             ).fetchall():
                 combined = f"{tool_name} {target} {preview}"
                 if self._is_tombstoned("ref", combined):
+                    continue
+                ok, meta = allowed("ref", ref_id)
+                if not ok:
                     continue
                 prov = self.get_memory_provenance("ref", str(ref_id))
                 if prov.get("status") == "forgotten":
                     continue
                 hits = sum(1 for token in tokens if token in combined.lower())
                 rows.append({"layer": "ref", "item_id": str(ref_id), "text": preview or combined,
-                             "title": f"{tool_name}: {target}", "score": 0.7 + 0.1 * hits, "provenance": prov})
+                             "title": f"{tool_name}: {target}", "score": 0.7 + 0.1 * hits,
+                             "provenance": prov, "meta": meta, "project": meta.get("project", "")})
         except Exception:
             return []
         rows.sort(key=lambda item: item.get("score", 0), reverse=True)
         return rows[: int(limit)]
 
-    def search_memory(self, query: str, limit: int = 5) -> str:
-        rows = self.search_memory_rows(query, limit)
+    def search_memory(
+        self,
+        query: str,
+        limit: int = 5,
+        *,
+        project: str = None,
+        config: Dict = None,
+    ) -> str:
+        from grid_core.memory_quality import rank_memory_rows
+
+        rows = self.search_memory_rows(query, limit, project=project)
         if not rows:
             return ""
+        rows = rank_memory_rows(rows, config, project=project)[: int(limit)]
         lines = []
         for row in rows:
             prov = row.get("provenance") or {}

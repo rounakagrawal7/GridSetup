@@ -53,11 +53,13 @@ from grid_telegram import TelegramBot, TelegramError
 from grid_tools import Tools, bind_runtime as _bind_tools_runtime
 from grid_permissions import PermissionPolicy, policy_from_config
 from grid_core.prompt import (
+    apply_prompt_cache_markers as _apply_prompt_cache_markers,
     build_compact_prompt as _build_compact_prompt,
     format_prompt_stats as _format_prompt_stats,
     get_prompt_settings as _get_prompt_settings,
     prompt_cache_plan as _prompt_cache_plan,
 )
+from grid_core.tokenizer import record_token_usage as _record_token_usage
 from grid_orchestrator import (
     GridOrchestrator,
     bind_runtime as _bind_orchestrator_runtime,
@@ -409,17 +411,32 @@ class LLMBackend:
         except Exception:
             return {"enabled": False, "apply": False}
 
+    def _prepare_openai_messages(
+        self, messages: List[Dict[str, Any]]
+    ) -> tuple:
+        plan = self._prompt_cache_plan(messages or [])
+        self.last_cache_plan = plan
+        if (
+            plan.get("apply")
+            and str(plan.get("strategy") or "").lower() == "cache_control"
+        ):
+            return _apply_prompt_cache_markers(messages or [], plan), plan
+        return messages, plan
+
     def _openai_request_extras(
-        self, messages: Optional[List[Dict[str, Any]]] = None
+        self,
+        messages: Optional[List[Dict[str, Any]]] = None,
+        plan: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         extra_body: Dict[str, Any] = {}
         if self.type == "magnitude" and self.reasoning_effort:
             # extra_body merges this at the JSON request top level and works
             # with older openai SDK releases that lack a reasoning_effort arg.
             extra_body["reasoning_effort"] = self.reasoning_effort
-        plan = self._prompt_cache_plan(messages or [])
+        plan = plan if isinstance(plan, dict) else self._prompt_cache_plan(messages or [])
         self.last_cache_plan = plan
-        if plan.get("apply") and plan.get("key"):
+        strategy = str(plan.get("strategy") or "openai").lower()
+        if plan.get("apply") and strategy == "openai" and plan.get("key"):
             extra_body[str(plan.get("field") or "prompt_cache_key")] = plan["key"]
             extra_body[
                 str(plan.get("retention_field") or "prompt_cache_retention")
@@ -427,6 +444,55 @@ class LLMBackend:
         if not extra_body:
             return {}
         return {"extra_body": extra_body}
+
+    def _observe_prompt_tokens(
+        self,
+        messages: List[Dict[str, Any]],
+        prompt_tokens: Any,
+        tools: Optional[List[Dict[str, Any]]] = None,
+    ) -> None:
+        try:
+            actual = int(prompt_tokens or 0)
+        except (TypeError, ValueError):
+            actual = 0
+        if actual <= 0:
+            return
+        try:
+            cfg = load_config() or {}
+            raw = (
+                (cfg.get("prompt") or {}).get("tokenizer")
+                if isinstance(cfg.get("prompt"), dict)
+                else {}
+            )
+            if not isinstance(raw, dict) or not bool(raw.get("calibrate_from_usage")):
+                return
+            pieces = []
+            for message in messages or []:
+                if not isinstance(message, dict):
+                    continue
+                content = message.get("content")
+                if isinstance(content, list):
+                    content = " ".join(
+                        str(block.get("text") or "")
+                        for block in content
+                        if isinstance(block, dict)
+                    )
+                pieces.append(str(content or ""))
+            if tools:
+                pieces.append(json.dumps(tools, ensure_ascii=False))
+            from grid_core.tokenizer import estimate_tokens as _estimate
+
+            estimated = _estimate("\n".join(pieces))
+            if estimated > 0:
+                _record_token_usage(
+                    self.type,
+                    self.model,
+                    estimated=estimated,
+                    actual=actual,
+                    config=cfg,
+                )
+        except Exception:
+            pass
 
     # ── Native tool calling (core tools only) ─────────────────────────
     #
@@ -578,7 +644,12 @@ class LLMBackend:
         self.last_compression = info
         return prepared
 
-    def _usage_from_openai(self, payload: Any) -> None:
+    def _usage_from_openai(
+        self,
+        payload: Any,
+        messages: Optional[List[Dict[str, Any]]] = None,
+        tools: Optional[List[Dict[str, Any]]] = None,
+    ) -> None:
         usage = self._field(payload, "usage", None)
         if usage is None:
             return
@@ -586,6 +657,8 @@ class LLMBackend:
         completion_tokens = self._field(usage, "completion_tokens", 0) or 0
         if prompt_tokens or completion_tokens:
             self._add_usage(int(prompt_tokens), int(completion_tokens))
+        if messages is not None and prompt_tokens:
+            self._observe_prompt_tokens(messages, prompt_tokens, tools=tools)
         try:
             details = self._field(usage, "prompt_tokens_details", None)
             cached = (
@@ -621,11 +694,12 @@ class LLMBackend:
         temperature: float,
         stream_cb: Optional[Callable[[str], None]],
     ) -> Dict[str, Any]:
+        request_messages, cache_plan = self._prepare_openai_messages(messages)
         kwargs: Dict[str, Any] = {
             "model": self.model,
-            "messages": messages,
+            "messages": request_messages,
             "temperature": temperature,
-            **self._openai_request_extras(messages),
+            **self._openai_request_extras(messages, plan=cache_plan),
         }
         if tools:
             kwargs["tools"] = tools
@@ -633,7 +707,7 @@ class LLMBackend:
         try:
             if stream_cb is None:
                 resp = self._client.chat.completions.create(**kwargs)
-                self._usage_from_openai(resp)
+                self._usage_from_openai(resp, messages, tools)
                 choices = self._field(resp, "choices", None) or []
                 if not choices:
                     return {"content": "", "tool_calls": [], "finish_reason": "", "error": ""}
@@ -654,7 +728,7 @@ class LLMBackend:
             for chunk in stream:
                 if Tools.cancel_token is not None and Tools.cancel_token.is_set():
                     break
-                self._usage_from_openai(chunk)
+                self._usage_from_openai(chunk, messages, tools)
                 choices = self._field(chunk, "choices", None) or []
                 if not choices:
                     continue
@@ -803,13 +877,15 @@ class LLMBackend:
         self.last_compression = compression_info
         try:
             if self.type in OPENAI_COMPATIBLE_BACKENDS:
+                request_messages, cache_plan = self._prepare_openai_messages(messages)
                 resp = self._client.chat.completions.create(
-                    model=self.model, messages=messages, temperature=temperature,
-                    **self._openai_request_extras(messages),
+                    model=self.model, messages=request_messages,
+                    temperature=temperature,
+                    **self._openai_request_extras(messages, plan=cache_plan),
                 )
                 usage = getattr(resp, "usage", None)
                 if usage is not None:
-                    self._usage_from_openai(resp)
+                    self._usage_from_openai(resp, messages)
                 return resp.choices[0].message.content or ""
             resp = self._client.chat(
                 model=self.model, messages=messages,
@@ -820,6 +896,7 @@ class LLMBackend:
                 resp.get("prompt_eval_count", 0),
                 resp.get("eval_count", 0),
             )
+            self._observe_prompt_tokens(messages, resp.get("prompt_eval_count", 0))
             return resp["message"]["content"]
         except Exception as e:
             hint = _magnitude_error_hint(self.type, self.base_url, e)
@@ -838,17 +915,18 @@ class LLMBackend:
         def _run():
             try:
                 if self.type in OPENAI_COMPATIBLE_BACKENDS:
+                    request_messages, cache_plan = self._prepare_openai_messages(messages)
                     stream = self._client.chat.completions.create(
-                        model=self.model, messages=messages, temperature=temperature,
-                        stream=True,
-                        **self._openai_request_extras(messages),
+                        model=self.model, messages=request_messages,
+                        temperature=temperature, stream=True,
+                        **self._openai_request_extras(messages, plan=cache_plan),
                     )
                     for chunk in stream:
                         if Tools.cancel_token is not None and Tools.cancel_token.is_set():
                             break
                         usage = getattr(chunk, "usage", None)
                         if usage is not None:
-                            self._usage_from_openai(chunk)
+                            self._usage_from_openai(chunk, messages)
                         delta = chunk.choices[0].delta.content or ""
                         if delta:
                             chunks.put(delta)
@@ -1196,6 +1274,20 @@ class Recaller:
         self._transcript_obj = None
         self._model_path = ""
         self._model_obj = None
+        self._summary_bg_worker = None
+
+    def current_project(self) -> str:
+        """Active project scope for memory/transcript tagging (empty = global)."""
+        try:
+            cfg = load_config() or {}
+        except Exception:
+            cfg = {}
+        try:
+            from grid_core.memory_quality import resolve_project
+
+            return resolve_project(cfg)
+        except Exception:
+            return ""
 
     # -- transcript index, user model & nudges (lazy, refs-relative) -----
     def _transcript(self) -> TranscriptIndex:
@@ -1207,7 +1299,8 @@ class Recaller:
             if history:
                 try:
                     self._transcript_obj.index_history(
-                        history, session_id="local", source="terminal"
+                        history, session_id="local", source="terminal",
+                        project=self.current_project(),
                     )
                 except Exception:
                     pass
@@ -1400,7 +1493,14 @@ class Recaller:
         if len(query) < 3:
             return []
         try:
-            return self._transcript().search(query, limit=limit)
+            return self._transcript().search(
+                query, limit=limit, project=self.current_project()
+            )
+        except TypeError:
+            try:
+                return self._transcript().search(query, limit=limit)
+            except Exception:
+                return []
         except Exception:
             return []
 
@@ -1410,7 +1510,14 @@ class Recaller:
 
     def transcript_sessions_text(self) -> str:
         try:
-            rows = self._transcript().sessions(limit=20)
+            rows = self._transcript().sessions(
+                limit=20, project=self.current_project()
+            )
+        except TypeError:
+            try:
+                rows = self._transcript().sessions(limit=20)
+            except Exception:
+                rows = []
         except Exception:
             rows = []
         return (
@@ -1422,12 +1529,13 @@ class Recaller:
     def summarize_session(self, session_id: str = "") -> str:
         sid = str(session_id or "").strip()
         turns: List[Dict[str, str]] = []
+        project = self.current_project()
         try:
             transcript = self._transcript()
             if sid:
                 turns = transcript.session_turns(sid)
             else:
-                sessions = transcript.sessions(limit=1)
+                sessions = transcript.sessions(limit=1, project=project)
                 if sessions:
                     sid = str(sessions[0].get("session_id") or "local")
                     turns = transcript.session_turns(sid)
@@ -1467,7 +1575,14 @@ class Recaller:
             return "Could not summarize session (empty reply)."
         stored = False
         try:
-            stored = self._transcript().store_summary(sid, summary)
+            stored = self._transcript().store_summary(
+                sid, summary, project=project
+            )
+        except TypeError:
+            try:
+                stored = self._transcript().store_summary(sid, summary)
+            except Exception:
+                stored = False
         except Exception:
             stored = False
         suffix = "" if stored else " (not indexed)"
@@ -1505,11 +1620,17 @@ class Recaller:
         reply = str(assistant_text or "").strip()
         if not text or not reply or reply.startswith("[Conversation error]"):
             return
+        project = self.current_project()
         try:
             transcript = self._transcript()
             expected = (text[:4000].strip(), reply[:4000].strip())
             if transcript.last_pair(session_id) != expected:
-                transcript.append_pair(session_id, text, reply)
+                try:
+                    transcript.append_pair(
+                        session_id, text, reply, project=project
+                    )
+                except TypeError:
+                    transcript.append_pair(session_id, text, reply)
         except Exception:
             pass
         try:
@@ -1522,6 +1643,10 @@ class Recaller:
             pass
         try:
             self.tick()
+        except Exception:
+            pass
+        try:
+            self._maybe_background_summary(session_id)
         except Exception:
             pass
 
@@ -1655,6 +1780,60 @@ class Recaller:
         except Exception:
             return False
 
+    def _find_profile_conflict(self, fact: str) -> str:
+        """Return an existing profile fact explicitly superseded by ``fact``."""
+        try:
+            from grid_core.memory_quality import conflict_match, quality_settings
+
+            cfg = load_config() or {}
+            threshold = float(
+                quality_settings(cfg).get("conflict_threshold", 0.34)
+            )
+        except Exception:
+            from grid_core.memory_quality import conflict_match
+
+            threshold = 0.34
+        for line in self._profile_lines():
+            existing = self._clean_fact(line.lstrip("- "))
+            if existing and conflict_match(existing, fact, threshold=threshold):
+                return existing
+        return ""
+
+    def _replace_profile_fact(self, old_fact: str, new_fact: str) -> int:
+        old_key = self._fact_key(old_fact)
+        kept = []
+        removed = 0
+        for line in (self._persona or "").splitlines():
+            if line.strip().startswith("-") and old_key and self._fact_key(
+                line.lstrip("- ")
+            ) == old_key:
+                removed += 1
+                continue
+            kept.append(line)
+        self._persona = "\n".join(kept).strip()
+        self._add_fact(new_fact)
+        self._save_persona()
+        if self.db is not None and old_fact:
+            try:
+                self.db.set_memory_provenance(
+                    "profile",
+                    self._profile_fact_hash(old_fact),
+                    text=old_fact,
+                    source_kind="superseded",
+                    status="superseded",
+                    turn_start=self.turn,
+                    turn_end=self.turn,
+                )
+            except Exception:
+                pass
+        try:
+            self._user_model().forget(old_fact)
+        except Exception:
+            pass
+        self._record_profile_provenance(new_fact, source_kind="user")
+        self._record_user_model_fact(new_fact, source="user")
+        return removed
+
     def remember(self, fact: str) -> str:
         """Append one durable user fact to grid_persona.md."""
         fact = self._clean_fact(fact)
@@ -1668,6 +1847,10 @@ class Recaller:
         existing = {self._fact_key(line.lstrip("- ")) for line in self._profile_lines()}
         if self._fact_key(fact) in existing:
             return f"Already in your profile: {fact}"
+        conflict = self._find_profile_conflict(fact)
+        if conflict:
+            self._replace_profile_fact(conflict, fact)
+            return f"Updated in your profile: {fact}"
         self._ensure_profile_header()
         self._add_fact(fact)
         self._save_persona()
@@ -1913,13 +2096,20 @@ class Recaller:
                 )
         except Exception:
             pass
+        project = self.current_project()
+        cfg = None
+        try:
+            cfg = load_config() or {}
+        except Exception:
+            cfg = {}
         if self.db is not None:
             try:
                 recalled = hybrid_recall(
                     self.db,
                     user_input,
-                    load_config(),
+                    cfg,
                     limit=5,
+                    project=project or None,
                 )
                 if recalled:
                     blocks.append("=== RECALLED MEMORY (relevant context) ===\n" + recalled)
@@ -2076,6 +2266,7 @@ class Recaller:
             self._merge_facts(new_persona, source_kind="distill")
 
         if (atoms or scenario) and self.db is not None:
+            project = self.current_project()
             try:
                 for a in atoms:
                     kw = " ".join(re.findall(r"[A-Za-z0-9]{3,}", a.lower()))[:300]
@@ -2084,6 +2275,7 @@ class Recaller:
                         source_kind="distill",
                         turn_start=max(0, self.turn - DISTILL_EVERY),
                         turn_end=self.turn,
+                        project=project,
                     )
                 if scenario:
                     title, body = scenario
@@ -2091,6 +2283,7 @@ class Recaller:
                         title, body,
                         max(0, self.turn - DISTILL_EVERY), self.turn,
                         source_kind="distill",
+                        project=project,
                     )
             except Exception:
                 pass
@@ -2100,6 +2293,161 @@ class Recaller:
         if self.turn % DISTILL_EVERY == 0:
             pairs = self.memory.history[-(DISTILL_EVERY * 2):]
             self.distill(pairs)
+
+    # -- optional background session summaries ---------------------------
+    def _summary_settings(self) -> Dict[str, Any]:
+        try:
+            cfg = load_config() or {}
+        except Exception:
+            cfg = {}
+        memory = cfg.get("memory") if isinstance(cfg, dict) else {}
+        memory = memory if isinstance(memory, dict) else {}
+        raw = memory.get("summaries")
+        if not isinstance(raw, dict):
+            raw = memory.get("background_summaries")
+        raw = raw if isinstance(raw, dict) else {}
+        enabled = bool(raw.get("enabled", False))
+        if isinstance(raw.get("enabled"), str):
+            enabled = raw["enabled"].strip().lower() in (
+                "1", "true", "yes", "on", "enabled",
+            )
+        try:
+            every = max(2, min(100, int(raw.get("every_turns") or 8)))
+        except (TypeError, ValueError):
+            every = 8
+        try:
+            max_wait = max(1.0, min(120.0, float(raw.get("max_wait_seconds") or 15)))
+        except (TypeError, ValueError):
+            max_wait = 15.0
+        background = raw.get("background", True)
+        if isinstance(background, str):
+            background = background.strip().lower() not in (
+                "0", "false", "no", "off", "disabled",
+            )
+        state_file = str(raw.get("state_file") or "").strip()
+        if not state_file:
+            state_file = os.path.join(REFS_DIR, "summary_state.json")
+        return {
+            "enabled": enabled,
+            "every_turns": every,
+            "background": bool(background),
+            "max_wait_seconds": max_wait,
+            "state_file": state_file,
+        }
+
+    def _load_summary_state(self, path: str) -> Dict[str, Any]:
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _save_summary_state(self, path: str, data: Dict[str, Any]) -> None:
+        try:
+            directory = os.path.dirname(path)
+            if directory:
+                os.makedirs(directory, exist_ok=True)
+            temp = path + ".tmp"
+            with open(temp, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, indent=2)
+            os.replace(temp, path)
+        except Exception:
+            pass
+
+    def _summary_saved(
+        self, session_id: str, summary: str, source: str = "summary"
+    ) -> bool:
+        try:
+            try:
+                return bool(
+                    self._transcript().store_summary(
+                        session_id,
+                        summary,
+                        source=source,
+                        project=self.current_project(),
+                    )
+                )
+            except TypeError:
+                return bool(self._transcript().store_summary(session_id, summary, source=source))
+        except Exception:
+            return False
+
+    def _get_summary_worker(self, settings: Dict[str, Any]):
+        worker = getattr(self, "_summary_bg_worker", None)
+        if worker is not None:
+            return worker
+        from grid_core.background_summary import BackgroundSummarizer
+
+        state_file = str(settings.get("state_file") or "")
+
+        def on_done(session_id: str, result: Dict[str, Any]) -> None:
+            if not state_file:
+                return
+            state = self._load_summary_state(state_file)
+            state[session_id] = {
+                "turns": int(result.get("turns") or 0),
+                "source": str(result.get("source") or ""),
+                "fallback": bool(result.get("fallback")),
+                "updated_at": time.time(),
+            }
+            self._save_summary_state(state_file, state)
+
+        worker = BackgroundSummarizer(
+            backend=self.backend,
+            save_summary=self._summary_saved,
+            max_wait_seconds=float(settings.get("max_wait_seconds") or 15),
+            on_done=on_done,
+        )
+        self._summary_bg_worker = worker
+        return worker
+
+    def _maybe_background_summary(self, session_id: str = "local") -> bool:
+        settings = self._summary_settings()
+        if not settings.get("enabled"):
+            return False
+        try:
+            turns = self._transcript().session_turns(session_id)
+        except Exception:
+            return False
+        turns = [
+            turn
+            for turn in turns
+            if str(turn.get("role") or "") in ("user", "assistant")
+        ]
+        count = len(turns)
+        if count < int(settings["every_turns"]):
+            return False
+        state = self._load_summary_state(str(settings["state_file"]))
+        last = int((state.get(session_id) or {}).get("turns") or 0)
+        if count - last < int(settings["every_turns"]):
+            return False
+        worker = self._get_summary_worker(settings)
+        if settings.get("background", True):
+            scheduled = worker.schedule(session_id, turns)
+            if scheduled:
+                # Avoid duplicate scheduling before the worker finishes.
+                state[session_id] = {
+                    **(state.get(session_id) or {}),
+                    "turns": count,
+                    "pending": True,
+                    "updated_at": time.time(),
+                }
+                self._save_summary_state(str(settings["state_file"]), state)
+            return scheduled
+        state[session_id] = {
+            "turns": count,
+            "updated_at": time.time(),
+        }
+        self._save_summary_state(str(settings["state_file"]), state)
+        worker.summarize_now(session_id, turns)
+        return True
+
+    def flush_background_summaries(self, timeout: float = 20.0) -> Dict[str, Any]:
+        worker = getattr(self, "_summary_bg_worker", None)
+        if worker is None:
+            return {}
+        return worker.wait(timeout=timeout)
 
 
 # ═══════════════════════════════════════════════════════════════

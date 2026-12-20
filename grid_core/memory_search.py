@@ -266,6 +266,9 @@ def hybrid_search_memory(
     limit: Optional[int] = None,
     embedder: Optional[Callable[[str, Optional[Dict[str, Any]]], Optional[List[float]]]] = None,
     ensure_index: bool = True,
+    *,
+    project: Optional[str] = None,
+    now: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
     if db is None:
         return []
@@ -276,15 +279,22 @@ def hybrid_search_memory(
             ensure_embeddings(db, config, embedder=embedder)
         except Exception:
             pass
-    keyword_rows = db.search_memory_rows(query, max(top_k * 3, 10))
+    from grid_core.memory_quality import rank_memory_rows, resolve_project
+
+    scope = resolve_project(config, project)
+    keyword_rows = db.search_memory_rows(
+        query, max(top_k * 3, 10), project=(scope or None)
+    )
     semantic_rows = (
         semantic_scores(db, query, config, embedder=embedder)
         if policy["enabled"]
         else []
     )
+    all_items = db.list_memory_items(limit=500)
     active = {
         (item["layer"], item["item_id"]): item
-        for item in db.list_memory_items(limit=500)
+        for item in all_items
+        if not (item.get("meta") or {}).get("superseded_by")
     }
     merged: Dict[tuple, Dict[str, Any]] = {}
     for row in keyword_rows:
@@ -294,6 +304,8 @@ def hybrid_search_memory(
             continue
         entry = merged.setdefault(key, {
             **item,
+            "meta": item.get("meta") or row.get("meta") or {},
+            "project": (item.get("meta") or row.get("meta") or {}).get("project", ""),
             "keyword_score": 0.0,
             "semantic_score": 0.0,
         })
@@ -307,6 +319,8 @@ def hybrid_search_memory(
             continue
         entry = merged.setdefault(key, {
             **item,
+            "meta": item.get("meta") or {},
+            "project": (item.get("meta") or {}).get("project", ""),
             "keyword_score": 0.0,
             "semantic_score": 0.0,
         })
@@ -318,10 +332,11 @@ def hybrid_search_memory(
             kw_weight * entry["keyword_score"]
             + sem_weight * entry["semantic_score"]
         )
-    results = sorted(
-        merged.values(),
-        key=lambda item: item.get("score", 0.0),
-        reverse=True,
+    results = rank_memory_rows(
+        list(merged.values()),
+        config,
+        project=scope or project,
+        now=now,
     )
     return results[:top_k]
 
@@ -352,10 +367,19 @@ def hybrid_recall(
     config: Optional[Dict[str, Any]] = None,
     limit: Optional[int] = None,
     embedder: Optional[Callable[[str, Optional[Dict[str, Any]]], Optional[List[float]]]] = None,
+    *,
+    project: Optional[str] = None,
 ) -> str:
-    rows = hybrid_search_memory(db, query, config, limit=limit, embedder=embedder)
+    rows = hybrid_search_memory(
+        db, query, config, limit=limit, embedder=embedder, project=project
+    )
     if rows:
         return format_memory_rows(rows)
     if db is None:
         return ""
-    return db.search_memory(query, limit or semantic_policy(config)["top_k"])
+    try:
+        return db.search_memory(
+            query, limit or semantic_policy(config)["top_k"], project=project, config=config
+        )
+    except TypeError:
+        return db.search_memory(query, limit or semantic_policy(config)["top_k"])
