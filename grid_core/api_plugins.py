@@ -1,0 +1,59 @@
+"""Local plugin management endpoints for the GRID host API."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, Optional, Tuple
+
+from grid_core.plugins import PluginError, PluginManager
+
+
+class PluginEndpointsMixin:
+    def _plugin_manager(self) -> PluginManager:
+        manager = getattr(self, "_plugins_manager", None)
+        cfg = getattr(self, "config", {}) or {}
+        plugin_cfg = cfg.get("plugins") if isinstance(cfg.get("plugins"), dict) else {}
+        root = str(plugin_cfg.get("dir") or "refs/plugins")
+        if manager is None or str(manager.root) != root:
+            manager = PluginManager(root)
+            self._plugins_manager = manager
+        return manager
+
+    def _plugins_info(self) -> Dict[str, Any]:
+        manager = self._plugin_manager()
+        plugins = manager.list_plugins()
+        return {
+            "ok": True,
+            "count": len(plugins),
+            "plugins": plugins,
+            "active_content": manager.active_content(),
+        }
+
+    def _plugin_install(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+        path = str(body.get("path") or "").strip()
+        if not path:
+            return 400, {"ok": False, "error": "path is required"}
+        try:
+            row = self._plugin_manager().install(path)
+        except PluginError as exc:
+            self._audit(f"plugin install rejected path={path}: {exc}")
+            return 400, {"ok": False, "error": str(exc)}
+        self._audit(f"plugin installed id={row.get('id')} version={row.get('version')}")
+        return 200, {"ok": True, "plugin": row}
+
+    def _plugin_action(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+        plugin_id = str(body.get("id") or "").strip()
+        action = str(body.get("action") or "").strip().lower()
+        if not plugin_id or action not in ("enable", "disable", "remove"):
+            return 400, {"ok": False, "error": "id and action (enable|disable|remove) are required"}
+        manager = self._plugin_manager()
+        try:
+            if action == "remove":
+                manager.remove(plugin_id)
+                self._audit(f"plugin removed id={plugin_id}")
+                return 200, {"ok": True, "id": plugin_id, "removed": True}
+            row = manager.set_enabled(plugin_id, action == "enable")
+        except PluginError as exc:
+            self._audit(f"plugin {action} rejected id={plugin_id}: {exc}")
+            return 400, {"ok": False, "error": str(exc)}
+        self._audit(f"plugin {action} id={plugin_id}")
+        return 200, {"ok": True, "plugin": row}

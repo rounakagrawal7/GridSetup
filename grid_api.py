@@ -94,6 +94,7 @@ from grid_core.api_data import (
     RUN_DIR,
     DataEndpointsMixin,
 )
+from grid_core.api_plugins import PluginEndpointsMixin
 from grid_core.provider_presets import (
     API_KEY_FIELDS,
     PROVIDERS,
@@ -270,6 +271,7 @@ class GridAPIServer(
     DataEndpointsMixin,
     GatewayOpsMixin,
     DnaEndpointsMixin,
+    PluginEndpointsMixin,
 ):
     """AG-UI HTTP server bound to loopback by default."""
 
@@ -2692,6 +2694,8 @@ class GridAPIServer(
                     server._json(self, 200, server._tools_info())
                 elif path == "/api/v1/commands":
                     server._json(self, 200, server._commands_info())
+                elif path == "/api/v1/plugins":
+                    server._json(self, 200, server._plugins_info())
                 elif path == "/api/v1/security":
                     server._json(self, 200, server._security_info())
                 elif path == "/api/v1/apikeys":
@@ -3093,6 +3097,14 @@ class GridAPIServer(
                     return
                 if path == "/api/v1/provider/models":
                     code, payload = server._provider_models(self._read_json())
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/plugins/install":
+                    code, payload = server._plugin_install(self._read_json() or {})
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/plugins/action":
+                    code, payload = server._plugin_action(self._read_json() or {})
                     server._json(self, code, payload)
                     return
                 if path == "/api/v1/threads/clear":

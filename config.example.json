@@ -219,6 +219,9 @@
     "smtp_pass": "",
     "from_addr": ""
   },
+  "plugins": {
+    "dir": "refs/plugins"
+  },
   "memory": {
     "project": "",
     "quality": {
