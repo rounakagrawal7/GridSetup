@@ -1,3 +1,4 @@
+from grid_core.errors import note_swallowed
 import hashlib
 import json
 import re
@@ -58,8 +59,8 @@ class GridDB:
         ):
             try:
                 self._master.execute(statement)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
 
     def _init_schema(self):
         self.conn.execute("DROP TABLE IF EXISTS web_cache CASCADE")
@@ -401,8 +402,8 @@ class GridDB:
                 "INSERT OR REPLACE INTO memory_tombstones (id, layer, content_hash, preview, reason) VALUES (?, ?, ?, ?, ?)",
                 [digest, layer, digest, str(text or "")[:240], str(reason or "")[:240]],
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         return digest
 
     def set_memory_provenance(
@@ -437,8 +438,8 @@ class GridDB:
                     status or "active", digest,
                 ],
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         return digest
 
     def get_memory_provenance(self, layer: str, item_id: str):
@@ -562,8 +563,8 @@ class GridDB:
                     str(current.get("superseded_by") or ""),
                 ],
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         return current
 
     def mark_memory_superseded(
@@ -674,8 +675,8 @@ class GridDB:
             self._supersede_conflicting_memory(
                 "atom", item_id, fact, project=project, threshold=threshold
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         return item_id
 
     def add_memory_scenario(
@@ -801,8 +802,8 @@ class GridDB:
     def delete_memory_embedding(self, layer: str, item_id: str):
         try:
             self.conn.execute("DELETE FROM memory_embeddings WHERE id = ?", [f"{layer}:{item_id}"])
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def memory_items_for_embedding(self, limit: int = 500):
         rows = []
@@ -837,8 +838,8 @@ class GridDB:
                 if not self._is_tombstoned("ref", combined):
                     rows.append({"layer": "ref", "item_id": str(ref_id), "text": combined,
                                  "content_hash": memory_content_hash("ref", combined)})
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         return rows
 
     def list_memory_items(
@@ -903,8 +904,8 @@ class GridDB:
                               "target": target or "", "ref_path": ref_path or "",
                               "session_id": session_id or "", "created_at": str(created or ""),
                               "provenance": prov, "meta": meta, "project": meta.get("project", "")})
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         items.sort(key=lambda item: item.get("created_at") or "", reverse=True)
         return items[: int(limit)]
 
@@ -1100,8 +1101,8 @@ class GridDB:
                         source_kind="merged", status="merged",
                     )
                     merged["atoms"] += 1
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
             else:
                 kept_atoms.append((atom_id, fact))
         try:
@@ -1124,8 +1125,8 @@ class GridDB:
                         source_kind="merged", status="merged",
                     )
                     merged["scenarios"] += 1
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
             else:
                 kept_scenarios.append((scenario_id, combined))
         return merged
@@ -1147,8 +1148,8 @@ class GridDB:
             try:
                 row = self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()
                 counts[key] = int(row[0] if row else 0)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         return counts
 
     def list_memory_tombstones(self, limit: int = 100):
@@ -1303,19 +1304,19 @@ class GridDB:
     def close(self):
         try:
             self.end_session()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         with self._connections_lock:
             connections = list(self._connections)
             self._connections.clear()
         for connection in connections:
             try:
                 connection.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         master, self._master = self._master, None
         try:
             if master is not None:
                 master.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)

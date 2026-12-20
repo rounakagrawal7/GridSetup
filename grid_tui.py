@@ -8,6 +8,8 @@ The classic terminal remains available with `python grid_agent.py`.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import argparse
 import atexit
 import io
@@ -850,8 +852,8 @@ class LifePane(Vertical):
                 else:
                     rendered.append(line + "\n", style=M_TEXT)
             widget.update(rendered)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def _render_events(self) -> None:
         rendered = Text()
@@ -870,22 +872,22 @@ class LifePane(Vertical):
             rendered.append(event + "\n", style=color)
         try:
             self.query_one("#life-feed", Static).update(rendered)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def add_event(self, text: str) -> None:
         try:
             self._events.append(text)
             self._render_events()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def clear_events(self) -> None:
         self._events.clear()
         try:
             self.query_one("#life-feed", Static).update("")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def set_events(self, events: list[str]) -> None:
         self._events = [str(item) for item in events][-250:]
@@ -1126,8 +1128,8 @@ class ToolsPane(Vertical):
         self.read_only = bool(read_only)
         try:
             self.query_one("#tool-run", Button).disabled = self.read_only
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
 
 def _format_dna_messages(messages: list[dict], limit: int = 250) -> Text:
@@ -2106,8 +2108,8 @@ class GridTuiApp(App):
                 import grid_tools
 
                 grid_tools.console = self.tool_console
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             self.backend = choose_backend(non_interactive=True)
             self.memory = Memory(MEMORY_FILE)
             self.orchestrator = GridOrchestrator(self.backend, self.memory)
@@ -2171,8 +2173,8 @@ class GridTuiApp(App):
                 rooms = DnaStore().list_rooms()
                 if rooms:
                     self.dna_label = f"{len(rooms)} rooms"
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             try:
                 self.call_from_thread(self._startup_done)
             except RuntimeError:
@@ -2221,8 +2223,8 @@ class GridTuiApp(App):
         if db is not None:
             try:
                 db.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
 
     def fail(self, message: str) -> None:
         self.ready = False
@@ -2232,12 +2234,12 @@ class GridTuiApp(App):
         self._set_activity_visible(True)
         try:
             self.query_one(LifePane).set_summary(f"Offline: {message[:160]}")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         try:
             self.query_one(DnaPane).set_room_title("Offline: DNA is unavailable.")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def write_chat(self, text: Any) -> None:
         try:
@@ -2248,8 +2250,8 @@ class GridTuiApp(App):
                 # Model output can contain unmatched Rich markup such as a bare
                 # "[" or "[1]". Fall back to plain text instead of losing it.
                 log.write(Text(str(text)))
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def write_activity(self, text: Any) -> None:
         self.activity_buffer.append(text)
@@ -2261,8 +2263,8 @@ class GridTuiApp(App):
                 log.write(text)
             except Exception:
                 log.write(Text(str(text)))
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def post_activity(self, text: str, reveal: bool = False) -> None:
         self.post_renderable(text, reveal=reveal)
@@ -2297,8 +2299,8 @@ class GridTuiApp(App):
                     except Exception:
                         activity.write(Text(str(item)))
                 activity.scroll_end(animate=False)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def _tool_activity_kind(self, name: str) -> str:
         key = str(name or "").strip().lower()
@@ -2435,8 +2437,8 @@ class GridTuiApp(App):
             widget = self.query_one("#run-stats", Static)
             widget.update("")
             widget.styles.display = "none"
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def _tool_event(self, event: dict) -> None:
         kind = str(event.get("type") or "")
@@ -2688,8 +2690,8 @@ class GridTuiApp(App):
                 if parts.netloc:
                     path = parts.path[: max(0, limit - len(parts.netloc) - 12)]
                     return f"{parts.scheme}://{parts.netloc}{path}…"
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             return url[:limit] + "…"
 
         return re.sub(r"(?:https?://|/go/|/l/)\S+", replace, text)
@@ -2793,8 +2795,8 @@ class GridTuiApp(App):
                         f"Image: {image.width}x{image.height} {image.format}\n",
                         style=M_MUTED,
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         elif path.is_file():
             try:
                 preview = path.read_text(
@@ -2817,8 +2819,8 @@ class GridTuiApp(App):
     def set_status(self, text: Any) -> None:
         try:
             self.query_one("#status", Static).update(text)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def refresh_status(self) -> None:
         if not self.ready:
@@ -2846,8 +2848,8 @@ class GridTuiApp(App):
                         life = "Life: paused" if paused else "Life: running"
                     else:
                         life = "Life: paused" if paused else "Life: ready"
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         mode = "host" if self.host is not None else "local"
         thread = f"  {self.host_thread_id}" if self.host is not None else ""
         separator = "  "
@@ -2918,8 +2920,8 @@ class GridTuiApp(App):
             self.query_one(ToolsPane).refresh_tools()
         try:
             self.query_one("#composer", Input).focus()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def action_tab_chat(self) -> None:
         self.switch_tab("chat")
@@ -2986,8 +2988,8 @@ class GridTuiApp(App):
         self._set_activity_visible(not self.activity_visible)
         try:
             self.query_one("#composer", Input).focus()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def action_toggle_theme(self) -> None:
         global M, M_BRIGHT, M_DIM, M_MUTED, M_TEXT
@@ -2996,8 +2998,8 @@ class GridTuiApp(App):
         self.light_theme = not self.light_theme
         try:
             self.screen.set_class(self.light_theme, "light")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         if self.light_theme:
             M = "#1A7F37"
             M_BRIGHT = "#116329"
@@ -3031,8 +3033,8 @@ class GridTuiApp(App):
         self.refresh_status()
         try:
             self.notify("Light theme" if self.light_theme else "Dark theme")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def copy_text(self, text: str, announce: bool = True) -> bool:
         text = str(text or "")
@@ -3046,8 +3048,8 @@ class GridTuiApp(App):
         if announce:
             try:
                 self.notify("Copied to clipboard" if copied else "Copy failed")
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         return copied
 
     def copy_to_clipboard(self, text: str) -> None:
@@ -3064,8 +3066,8 @@ class GridTuiApp(App):
                 if result.returncode == 0:
                     self._clipboard = str(text)
                     return
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         super().copy_to_clipboard(str(text))
 
     def action_copy_selection(self) -> None:
@@ -3078,16 +3080,16 @@ class GridTuiApp(App):
         else:
             try:
                 self.notify("Drag to select text first")
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
 
     def copy_last(self, kind: str = "answer") -> None:
         text = self.last_prompt if kind == "prompt" else self.last_answer
         if not text:
             try:
                 self.notify("Nothing to copy yet")
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             return
         self.copy_text(text)
 
@@ -3364,8 +3366,8 @@ class GridTuiApp(App):
                 commands.setdefault(
                     str(row.get("name") or ""), str(row.get("description") or "")
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         return commands
 
     def completion_subcommands(self) -> dict[str, list[tuple[str, str]]]:
@@ -3411,8 +3413,8 @@ class GridTuiApp(App):
                                 (name, str(row.get("description") or ""))
                             )
                             seen.add(name)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         return subs
 
     def completion_options(self, value: str) -> list[tuple[str, str]]:
@@ -3518,8 +3520,8 @@ class GridTuiApp(App):
             self.query_one(ToolsPane).refresh_tools()
         try:
             placeholder.focus()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     # -- Life ------------------------------------------------------------
 
@@ -3544,8 +3546,8 @@ class GridTuiApp(App):
         self.life_events.append(text)
         try:
             self.query_one(LifePane).add_event(text)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def refresh_life_view(self) -> None:
         if self.host is not None:
@@ -3772,8 +3774,8 @@ class GridTuiApp(App):
         if token is not None:
             try:
                 token.cancel()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         self.post_life("Stop requested; waiting for the current step to finish.")
         self.refresh_life_view()
 
@@ -3983,8 +3985,8 @@ class GridTuiApp(App):
                     self.dna_last_message_id,
                     max(int(message.get("id") or 0) for message in messages),
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         pane.set_room_title(
             f"{room.get('title') or self.dna_room_id} · "
             f"{room.get('status') or 'idle'} · {len(messages)} message(s)"
@@ -4071,8 +4073,8 @@ class GridTuiApp(App):
         self.write_activity(f"[{M_ERROR}]{message}[/]")
         try:
             self.query_one(DnaPane).set_room_title(message[:160])
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def refresh_dna_rooms(self) -> None:
         if self.host is not None:
@@ -4862,8 +4864,8 @@ class GridTuiApp(App):
         self._tool_card(name, "", result)
         try:
             self.query_one(ToolsPane).show_result(f"{name}\n\n{result}")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         self.refresh_status()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
@@ -5007,8 +5009,8 @@ class GridTuiApp(App):
             if self.busy and self.host is not None:
                 try:
                     self.host.cancel()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
                 self.write_activity(f"[{M_WARN}]Cancelling the host run…[/]")
             elif self.busy and self.chat_cancel_token is not None:
                 self.chat_cancel_token.cancel()
@@ -5033,8 +5035,8 @@ class GridTuiApp(App):
                     else:
                         try:
                             paused = bool(self.tools.life.is_paused()) if self.tools and self.tools.life else False
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            note_swallowed(exc)
                     wants_pause = sub == "pause"
                     if paused != wants_pause:
                         self.toggle_life_pause()
@@ -5612,8 +5614,8 @@ class GridTuiApp(App):
             try:
                 if self.tools is not None:
                     self.tools.backend = self.backend
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         else:
             self.backend.type = provider_id
             self.backend.model = model
@@ -5739,8 +5741,8 @@ class GridTuiApp(App):
             backend = self.backend
             backend.last_usage["input"] = int(value.get("inputTokens") or 0)
             backend.last_usage["output"] = int(value.get("outputTokens") or 0)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         try:
             self.call_from_thread(self.refresh_status)
         except RuntimeError:
@@ -5777,8 +5779,8 @@ class GridTuiApp(App):
         if not done.wait(timeout=300):
             try:
                 self.host.approve(approval_id, "deny")
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             return
         if result["value"] == "a":
             self.host_always.add(tool)
@@ -6014,8 +6016,8 @@ class GridTuiApp(App):
                 from grid_core.voice import voice_auto_speak
 
                 voice_auto_speak(answer, self.agent_module.load_config() if self.agent_module is not None else None)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         except Exception as exc:
             answer = f"[TUI error] {exc}"
         finally:
@@ -6056,8 +6058,8 @@ class GridTuiApp(App):
                 scroll.styles.display = "block"
             if at_bottom:
                 scroll.scroll_end(animate=False)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def show_live(self, text: str) -> None:
         try:
@@ -6067,8 +6069,8 @@ class GridTuiApp(App):
             live.styles.display = "block"
             scroll.styles.display = "block"
             scroll.scroll_end(animate=False)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def hide_live(self) -> None:
         try:
@@ -6077,8 +6079,8 @@ class GridTuiApp(App):
             live.update("")
             live.styles.display = "none"
             scroll.styles.display = "none"
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def finish_prompt(self, answer: str) -> None:
         self.busy = False
@@ -6123,12 +6125,12 @@ class GridTuiApp(App):
                 ensure = getattr(recaller, "ensure_transcript", None)
                 if callable(ensure):
                     ensure()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         try:
             self.memory.add_turn(prompt, answer)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         self._save_memory()
         if recaller is not None:
             try:
@@ -6137,23 +6139,23 @@ class GridTuiApp(App):
                     after_turn(prompt, answer)
                 else:
                     recaller.tick()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         try:
             pb = getattr(self.tools, "pb", None) if self.tools else None
             if pb is not None and getattr(pb, "token", None):
                 pb.sync_conversation("user", prompt[:500], "grid")
                 pb.sync_conversation("assistant", answer[:500], "grid")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def _save_memory(self) -> None:
         if self.memory is None:
             return
         try:
             self.memory.save()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def clear_session(self) -> None:
         self.action_clear()
@@ -6172,8 +6174,8 @@ class GridTuiApp(App):
         if self.api_server is not None:
             try:
                 self.api_server.stop()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             self.api_server = None
         if self.host is not None:
             try:
@@ -6182,8 +6184,8 @@ class GridTuiApp(App):
                     disconnect()
                 else:
                     self.host.cancel()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             return
         if self._life_running():
             if self.life_stop_event is not None:
@@ -6192,8 +6194,8 @@ class GridTuiApp(App):
             if token is not None:
                 try:
                     token.cancel()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
         if self.chat_cancel_token is not None:
             self.chat_cancel_token.cancel()
         self._save_memory()
@@ -6227,8 +6229,8 @@ class GridTuiApp(App):
             if self.host is not None:
                 try:
                     self.host.cancel()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
             elif self.chat_cancel_token is not None:
                 self.chat_cancel_token.cancel()
             self.write_activity(f"[{M_WARN}]Cancelling after the current step…[/]")
@@ -6367,8 +6369,8 @@ def main(argv=None) -> int:
             from grid_resident import ensure_db_available
             if not ensure_db_available(Console()):
                 return 1
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     app = GridTuiApp(host=host)
     app.run()

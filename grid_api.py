@@ -13,6 +13,8 @@ Security:
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import base64
 import difflib
 import hmac
@@ -129,124 +131,12 @@ MAX_REPORT_BYTES = 2_000_000
 APPROVAL_TIMEOUT_SECONDS = 300
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 
-PROVIDERS = (    {
-        "id": "ollama",
-        "name": "Ollama",
-        "description": "Local models on this machine",
-        "default_url": "http://localhost:11434",
-        "needs_key": False,
-        "package": "ollama",
-    },
-    {
-        "id": "lm_studio",
-        "name": "LM Studio",
-        "description": "Local OpenAI-compatible server",
-        "default_url": "http://localhost:1234/v1",
-        "needs_key": False,
-        "package": "openai",
-    },
-    {
-        "id": "magnitude",
-        "name": "Magnitude",
-        "description": "Optional local server (run `magnitude serve`)",
-        "default_url": "http://127.0.0.1:10100/inference/v1",
-        "needs_key": False,
-        "key_optional": True,
-        "package": "openai",
-    },
-    {
-        "id": "openrouter",
-        "name": "OpenRouter",
-        "description": "Cloud models via openrouter.ai",
-        "default_url": "https://openrouter.ai/api/v1",
-        "needs_key": True,
-        "package": "openai",
-    },
-    {
-        "id": "openai",
-        "name": "OpenAI",
-        "description": "OpenAI or OpenAI-compatible API",
-        "default_url": "https://api.openai.com/v1",
-        "needs_key": True,
-        "package": "openai",
-    },
-    {
-        "id": "gemini",
-        "name": "Gemini",
-        "description": "Google Gemini via OpenAI-compatible API",
-        "default_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "needs_key": True,
-        "package": "openai",
-    },
-    {
-        "id": "groq",
-        "name": "Groq",
-        "description": "Fast cloud inference via Groq",
-        "default_url": "https://api.groq.com/openai/v1",
-        "needs_key": True,
-        "package": "openai",
-    },
-    {
-        "id": "deepseek",
-        "name": "DeepSeek",
-        "description": "DeepSeek cloud models",
-        "default_url": "https://api.deepseek.com/v1",
-        "needs_key": True,
-        "package": "openai",
-    },
-    {
-        "id": "xai",
-        "name": "xAI",
-        "description": "Grok models via xAI",
-        "default_url": "https://api.x.ai/v1",
-        "needs_key": True,
-        "package": "openai",
-    },
-    {
-        "id": "mistral",
-        "name": "Mistral",
-        "description": "Mistral cloud models",
-        "default_url": "https://api.mistral.ai/v1",
-        "needs_key": True,
-        "package": "openai",
-    },
+from grid_core.provider_presets import (
+    API_KEY_FIELDS,
+    PROVIDERS,
+    PROVIDER_KEY_FIELDS,
+    PROVIDER_REQUIRED_KEYS,
 )
-
-PROVIDER_KEY_FIELDS = {
-    "openrouter": "openrouter_api_key",
-    "openai": "openai_api_key",
-    "magnitude": "magnitude_api_key",
-    "gemini": "gemini_api_key",
-    "groq": "groq_api_key",
-    "deepseek": "deepseek_api_key",
-    "xai": "xai_api_key",
-    "mistral": "mistral_api_key",
-}
-
-PROVIDER_REQUIRED_KEYS = {
-    "openrouter", "openai", "gemini", "groq", "deepseek", "xai", "mistral",
-}
-
-
-API_KEY_FIELDS = {
-    "openrouter_api_key": "OpenRouter cloud models",
-    "openai_api_key": "OpenAI cloud models",
-    "gemini_api_key": "Google Gemini cloud models",
-    "groq_api_key": "Groq cloud models",
-    "deepseek_api_key": "DeepSeek cloud models",
-    "xai_api_key": "xAI Grok cloud models",
-    "mistral_api_key": "Mistral cloud models",
-    "magnitude_api_key": "Magnitude remote server (optional; only for network-enabled servers)",
-    "youtube_api_key": "YouTube comments and metadata",
-    "shodan_api_key": "Shodan device search",
-    "virustotal_api_key": "VirusTotal reputation",
-    "github_api_key": "GitHub OSINT",
-    "twitter_api_key": "Twitter/X API",
-    "telegram_bot_token": "Telegram notifications",
-    "hunter_api_key": "Hunter.io email discovery",
-    "ipinfo_api_key": "IPinfo geolocation",
-    "abuseipdb_api_key": "AbuseIPDB reputation",
-}
 
 
 def _now() -> str:
@@ -314,258 +204,13 @@ def _load_or_create_token(target: Path) -> str:
     return token
 
 
-class ThreadStore:
-    """Small JSON thread store for reconnects; message history is client-owned."""
-
-    def __init__(self, path: Optional[Path] = None):
-        self.path = Path(path) if path else DEFAULT_THREAD_FILE
-        self._lock = threading.Lock()
-        self._threads: Dict[str, Dict[str, Any]] = {}
-        self._load()
-
-    def _load(self) -> None:
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and isinstance(data.get("threads"), dict):
-                self._threads = data["threads"]
-        except (OSError, json.JSONDecodeError):
-            self._threads = {}
-
-    def _save(self) -> None:
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            temp = self.path.with_suffix(".tmp")
-            temp.write_text(
-                json.dumps({"threads": self._threads}, indent=2),
-                encoding="utf-8",
-            )
-            temp.replace(self.path)
-        except OSError:
-            pass
-
-    def summaries(self) -> List[Dict[str, Any]]:
-        with self._lock:
-            rows = [
-                {
-                    "id": thread_id,
-                    "title": item.get("title", ""),
-                    "updated_at": item.get("updated_at", ""),
-                    "message_count": len(
-                        [
-                            message
-                            for message in (item.get("messages") or [])
-                            if message.get("role") in {"user", "assistant"}
-                        ]
-                    ),
-                }
-                for thread_id, item in self._threads.items()
-            ]
-        rows.sort(key=lambda row: row.get("updated_at", ""), reverse=True)
-        return rows
-
-    def get(self, thread_id: str) -> Optional[Dict[str, Any]]:
-        with self._lock:
-            item = self._threads.get(thread_id)
-            return json.loads(json.dumps(item)) if item else None
-
-    def put(self, thread_id: str, messages: List[Dict[str, Any]]) -> None:
-        title = ""
-        for message in messages:
-            if message.get("role") == "user" and message.get("content"):
-                title = str(message["content"]).strip().splitlines()[0][:120]
-                break
-        with self._lock:
-            self._threads[thread_id] = {
-                "id": thread_id,
-                "created_at": self._threads.get(thread_id, {}).get("created_at") or _now(),
-                "updated_at": _now(),
-                "title": title,
-                "messages": messages,
-            }
-            self._save()
-
-    def clear(self) -> int:
-        """Delete saved threads only; memory and persona live elsewhere."""
-        with self._lock:
-            count = len(self._threads)
-            self._threads = {}
-            self._save()
-            return count
-
-
-class SSEStream:
-    """Thread-safe SSE writer with a keep-alive comment."""
-
-    def __init__(self, wfile):
-        self.wfile = wfile
-        self._lock = threading.Lock()
-        self._closed = False
-        self._stop = threading.Event()
-        self._heartbeat = threading.Thread(
-            target=self._keepalive, name="grid-api-sse-heartbeat", daemon=True
-        )
-        self._heartbeat.start()
-
-    def _write(self, text: str) -> bool:
-        if self._closed:
-            return False
-        try:
-            with self._lock:
-                self.wfile.write(text.encode("utf-8"))
-                self.wfile.flush()
-            return True
-        except (BrokenPipeError, ConnectionResetError, OSError):
-            self._closed = True
-            return False
-
-    def _keepalive(self) -> None:
-        while not self._stop.wait(10):
-            if not self._write(": ping\n\n"):
-                return
-
-    def send(self, event: Dict[str, Any]) -> bool:
-        payload = dict(event)
-        payload.setdefault("timestamp", int(time.time() * 1000))
-        raw = json.dumps(payload, ensure_ascii=False)
-        return self._write(f"data: {raw}\n\n")
-
-    def close(self) -> None:
-        self._stop.set()
-        self._closed = True
-
-
-class _QuietHTTPServer(ThreadingHTTPServer):
-    """ThreadingHTTPServer that ignores clients disappearing mid-stream."""
-
-    def handle_error(self, request, client_address):
-        import sys
-
-        error = sys.exc_info()[1]
-        if isinstance(
-            error,
-            (ConnectionResetError, BrokenPipeError, ConnectionAbortedError),
-        ) or getattr(error, "winerror", 0) in (10053, 10054):
-            return
-        super().handle_error(request, client_address)
-
-
-class PairingManager:
-    """Short-lived, one-time codes for pairing a LAN client."""
-
-    def __init__(
-        self,
-        ttl: int = PAIR_TTL_SECONDS,
-        max_attempts: int = PAIR_MAX_ATTEMPTS,
-    ):
-        self.ttl = int(ttl)
-        self.max_attempts = int(max_attempts)
-        self._lock = threading.Lock()
-        self._code = self._new_code()
-        self._expires_at = time.time() + self.ttl
-        self._attempts: Dict[str, int] = {}
-
-    @staticmethod
-    def _new_code() -> str:
-        return f"{secrets.randbelow(1_000_000):06d}"
-
-    def _rotate_locked(self) -> None:
-        self._code = self._new_code()
-        self._expires_at = time.time() + self.ttl
-        self._attempts = {}
-
-    def _status_locked(self) -> Dict[str, Any]:
-        return {
-            "code": self._code,
-            "expires_in": max(0, int(self._expires_at - time.time())),
-            "ttl": self.ttl,
-        }
-
-    def status(self) -> Dict[str, Any]:
-        with self._lock:
-            if time.time() >= self._expires_at:
-                self._rotate_locked()
-            return self._status_locked()
-
-    def rotate(self) -> Dict[str, Any]:
-        with self._lock:
-            self._rotate_locked()
-            return self._status_locked()
-
-    def validate(self, raw_code: str, client_ip: str) -> Tuple[bool, str, int]:
-        code = re.sub(r"\D", "", str(raw_code or ""))[:6]
-        ip = client_ip or "unknown"
-        with self._lock:
-            if time.time() >= self._expires_at:
-                self._rotate_locked()
-                return False, "pairing code expired; show a new code on the host", 410
-            attempts = self._attempts.get(ip, 0)
-            if attempts >= self.max_attempts:
-                return False, "too many pairing attempts; show a new code on the host", 429
-            if len(code) != 6 or not hmac.compare_digest(code, self._code):
-                self._attempts[ip] = attempts + 1
-                return False, "invalid pairing code", 401
-            self._rotate_locked()
-            return True, "", 200
-
-
-class DiscoveryResponder(threading.Thread):
-    """Answers GRID_DISCOVER UDP broadcasts so clients can find the host."""
-
-    def __init__(
-        self,
-        api_port: int,
-        port: int = DISCOVERY_PORT,
-        device_name: str = "",
-    ):
-        super().__init__(name="grid-discovery", daemon=True)
-        self.api_port = int(api_port)
-        self.port = int(port)
-        self.device_name = device_name or socket.gethostname()
-        self._stop = threading.Event()
-        self._sock: Optional[socket.socket] = None
-
-    def run(self) -> None:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self._sock = sock
-        try:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.bind(("0.0.0.0", self.port))
-            sock.settimeout(1.0)
-            while not self._stop.is_set():
-                try:
-                    data, addr = sock.recvfrom(512)
-                except socket.timeout:
-                    continue
-                except OSError:
-                    break
-                if data.strip().upper() != b"GRID_DISCOVER":
-                    continue
-                payload = json.dumps(
-                    {
-                        "grid": 1,
-                        "name": self.device_name,
-                        "port": self.api_port,
-                        "protocol": PROTOCOL_VERSION,
-                    }
-                ).encode("utf-8")
-                try:
-                    sock.sendto(payload, addr)
-                except OSError:
-                    pass
-        finally:
-            try:
-                sock.close()
-            except OSError:
-                pass
-
-    def stop(self) -> None:
-        self._stop.set()
-        sock = self._sock
-        if sock is not None:
-            try:
-                sock.close()
-            except OSError:
-                pass
+from grid_core.api_stores import (
+    DiscoveryResponder,
+    PairingManager,
+    SSEStream,
+    ThreadStore,
+    _QuietHTTPServer,
+)
 
 
 class LifeFeedConsole:
@@ -640,8 +285,8 @@ class GridAPIServer:
                 setter(True)
             else:
                 self.runtime.PRESERVE_PIPE_TABLES = True
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         self.token = token or ensure_token()
         self.host = host
         self.port = int(port)
@@ -888,8 +533,8 @@ class GridAPIServer:
                 ensure = getattr(recaller, "ensure_transcript", None)
                 if callable(ensure):
                     ensure()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             try:
                 add_turn = getattr(memory, "add_turn", None)
                 if callable(add_turn):
@@ -897,8 +542,8 @@ class GridAPIServer:
                 save = getattr(memory, "save", None)
                 if callable(save):
                     save()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         if recaller is not None:
             try:
                 after_turn = getattr(recaller, "after_turn", None)
@@ -908,8 +553,8 @@ class GridAPIServer:
                     tick = getattr(recaller, "tick", None)
                     if callable(tick):
                         tick()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
 
     def _gateway_reply(
         self, prompt: str, channel: str = "", sender: str = ""
@@ -953,8 +598,8 @@ class GridAPIServer:
         if callable(cleaner):
             try:
                 text = cleaner(text)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         return text.strip() or "GRID finished with no reply."
 
     def _gateway_status_text(self) -> str:
@@ -1301,8 +946,8 @@ class GridAPIServer:
         )
         try:
             self._audit(f"gateway inbound {channel} status={result[0]}")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         return result
 
     # -- schedules ---------------------------------------------------------
@@ -1561,8 +1206,8 @@ class GridAPIServer:
     def _background_update_check(self) -> None:
         try:
             self._update_status(check=True)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def _lan_ip(self) -> str:
         try:
@@ -1610,8 +1255,8 @@ class GridAPIServer:
             forwarded = str(headers.get("Forwarded") or "").lower()
             if "proto=https" in forwarded:
                 return True
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         return False
 
     def _create_web_session(self, client_ip: str = "") -> Tuple[str, int]:
@@ -1955,8 +1600,8 @@ class GridAPIServer:
                     "status",
                     f"GRID reply failed: {exc}",
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         finally:
             with self._dna_ask_lock:
                 self._dna_asks.discard(room_id)
@@ -2001,8 +1646,8 @@ class GridAPIServer:
                         "status",
                         str(payload.get("error") or "could not start proposal"),
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
             return
         self._wake_opencode(room_id)
 
@@ -2046,8 +1691,8 @@ class GridAPIServer:
                         "status",
                         "OpenCode wake limit reached for this hour.",
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
                 return False
             try:
                 self.dna.consume_budget(
@@ -2063,8 +1708,8 @@ class GridAPIServer:
                         "status",
                         f"OpenCode wake blocked: {exc}",
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
                 return False
             times.append(now)
             self._dna_wake_times[room_id] = times
@@ -2073,8 +1718,8 @@ class GridAPIServer:
             stop_event = self._dna_stop_event(room_id, reset=True)
         try:
             self.dna.set_status(room_id, "thinking")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         threading.Thread(
             target=self._opencode_wake_worker,
             args=(room_id, prompt, stop_event),
@@ -2156,8 +1801,8 @@ class GridAPIServer:
                 if room.get("archived"):
                     return
                 self.dna.set_status(room_id, "idle")
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             with self._dna_stop_lock:
                 self._dna_stops.pop(room_id, None)
 
@@ -2202,8 +1847,8 @@ class GridAPIServer:
                     "status",
                     "Stop requested; waiting for the current turn to finish.",
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         return 202, {"ok": True, "status": "stopping"}
 
     def _dna_archive(
@@ -2522,8 +2167,8 @@ class GridAPIServer:
             if process.poll() is None:
                 try:
                     process.kill()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
 
     def _opencode_wake_worker(
         self,
@@ -2640,8 +2285,8 @@ class GridAPIServer:
                         "status",
                         f"OpenCode wake failed: {exc}",
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         finally:
             with self._dna_wake_lock:
                 self._dna_wake_rooms.discard(room_id)
@@ -2908,12 +2553,12 @@ class GridAPIServer:
                     request,
                     {"proposal_request": proposal_id},
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         try:
             self.dna.set_status(room_id, "proposing")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         threading.Thread(
             target=self._dna_propose_worker,
             args=(room_id, proposal_id, request, stop_event),
@@ -3066,8 +2711,8 @@ class GridAPIServer:
                 proposal["status"] = "stopped" if stopped else "failed"
                 proposal["error"] = str(exc)
                 save_proposal(proposal)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             try:
                 self.dna.add_message(
                     room_id,
@@ -3078,8 +2723,8 @@ class GridAPIServer:
                     else f"Level 2 builder failed: {exc}",
                 )
                 self.dna.set_status(room_id, "idle")
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         finally:
             with self._dna_proposal_lock:
                 self._dna_proposals.discard(room_id)
@@ -3264,8 +2909,8 @@ class GridAPIServer:
             active = life.list_goals("active")
             if active:
                 goal = str(active[0].get("title") or "")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         return 200, {
             "ok": True,
             "running": running,
@@ -3365,8 +3010,8 @@ class GridAPIServer:
         if token is not None:
             try:
                 token.cancel()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         return 202, {"ok": True, "status": "stopping"}
 
     def _life_pause(self) -> Tuple[int, Dict[str, Any]]:
@@ -3465,8 +3110,8 @@ class GridAPIServer:
             if callable(save):
                 try:
                     save({key_name: api_key})
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
         backend_cls = getattr(self.runtime, "LLMBackend", None)
         if backend_cls is None:
             return 500, {"ok": False, "error": "LLM backend is unavailable"}
@@ -3542,8 +3187,8 @@ class GridAPIServer:
         if key_update and callable(save):
             try:
                 save(key_update)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         backend_cls = getattr(self.runtime, "LLMBackend", None)
         if backend_cls is None:
             return 500, {"ok": False, "error": "LLM backend is unavailable"}
@@ -3558,14 +3203,14 @@ class GridAPIServer:
         if runtime_tools is not None:
             try:
                 runtime_tools.backend = backend
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         recaller = getattr(self.orchestrator, "recaller", None)
         if recaller is not None:
             try:
                 recaller.backend = backend
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         updates: Dict[str, Any] = {
             "backend_type": provider,
             "base_url": base_url,
@@ -3575,8 +3220,8 @@ class GridAPIServer:
         if callable(save):
             try:
                 save(updates)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         return 200, {
             "ok": True,
             "provider": provider,
@@ -3600,8 +3245,8 @@ class GridAPIServer:
         if callable(save):
             try:
                 save({"model": model})
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         return 200, {"ok": True, "model": model, "backend": getattr(backend, "type", "")}
 
     def _security_info(self) -> Dict[str, Any]:
@@ -3640,15 +3285,15 @@ class GridAPIServer:
             try:
                 runs = db.list_subagent_runs(20)
                 counts = db.subagent_counts()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         jobs = []
         try:
             from grid_core.subagent_jobs import list_jobs
 
             jobs = list_jobs(limit=20, workspace=workspace)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         return {
             "ok": True,
             "enabled": policy["enabled"],
@@ -3892,8 +3537,8 @@ class GridAPIServer:
         relative = str(target)
         try:
             relative = str(target.relative_to(HERE.resolve()))
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         return 200, {
             "ok": True,
             "file": {
@@ -3976,8 +3621,8 @@ class GridAPIServer:
         if recaller is not None and hasattr(recaller, "profile_entries"):
             try:
                 items.extend(recaller.profile_entries())
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         counts = {}
         tombstones = []
         if db is not None:
@@ -3985,8 +3630,8 @@ class GridAPIServer:
                 items.extend(db.list_memory_items(limit=200))
                 counts = db.memory_counts()
                 tombstones = db.list_memory_tombstones(50)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         model_entries = []
         nudges = []
         if recaller is not None:
@@ -4264,8 +3909,8 @@ class GridAPIServer:
                         f"refs={data.get('refs', 0)} tombstones={data.get('tombstones', 0)} "
                         f"embeddings={data.get('embeddings', 0)}"
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
             return (
                 f"{tools._memory_status()}{counts}\n\n"
                 "Tip: /memory list shows provenance; /memory search <q> uses hybrid recall; "
@@ -4626,8 +4271,8 @@ class GridAPIServer:
             if callable(save):
                 try:
                     save({"security": security})
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
             return message
         if sub == "authorized":
             return "Use /rea authorized <url> from the desktop to run a teardown."
@@ -5219,8 +4864,8 @@ class GridAPIServer:
             if hasattr(backend, "reset_usage"):
                 try:
                     backend.reset_usage()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
 
             if not resume:
                 emit(
@@ -5334,8 +4979,8 @@ class GridAPIServer:
                 if Tools is not None:
                     try:
                         Tools.cancel_token = cancel_event
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        note_swallowed(exc)
                 runtime.set_event_sink(sink)
                 runtime.set_policy_override(policy)
                 process_kwargs: Dict[str, Any] = {
@@ -5356,13 +5001,13 @@ class GridAPIServer:
                 try:
                     runtime.set_event_sink(None)
                     runtime.set_policy_override(None)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
                 if Tools is not None:
                     try:
                         Tools.cancel_token = previous_cancel
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        note_swallowed(exc)
 
             current_run = self.main_runs.store.get(run_id) or run
             cancelled = bool(
@@ -5449,8 +5094,8 @@ class GridAPIServer:
                 voice_cfg = loader() if callable(loader) else {}
                 if voice_cfg and client_header != "web":
                     voice_auto_speak(display_text, voice_cfg)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             emit({"type": "STEP_FINISHED", "stepName": step_name})
 
             current_run = self.main_runs.store.get(run_id) or current_run
@@ -5505,8 +5150,8 @@ class GridAPIServer:
                     self._record_turn(
                         prompt, assistant_text, session_id=thread_id
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
             status = "cancelled" if cancelled else "completed"
             outcome_type = "cancelled" if cancelled else "success"
             self.main_runs.finish_run(
@@ -5650,8 +5295,8 @@ class GridAPIServer:
             if stream is not None:
                 try:
                     stream.close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
 
     def _agent_side(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
         """One-shot side chat about the current thread without touching tools/runs."""
@@ -5753,8 +5398,8 @@ class GridAPIServer:
                 f"side chat thread={str(body.get('threadId') or '')[:64]} "
                 f"context_chars={len(context_text)}"
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         return 200, {
             "ok": True,
             "answer": answer[:16000],
@@ -6742,8 +6387,8 @@ class GridAPIServer:
                     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
                     try:
                         context.minimum_version = ssl.TLSVersion.TLSv1_2
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        note_swallowed(exc)
                     context.load_cert_chain(
                         certfile=str(cert_path), keyfile=str(key_path)
                     )
@@ -6762,28 +6407,28 @@ class GridAPIServer:
             if room.get("status") == "thinking":
                 try:
                     self.dna.set_status(room["id"], "idle")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
         if self.host not in ("127.0.0.1", "localhost", "::1"):
             self._discovery = DiscoveryResponder(self.port)
             self._discovery.start()
         if self.scheduler_enabled:
             try:
                 self.schedules.start()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         try:
             self.gateway.start()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         try:
             self.main_runs.resume_pending()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         try:
             self._resume_pending_subagent_jobs()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         updates_cfg = (
             self.config.get("updates") if isinstance(self.config, dict) else None
         )
@@ -6798,24 +6443,24 @@ class GridAPIServer:
     def stop(self) -> None:
         try:
             self.gateway.stop()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         try:
             self.schedules.stop()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         if self._discovery is not None:
             self._discovery.stop()
             self._discovery = None
         if self._httpd is not None:
             try:
                 self._httpd.shutdown()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             try:
                 self._httpd.server_close()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             self._httpd = None
         if self._thread is not None:
             self._thread.join(timeout=2)
@@ -6832,8 +6477,8 @@ def run_api(orchestrator, console, config: Optional[Dict[str, Any]] = None, tool
             manager = PocketBaseManager()
             tools.pb = manager
             atexit.register(manager.stop)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
     cfg = (config or {}).get("api") or {}
     host = str(cfg.get("host") or DEFAULT_HOST)
     try:

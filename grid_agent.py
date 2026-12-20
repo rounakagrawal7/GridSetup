@@ -1,3 +1,4 @@
+from grid_core.errors import note_swallowed
 """
 GRID v3 — System Manager Agent
 Ollama, LM Studio, Magnitude, OpenRouter & OpenAI backends. Web, network, system tools, streaming, planner, config, export.
@@ -75,8 +76,8 @@ if sys.platform.startswith("win"):
     for _stream in (sys.stdout, sys.stderr):
         try:
             _stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
 HAS_OPENAI = False
 HAS_OLLAMA = False
@@ -141,48 +142,13 @@ OLLAMA_NUM_CTX = 16384
 LMSTUDIO_PORT = 1234
 MAGNITUDE_PORT = 10100
 MAGNITUDE_DEFAULT_URL = "http://127.0.0.1:10100/inference/v1"
-OPENAI_COMPATIBLE_BACKENDS = (
-    "lm_studio", "magnitude", "openrouter", "openai",
-    "gemini", "groq", "deepseek", "xai", "mistral",
+from grid_core.provider_presets import (
+    OPENAI_COMPATIBLE_BACKENDS,
+    OPENAI_PROVIDER_DEFAULT_URLS,
+    OPENAI_PROVIDER_KEY_FIELDS,
+    OPENAI_PROVIDER_KEY_URLS,
+    OPENAI_PROVIDER_LABELS,
 )
-OPENAI_PROVIDER_KEY_FIELDS = {
-    "openrouter": "openrouter_api_key",
-    "openai": "openai_api_key",
-    "gemini": "gemini_api_key",
-    "groq": "groq_api_key",
-    "deepseek": "deepseek_api_key",
-    "xai": "xai_api_key",
-    "mistral": "mistral_api_key",
-}
-OPENAI_PROVIDER_DEFAULT_URLS = {
-    "lm_studio": "http://localhost:1234/v1",
-    "magnitude": MAGNITUDE_DEFAULT_URL,
-    "openrouter": "https://openrouter.ai/api/v1",
-    "openai": "https://api.openai.com/v1",
-    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
-    "groq": "https://api.groq.com/openai/v1",
-    "deepseek": "https://api.deepseek.com/v1",
-    "xai": "https://api.x.ai/v1",
-    "mistral": "https://api.mistral.ai/v1",
-}
-OPENAI_PROVIDER_LABELS = {
-    "openrouter": "OpenRouter",
-    "openai": "OpenAI",
-    "gemini": "Gemini",
-    "groq": "Groq",
-    "deepseek": "DeepSeek",
-    "xai": "xAI",
-    "mistral": "Mistral",
-}
-OPENAI_PROVIDER_KEY_URLS = {
-    "openrouter": "https://openrouter.ai/keys",
-    "openai": "https://platform.openai.com/api-keys",
-    "gemini": "https://aistudio.google.com/app/apikey",
-    "groq": "https://console.groq.com/keys",
-    "deepseek": "https://platform.deepseek.com/api_keys",
-    "xai": "https://console.x.ai/",
-    "mistral": "https://console.mistral.ai/api-keys",
-}
 CAPABILITY_GROUPS = [
     "Computer Use", "Files", "Shell", "Web", "Network", "Netcat",
     "System", "Data & Code", "DB", "OSINT", "Comms", "Vision",
@@ -319,14 +285,14 @@ def ensure_deps(install_missing: bool = False):
                 import duckdb as _duckdb
                 globals()["_duckdb"] = _duckdb
                 globals()["HAS_DUCKDB"] = True
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
     try:
         from grid_tools import refresh_optional_imports
 
         refresh_optional_imports()
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc)
     console.print()
 
 
@@ -524,8 +490,8 @@ class LLMBackend:
                     actual=actual,
                     config=cfg,
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     # ── Native tool calling (core tools only) ─────────────────────────
     #
@@ -699,8 +665,8 @@ class LLMBackend:
             ) or self._field(usage, "prompt_cache_hit_tokens", 0) or 0
             self.last_cache_usage["cached_input"] += int(cached or 0)
             self.last_cache_usage["calls"] += 1
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def supports_native_tools(self) -> bool:
         if self.type in OPENAI_COMPATIBLE_BACKENDS:
@@ -775,8 +741,8 @@ class LLMBackend:
                     text_parts.append(str(text))
                     try:
                         stream_cb(str(text))
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        note_swallowed(exc)
                 for raw in self._field(delta, "tool_calls", None) or []:
                     index = int(self._field(raw, "index", 0) or 0)
                     entry = pending.setdefault(
@@ -884,8 +850,8 @@ class LLMBackend:
                     text_parts.append(str(text))
                     try:
                         stream_cb(str(text))
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        note_swallowed(exc)
                 calls.extend(self._ollama_calls_from_message(message))
             self._add_usage(prompt_tokens, output_tokens)
             return {
@@ -1084,8 +1050,8 @@ class LLMBackend:
                         prompt_cost = float(p.get("prompt", 0)) * 1_000_000
                         completion_cost = float(p.get("completion", 0)) * 1_000_000
                         pricing[pid] = (prompt_cost, completion_cost)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         return pricing
 
 
@@ -1112,8 +1078,8 @@ def _local_port_from_url(url: str) -> Optional[Tuple[str, int]]:
             if parsed.port:
                 return "127.0.0.1", parsed.port
             return "127.0.0.1", 443 if parsed.scheme == "https" else 80
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc)
     return None
 
 
@@ -1320,16 +1286,16 @@ class Recaller:
                         history, session_id="local", source="terminal",
                         project=self.current_project(),
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
         return self._transcript_obj
 
     def ensure_transcript(self) -> None:
         """Initialize the transcript index now (before adding a new turn)."""
         try:
             self._transcript()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def _user_model(self) -> UserModel:
         path = os.path.join(REFS_DIR, "user_model.json")
@@ -1358,15 +1324,15 @@ class Recaller:
             model = self._user_model()
             if facts:
                 model.sync_facts(facts, source="profile")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def _record_user_model_fact(self, fact: str, source: str = "profile") -> None:
         try:
             self._user_model().observe(fact, source=source)
             self._sync_user_model_from_profile()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     # -- memory nudges (candidate durable facts awaiting confirmation) ---
     CANDIDATE_FACT_RE = re.compile(
@@ -1441,8 +1407,8 @@ class Recaller:
                 try:
                     if self.db._is_tombstoned("profile", candidate):
                         continue
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
             if len(pending) >= self.MAX_PENDING_NUDGES:
                 for old in pending:
                     old["status"] = "dismissed"
@@ -1649,24 +1615,24 @@ class Recaller:
                     )
                 except TypeError:
                     transcript.append_pair(session_id, text, reply)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         try:
             self.observe_turn(text)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         try:
             self._sync_user_model_from_profile()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         try:
             self.tick()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         try:
             self._maybe_background_summary(session_id)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def _load_persona(self) -> str:
         try:
@@ -1787,8 +1753,8 @@ class Recaller:
                 turn_start=self.turn,
                 turn_end=self.turn,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def _profile_tombstoned(self, fact: str) -> bool:
         if self.db is None:
@@ -1842,12 +1808,12 @@ class Recaller:
                     turn_start=self.turn,
                     turn_end=self.turn,
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         try:
             self._user_model().forget(old_fact)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         self._record_profile_provenance(new_fact, source_kind="user")
         self._record_user_model_fact(new_fact, source="user")
         return removed
@@ -1908,13 +1874,13 @@ class Recaller:
                         source_kind="profile",
                         status="forgotten",
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
         for removed_fact in removed_facts:
             try:
                 self._user_model().forget(removed_fact)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         return f"Removed {removed} profile fact(s) matching: {fact}"
 
     def profile_text(self) -> str:
@@ -1943,8 +1909,8 @@ class Recaller:
         self._save_persona()
         try:
             self._user_model().clear()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         return "User profile cleared."
 
     def _merge_facts(self, facts: List[str], source_kind: str = "distilled") -> int:
@@ -2033,8 +1999,8 @@ class Recaller:
                         f"profile batch {batch_no}/{total_batches} "
                         f"({len(batch)} user messages)"
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
             try:
                 response = self.backend.chat(
                     [
@@ -2074,13 +2040,13 @@ class Recaller:
             if Tools.ref_index is None:
                 Tools.ref_index = RefIndex(REFS_DIR)
             Tools.ref_index.index_file(rid, result, tool_name, target)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         if self.db is not None:
             try:
                 self.db.store_memory_ref(rid, tool_name, target, result[:500], path)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         return rid
 
     def read_ref(self, ref_id: str) -> str:
@@ -2112,8 +2078,8 @@ class Recaller:
                     "=== USER MODEL (inferred preferences; use gently) ===\n"
                     + described
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         project = self.current_project()
         cfg = None
         try:
@@ -2136,8 +2102,8 @@ class Recaller:
                     recalled = self.db.search_memory(user_input, 5)
                     if recalled:
                         blocks.append("=== RECALLED MEMORY (relevant context) ===\n" + recalled)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
         try:
             matches = self.search_transcripts(user_input, limit=3)
             if matches:
@@ -2145,8 +2111,8 @@ class Recaller:
                     "=== PAST SESSION MATCHES (transcript search) ===\n"
                     + TranscriptIndex.format_rows(matches)
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         try:
             pending = self.pending_nudges()[:3]
             if pending:
@@ -2159,8 +2125,8 @@ class Recaller:
                     "Save with /memory nudge accept <id> or dismiss with /memory nudge dismiss <id>."
                 )
                 blocks.append("\n".join(lines))
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         return "\n\n".join(blocks)
 
     def profile_entries(self) -> List[Dict[str, Any]]:
@@ -2303,8 +2269,8 @@ class Recaller:
                         source_kind="distill",
                         project=project,
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
 
     def tick(self):
         self.turn += 1
@@ -2370,8 +2336,8 @@ class Recaller:
             with open(temp, "w", encoding="utf-8") as handle:
                 json.dump(data, handle, indent=2)
             os.replace(temp, path)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
 
     def _summary_saved(
         self, session_id: str, summary: str, source: str = "summary"
@@ -2501,8 +2467,8 @@ def emit_event(event: Dict[str, Any]) -> None:
         return
     try:
         sink(event)
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc)
 
 
 _bind_tools_runtime(globals())
@@ -3051,8 +3017,8 @@ def _persist_slash_output(
             ]
         for chunk in chunks:
             pb.sync_conversation("assistant", chunk, "grid")
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc)
 
 
 def _slash_completion_pairs(text: str):
@@ -3882,8 +3848,8 @@ def main(argv=None):
         set_post_generator(_gen_post)
         set_writeup_generator(_gen_writeup)
         set_challenge_solver(_gen_challenge)
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc)
     if HAS_DUCKDB and not args.resident:
         try:
             from grid_resident import ensure_db_available
@@ -3903,8 +3869,8 @@ def main(argv=None):
                         "  GRID Life is already resident and owns the database."
                     )
                     return 0
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             console.print(f"  [red]Cannot open grid_data.duckdb: {e}[/]")
             console.print(
                 "  Close the other GRID process, then start again."
@@ -3956,12 +3922,12 @@ def main(argv=None):
                 if db is not None:
                     try:
                         db.close()
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        note_swallowed(exc)
                     Tools.db = None
                 launch_detached()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         atexit.register(_resume_resident)
 
     if args.api:
@@ -4026,8 +3992,8 @@ def main(argv=None):
         if Tools.pb:
             try:
                 Tools.pb.sync_memory(Tools.memory_ref.history, "grid")
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             Tools.pb.stop()
 
     atexit.register(_pb_cleanup)
@@ -4130,8 +4096,8 @@ def main(argv=None):
                             padding=(0, 1),
                         ))
                         Tools.life.mark_delivered(message["id"])
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
             while True:
                 try:
                     user_input = read_input(f"[bold {M}]You[/]")
@@ -5254,13 +5220,13 @@ def main(argv=None):
                         from grid_core.voice import voice_auto_speak
 
                         voice_auto_speak(response, load_config())
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        note_swallowed(exc)
                     if recaller is not None:
                         try:
                             recaller.ensure_transcript()
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            note_swallowed(exc)
                     memory.add_turn(user_input, response)
                     if recaller is not None:
                         try:
@@ -5269,8 +5235,8 @@ def main(argv=None):
                                 after_turn(user_input, response)
                             else:
                                 recaller.tick()
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            note_swallowed(exc)
                     if Tools.pb and Tools.pb.token:
                         Tools.pb.sync_conversation("user", user_input[:500], "grid")
                         Tools.pb.sync_conversation("assistant", response[:500], "grid")

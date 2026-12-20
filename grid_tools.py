@@ -7,6 +7,8 @@ implementation out of the main module.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import contextlib
 import contextvars
 import json
@@ -542,8 +544,8 @@ class Tools:
                     from grid_permissions import clear_host_fallback
 
                     clear_host_fallback()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
             if Tools.cancel_token is not None and Tools.cancel_token.is_set():
                 return f"{result}\n[Cancelled by user after this step.]"
             return result
@@ -575,8 +577,8 @@ class Tools:
         except Exception:
             try:
                 proc.kill()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
 
     @staticmethod
     def _host_fallback_approved(tool_name: str, tool_input: str) -> bool:
@@ -585,8 +587,8 @@ class Tools:
 
             if consume_host_fallback(tool_name, tool_input):
                 return True
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         try:
             policy = Tools.current_policy()
             approve = getattr(policy, "approve_host_command", None)
@@ -1391,10 +1393,10 @@ class Tools:
                                 banner = raw.decode("utf-8", errors="replace").strip()[:200]
                                 with lock:
                                     results["banners"][p] = banner
-                        except Exception:
-                            pass
-            except Exception:
-                pass
+                        except Exception as exc:
+                            note_swallowed(exc)
+            except Exception as exc:
+                note_swallowed(exc)
             finally:
                 s.close()
         threads = []
@@ -1441,8 +1443,8 @@ class Tools:
             if p == "--probe" and i + 1 < len(parts):
                 try:
                     probe = bytes(int(b, 16) for b in parts[i + 1].split())
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
                 i += 2; continue
             i += 1
         try:
@@ -1700,8 +1702,8 @@ class Tools:
                 if r.returncode == 0:
                     forwarded = True
                     console.print(f"  [{M}][+] Port {port} forwarded via Windows netsh[/]")
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             if not forwarded:
                 try:
                     _pip_install("miniupnpc")
@@ -1713,8 +1715,8 @@ class Tools:
                     u.addportmapping(port, "TCP", local_ip, port, "GRID netcat chat", "")
                     forwarded = True
                     console.print(f"  [{M}][+] Port {port} forwarded via UPnP (miniupnpc)[/]")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
             if not forwarded:
                 try:
                     _pip_install("upnpclient")
@@ -1735,8 +1737,8 @@ class Tools:
                             forwarded = True
                             console.print(f"  [{M}][+] Port {port} forwarded via UPnP (upnpclient)[/]")
                             break
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
             share_msg = (
                 f"To connect to me:\n"
                 f"  nc {public_ip} {port}\n"
@@ -1753,8 +1755,8 @@ class Tools:
                     if hasattr(console, "_live_render") and console._live_render:
                         console._live_render.stop()
                         console._live_render = None
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc)
                 try:
                     import msvcrt as _ms
                     _have_msvcrt = True
@@ -2137,8 +2139,8 @@ class Tools:
         lines.append(f"CWD:           {Tools.workspace}")
         try:
             lines.append(f"CPU cores:     {os.cpu_count()}")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         try:
             if sys.platform.lower().startswith("win"):
                 mem = subprocess.run(
@@ -2169,8 +2171,8 @@ class Tools:
                 r2 = subprocess.run(["df", "-h", "--total"], capture_output=True, text=True, timeout=10)
                 if r2.returncode == 0:
                     lines.append(f"Disk:\n{r2.stdout.strip()}")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc)
         try:
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             s.connect(("8.8.8.8", 80))
@@ -3160,8 +3162,8 @@ Comment Data:
                 except Exception:
                     try:
                         Tools._ghostcam_process.kill()
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        note_swallowed(exc)
                 Tools._ghostcam_process = None
                 return "ghostcam-finder stopped."
             return "ghostcam-finder is not running."
@@ -3770,8 +3772,8 @@ Comment Data:
                 from grid_core.skill_usage import record_skill_usage
 
                 record_skill_usage(str(name or "").strip(), "load")
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         return text
 
     @staticmethod
@@ -3786,8 +3788,8 @@ Comment Data:
                 from grid_core.skill_usage import record_skill_usage
 
                 record_skill_usage(str(spec).split("/", 1)[0].strip(), "read")
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         return text
 
     @staticmethod
@@ -3987,8 +3989,8 @@ Comment Data:
                         )
                     ),
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             try:
                 from grid_core.tool_result import ToolResult
 
@@ -4003,8 +4005,8 @@ Comment Data:
                         "value": contract,
                     }
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             emit_event(
                 {
                     "type": "TOOL_CALL_RESULT",
@@ -4033,8 +4035,8 @@ Comment Data:
                             "value": surface,
                         }
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
             if tool_name == "rea":
                 reported = re.search(r"^Report:\s*(.+)$", result or "", re.M)
                 if reported:
@@ -4156,8 +4158,8 @@ Comment Data:
                 atoms = conn.execute("SELECT COUNT(*) FROM memory_atoms").fetchone()[0]
                 scenarios = conn.execute("SELECT COUNT(*) FROM memory_scenarios").fetchone()[0]
                 refs = conn.execute("SELECT COUNT(*) FROM memory_refs").fetchone()[0]
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         lines = [
             f"Atoms (facts):  {atoms}",
             f"Scenarios:      {scenarios}",
