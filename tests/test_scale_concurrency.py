@@ -16,6 +16,8 @@ from grid_api import GridAPIServer, ThreadStore
 from grid_core import provider_presets
 from grid_core.api_commands import CommandHandlersMixin
 from grid_core.api_data import DataEndpointsMixin
+from grid_core.api_dna import DnaEndpointsMixin
+from grid_core.api_ops import GatewayOpsMixin
 from grid_core.api_stores import PairingManager, SSEStream, ThreadStore as StoreImpl
 from grid_core.errors import error_log_path, note_swallowed
 from grid_db import GridDB
@@ -243,8 +245,14 @@ class RefactorHealthTests(unittest.TestCase):
         self.assertEqual(StoreImpl.__module__, "grid_core.api_stores")
         self.assertTrue(issubclass(grid_api.GridAPIServer, CommandHandlersMixin))
         self.assertTrue(issubclass(grid_api.GridAPIServer, DataEndpointsMixin))
+        self.assertTrue(issubclass(grid_api.GridAPIServer, GatewayOpsMixin))
+        self.assertTrue(issubclass(grid_api.GridAPIServer, DnaEndpointsMixin))
         self.assertEqual(CommandHandlersMixin.__module__, "grid_core.api_commands")
         self.assertEqual(DataEndpointsMixin.__module__, "grid_core.api_data")
+        import grid_core.slash_metadata as slash_metadata
+
+        self.assertIs(grid_agent.SLASH_COMMANDS, slash_metadata.SLASH_COMMANDS)
+        self.assertIs(grid_agent._slash_completion_pairs, slash_metadata._slash_completion_pairs)
 
     def test_swallowed_exceptions_are_recorded_with_location(self):
         with tempfile.TemporaryDirectory() as tmp:
