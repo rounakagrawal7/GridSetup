@@ -141,7 +141,48 @@ OLLAMA_NUM_CTX = 16384
 LMSTUDIO_PORT = 1234
 MAGNITUDE_PORT = 10100
 MAGNITUDE_DEFAULT_URL = "http://127.0.0.1:10100/inference/v1"
-OPENAI_COMPATIBLE_BACKENDS = ("lm_studio", "magnitude", "openrouter", "openai")
+OPENAI_COMPATIBLE_BACKENDS = (
+    "lm_studio", "magnitude", "openrouter", "openai",
+    "gemini", "groq", "deepseek", "xai", "mistral",
+)
+OPENAI_PROVIDER_KEY_FIELDS = {
+    "openrouter": "openrouter_api_key",
+    "openai": "openai_api_key",
+    "gemini": "gemini_api_key",
+    "groq": "groq_api_key",
+    "deepseek": "deepseek_api_key",
+    "xai": "xai_api_key",
+    "mistral": "mistral_api_key",
+}
+OPENAI_PROVIDER_DEFAULT_URLS = {
+    "lm_studio": "http://localhost:1234/v1",
+    "magnitude": MAGNITUDE_DEFAULT_URL,
+    "openrouter": "https://openrouter.ai/api/v1",
+    "openai": "https://api.openai.com/v1",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "groq": "https://api.groq.com/openai/v1",
+    "deepseek": "https://api.deepseek.com/v1",
+    "xai": "https://api.x.ai/v1",
+    "mistral": "https://api.mistral.ai/v1",
+}
+OPENAI_PROVIDER_LABELS = {
+    "openrouter": "OpenRouter",
+    "openai": "OpenAI",
+    "gemini": "Gemini",
+    "groq": "Groq",
+    "deepseek": "DeepSeek",
+    "xai": "xAI",
+    "mistral": "Mistral",
+}
+OPENAI_PROVIDER_KEY_URLS = {
+    "openrouter": "https://openrouter.ai/keys",
+    "openai": "https://platform.openai.com/api-keys",
+    "gemini": "https://aistudio.google.com/app/apikey",
+    "groq": "https://console.groq.com/keys",
+    "deepseek": "https://platform.deepseek.com/api_keys",
+    "xai": "https://console.x.ai/",
+    "mistral": "https://console.mistral.ai/api-keys",
+}
 CAPABILITY_GROUPS = [
     "Computer Use", "Files", "Shell", "Web", "Network", "Netcat",
     "System", "Data & Code", "DB", "OSINT", "Comms", "Vision",
@@ -353,17 +394,9 @@ class LLMBackend:
                 console.print("[red][x] 'openai' package required. Install: pip install openai[/red]")
                 sys.exit(1)
             cfg = load_config()
-            key_name = ""
-            label = "OpenAI-compatible"
-            key_url = ""
-            if self.type == "openrouter":
-                key_name = "openrouter_api_key"
-                label = "OpenRouter"
-                key_url = "https://openrouter.ai/keys"
-            elif self.type == "openai":
-                key_name = "openai_api_key"
-                label = "OpenAI"
-                key_url = "https://platform.openai.com/api-keys"
+            key_name = OPENAI_PROVIDER_KEY_FIELDS.get(self.type, "")
+            label = OPENAI_PROVIDER_LABELS.get(self.type, "OpenAI-compatible")
+            key_url = OPENAI_PROVIDER_KEY_URLS.get(self.type, "")
             if key_name:
                 api_key = cfg.get(key_name, "")
                 if not api_key:
@@ -989,10 +1022,9 @@ class LLMBackend:
             try:
                 ak = "lm-studio"
                 cfg = load_config()
-                if backend_type == "openrouter":
-                    ak = cfg.get("openrouter_api_key", "")
-                elif backend_type == "openai":
-                    ak = cfg.get("openai_api_key", "")
+                key_name = OPENAI_PROVIDER_KEY_FIELDS.get(backend_type, "")
+                if key_name:
+                    ak = str(cfg.get(key_name) or "").strip() or "missing-key"
                 elif backend_type == "magnitude":
                     ak = str(cfg.get("magnitude_api_key") or "").strip() or "magnitude-local"
                 client = OpenAI(base_url=base_url, api_key=ak)
@@ -1141,47 +1173,33 @@ def ensure_server(backend_type: str) -> str:
     if backend_type == "ollama":
         host, port = "127.0.0.1", OLLAMA_PORT
         base_url = f"http://localhost:{port}"
-    elif backend_type == "openrouter":
-        base_url = "https://openrouter.ai/api/v1"
-        console.print(f"  [{M}][+][/] Using [bold]OpenRouter[/] at {base_url}")
+    elif backend_type in OPENAI_PROVIDER_KEY_FIELDS:
+        base_url = OPENAI_PROVIDER_DEFAULT_URLS[backend_type]
+        label = OPENAI_PROVIDER_LABELS.get(backend_type, backend_type)
+        key_name = OPENAI_PROVIDER_KEY_FIELDS[backend_type]
+        key_url = OPENAI_PROVIDER_KEY_URLS.get(backend_type, "")
+        console.print(f"  [{M}][+][/] Using [bold]{label}[/] at {base_url}")
         if HAS_OPENAI:
             cfg = load_config()
-            ak = cfg.get("openrouter_api_key", "")
+            ak = str(cfg.get(key_name) or "").strip()
             while not ak:
-                ak = Prompt.ask(f"  [bold yellow]Enter your OpenRouter API key[/]").strip()
+                ak = Prompt.ask(f"  [bold yellow]Enter your {label} API key[/]").strip()
                 if ak:
-                    cfg["openrouter_api_key"] = ak
+                    cfg[key_name] = ak
                     save_config(cfg)
                     console.print(f"  [{M}][+] API key saved.[/]")
                 else:
-                    console.print(f"  [red][!] API key is required for OpenRouter. Get one at https://openrouter.ai/keys[/]")
+                    console.print(
+                        f"  [red][!] API key is required for {label}. Get one at {key_url}[/]"
+                    )
             try:
                 test = OpenAI(base_url=base_url, api_key=ak)
                 test.models.list()
-                console.print(f"  [{M}][+][/] OpenRouter API key valid.[/]")
+                console.print(f"  [{M}][+][/] {label} API key valid.[/]")
             except Exception:
-                console.print(f"  [yellow][!] Could not verify OpenRouter connection. You can still try.[/]")
-        return base_url
-    elif backend_type == "openai":
-        base_url = "https://api.openai.com/v1"
-        console.print(f"  [{M}][+][/] Using [bold]OpenAI[/] at {base_url}")
-        if HAS_OPENAI:
-            cfg = load_config()
-            ak = cfg.get("openai_api_key", "")
-            while not ak:
-                ak = Prompt.ask(f"  [bold yellow]Enter your OpenAI API key[/]").strip()
-                if ak:
-                    cfg["openai_api_key"] = ak
-                    save_config(cfg)
-                    console.print(f"  [{M}][+] API key saved.[/]")
-                else:
-                    console.print(f"  [red][!] API key is required for OpenAI. Get one at https://platform.openai.com/api-keys[/]")
-            try:
-                test = OpenAI(base_url=base_url, api_key=ak)
-                test.models.list()
-                console.print(f"  [{M}][+][/] OpenAI API key valid.[/]")
-            except Exception:
-                console.print(f"  [yellow][!] Could not verify OpenAI connection. You can still try.[/]")
+                console.print(
+                    f"  [yellow][!] Could not verify {label} connection. You can still try.[/]"
+                )
         return base_url
     elif backend_type == "lm_studio":
         host, port = "127.0.0.1", LMSTUDIO_PORT
@@ -2698,10 +2716,7 @@ def _choose_backend_from_config(cfg: dict) -> LLMBackend:
 
     defaults = {
         "ollama": "http://localhost:11434",
-        "lm_studio": "http://localhost:1234/v1",
-        "magnitude": MAGNITUDE_DEFAULT_URL,
-        "openrouter": "https://openrouter.ai/api/v1",
-        "openai": "https://api.openai.com/v1",
+        **OPENAI_PROVIDER_DEFAULT_URLS,
     }
     base_url = (cfg.get("base_url") or defaults.get(backend_type, "")).rstrip("/")
     model = (cfg.get("model") or "").strip()
@@ -2725,13 +2740,13 @@ def _choose_backend_from_config(cfg: dict) -> LLMBackend:
             console.print("  Available: " + ", ".join(models[:12]))
             console.print(f"  Install it with: ollama pull {model}")
             sys.exit(2)
-    elif backend_type == "openrouter":
-        if not cfg.get("openrouter_api_key"):
-            console.print("[red][x] OpenRouter selected, but no openrouter_api_key in config.json.[/red]")
-            sys.exit(2)
-    elif backend_type == "openai":
-        if not cfg.get("openai_api_key"):
-            console.print("[red][x] OpenAI selected, but no openai_api_key in config.json.[/red]")
+    elif backend_type in OPENAI_PROVIDER_KEY_FIELDS:
+        key_field = OPENAI_PROVIDER_KEY_FIELDS[backend_type]
+        if not cfg.get(key_field):
+            label = OPENAI_PROVIDER_LABELS.get(backend_type, backend_type)
+            console.print(
+                f"[red][x] {label} selected, but no {key_field} in config.json.[/red]"
+            )
             sys.exit(2)
     elif backend_type == "lm_studio":
         if not _port_open("127.0.0.1", LMSTUDIO_PORT):
@@ -2772,8 +2787,13 @@ def choose_backend(non_interactive: bool = False) -> LLMBackend:
     if HAS_OPENAI:
         backends.append(("lm_studio", "LM Studio", "OpenAI-compatible server (default port 1234)"))
         backends.append(("magnitude", "Magnitude", "Optional local server (run magnitude serve)"))
-        backends.append(("openrouter", "OpenRouter", "Cloud LLM API (openrouter.ai)"))
+        backends.append(("openrouter", "OpenRouter", "Cloud models via openrouter.ai"))
         backends.append(("openai", "OpenAI", "OpenAI API (platform.openai.com)"))
+        backends.append(("gemini", "Gemini", "Google Gemini (OpenAI-compatible endpoint)"))
+        backends.append(("groq", "Groq", "Fast cloud inference (api.groq.com)"))
+        backends.append(("deepseek", "DeepSeek", "DeepSeek cloud models"))
+        backends.append(("xai", "xAI", "Grok models via x.ai"))
+        backends.append(("mistral", "Mistral", "Mistral cloud models"))
 
     if not backends:
         console.print(f"[{M_DIM}]No LLM backends available.\nInstall 'ollama' (pip install ollama) or 'openai' (pip install openai).[/]")
@@ -2812,9 +2832,7 @@ def choose_backend(non_interactive: bool = False) -> LLMBackend:
         saved_url = cfg.get("base_url", "")
         default_hint = saved_url or {
             "ollama": "http://localhost:11434",
-            "magnitude": MAGNITUDE_DEFAULT_URL,
-            "openrouter": "https://openrouter.ai/api/v1",
-            "openai": "https://api.openai.com/v1",
+            **OPENAI_PROVIDER_DEFAULT_URLS,
         }.get(choice_key, "http://localhost:1234/v1")
         base_url = Prompt.ask(f"  [{M}]Enter server URL[/]", default=default_hint)
 
@@ -3354,12 +3372,11 @@ def run_checks(args) -> int:
                 add(f"model {model}", model in models, ", ".join(models[:6]) if models else "no models")
             except Exception as e:
                 add("Ollama reachable", False, str(e))
-    elif backend_type == "openrouter":
-        key = cfg.get("openrouter_api_key", "")
-        add("OpenRouter key", bool(key), "set" if key else "missing")
-    elif backend_type == "openai":
-        key = cfg.get("openai_api_key", "")
-        add("OpenAI key", bool(key), "set" if key else "missing")
+    elif backend_type in OPENAI_PROVIDER_KEY_FIELDS:
+        key_field = OPENAI_PROVIDER_KEY_FIELDS[backend_type]
+        label = OPENAI_PROVIDER_LABELS.get(backend_type, backend_type)
+        key = str(cfg.get(key_field) or "").strip()
+        add(f"{label} key", bool(key), "set" if key else "missing")
     elif backend_type == "lm_studio":
         add("LM Studio reachable", _port_open("127.0.0.1", LMSTUDIO_PORT), base_url)
     elif backend_type == "magnitude":
@@ -4182,18 +4199,23 @@ def main(argv=None):
                         console.print()
                         console.print(f"[bold {M}]── API Keys ──[/]")
                         known_keys = {
-                            "openrouter_api_key": "OpenRouter — cloud LLM API access",
-                            "magnitude_api_key": "Magnitude — optional remote server key (network-enabled servers)",
-                            "youtube_api_key": "YouTube Data API v3 — full comment text extraction",
-                            "shodan_api_key": "Shodan — OSINT device/service enumeration",
-                            "virustotal_api_key": "VirusTotal — domain/IP reputation & threat intel",
-                            "github_api_key": "GitHub API — extended repository/user OSINT",
-                            "twitter_api_key": "Twitter/X API — social media OSINT",
-                            "telegram_bot_token": "Telegram Bot — send notifications & alerts",
-                            "openai_api_key": "OpenAI — GPT-based analysis alternative backend",
-                            "hunter_api_key": "Hunter.io — email pattern & domain OSINT",
-                            "ipinfo_api_key": "IPinfo.io — enhanced IP geolocation & ASN data",
-                            "abuseipdb_api_key": "AbuseIPDB — IP abuse/reputation checks",
+                            "openrouter_api_key": "OpenRouter - cloud LLM API access",
+                            "magnitude_api_key": "Magnitude - optional remote server key (network-enabled servers)",
+                            "gemini_api_key": "Google Gemini - cloud models",
+                            "groq_api_key": "Groq - fast cloud inference",
+                            "deepseek_api_key": "DeepSeek - cloud models",
+                            "xai_api_key": "xAI - Grok cloud models",
+                            "mistral_api_key": "Mistral - cloud models",
+                            "youtube_api_key": "YouTube Data API v3 - full comment text extraction",
+                            "shodan_api_key": "Shodan - OSINT device/service enumeration",
+                            "virustotal_api_key": "VirusTotal - domain/IP reputation & threat intel",
+                            "github_api_key": "GitHub API - extended repository/user OSINT",
+                            "twitter_api_key": "Twitter/X API - social media OSINT",
+                            "telegram_bot_token": "Telegram Bot - send notifications & alerts",
+                            "openai_api_key": "OpenAI - GPT-based analysis alternative backend",
+                            "hunter_api_key": "Hunter.io - email pattern & domain OSINT",
+                            "ipinfo_api_key": "IPinfo.io - enhanced IP geolocation & ASN data",
+                            "abuseipdb_api_key": "AbuseIPDB - IP abuse/reputation checks",
                         }
                         cfg = load_config()
                         keys_table = []

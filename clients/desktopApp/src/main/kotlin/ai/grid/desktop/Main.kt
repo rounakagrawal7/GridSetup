@@ -803,6 +803,11 @@ private fun App(
             "openrouter" -> !cfg["openrouter_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
             "openai" -> !cfg["openai_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
             "magnitude" -> !cfg["magnitude_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+            "gemini" -> !cfg["gemini_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+            "groq" -> !cfg["groq_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+            "deepseek" -> !cfg["deepseek_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+            "xai" -> !cfg["xai_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+            "mistral" -> !cfg["mistral_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
             else -> true
         }
     }
@@ -5931,6 +5936,41 @@ private val DEFAULT_PROVIDERS = listOf(
         "https://api.openai.com/v1",
         needsKey = true,
     ),
+    ProviderOption(
+        "gemini",
+        "Gemini",
+        "Google Gemini via OpenAI-compatible API",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        needsKey = true,
+    ),
+    ProviderOption(
+        "groq",
+        "Groq",
+        "Fast cloud inference via Groq",
+        "https://api.groq.com/openai/v1",
+        needsKey = true,
+    ),
+    ProviderOption(
+        "deepseek",
+        "DeepSeek",
+        "DeepSeek cloud models",
+        "https://api.deepseek.com/v1",
+        needsKey = true,
+    ),
+    ProviderOption(
+        "xai",
+        "xAI",
+        "Grok models via xAI",
+        "https://api.x.ai/v1",
+        needsKey = true,
+    ),
+    ProviderOption(
+        "mistral",
+        "Mistral",
+        "Mistral cloud models",
+        "https://api.mistral.ai/v1",
+        needsKey = true,
+    ),
 )
 
 private data class ProviderInfo(
@@ -7141,6 +7181,11 @@ private fun hasProviderKey(root: File, provider: String): Boolean {
         "openrouter" -> !cfg["openrouter_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
         "openai" -> !cfg["openai_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
         "magnitude" -> !cfg["magnitude_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+        "gemini" -> !cfg["gemini_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+        "groq" -> !cfg["groq_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+        "deepseek" -> !cfg["deepseek_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+        "xai" -> !cfg["xai_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+        "mistral" -> !cfg["mistral_api_key"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
         else -> true
     }
 }
@@ -7157,10 +7202,18 @@ private fun writeConfig(
     existing["base_url"] = JsonPrimitive(providerUrl.trimEnd('/'))
     existing["model"] = JsonPrimitive(model)
     if (apiKey.isNotBlank()) {
-        when (provider) {
-            "openrouter" -> existing["openrouter_api_key"] = JsonPrimitive(apiKey)
-            "openai" -> existing["openai_api_key"] = JsonPrimitive(apiKey)
-            "magnitude" -> existing["magnitude_api_key"] = JsonPrimitive(apiKey)
+        val providerKeyField = when (provider) {
+            "openrouter" -> "openrouter_api_key"
+            "openai" -> "openai_api_key"
+            "gemini" -> "gemini_api_key"
+            "groq" -> "groq_api_key"
+            "deepseek" -> "deepseek_api_key"
+            "xai" -> "xai_api_key"
+            "mistral" -> "mistral_api_key"
+            else -> ""
+        }
+        if (providerKeyField.isNotBlank()) {
+            existing[providerKeyField] = JsonPrimitive(apiKey)
         }
     }
     val file = File(root, "config.json")

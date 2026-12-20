@@ -883,12 +883,22 @@ class APITestCase(unittest.TestCase):
     def test_provider_info_and_switch(self):
         info = requests.get(f"{self.base}/provider", headers=self.headers).json()
         self.assertTrue(info["ok"])
-        self.assertEqual(len(info["providers"]), 5)
+        self.assertEqual(len(info["providers"]), 10)
         rows = {row["id"]: row for row in info["providers"]}
         ids = set(rows)
         self.assertEqual(
-            ids, {"ollama", "lm_studio", "magnitude", "openrouter", "openai"}
+            ids,
+            {
+                "ollama", "lm_studio", "magnitude", "openrouter", "openai",
+                "gemini", "groq", "deepseek", "xai", "mistral",
+            },
         )
+        self.assertEqual(
+            rows["gemini"]["default_url"],
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+        )
+        self.assertTrue(rows["groq"]["needs_key"])
+        self.assertFalse(rows["groq"]["key_set"])
         self.assertEqual(rows["magnitude"]["name"], "Magnitude")
         self.assertFalse(rows["magnitude"]["needs_key"])
         self.assertTrue(rows["magnitude"]["key_optional"])

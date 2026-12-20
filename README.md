@@ -9,7 +9,7 @@
 [![CI](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml/badge.svg)](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE.md)
-[![Tests](https://img.shields.io/badge/Tests-811%20passing-brightgreen.svg)](#validation)
+[![Tests](https://img.shields.io/badge/Tests-813%20passing-brightgreen.svg)](#validation)
 [![Clients](https://img.shields.io/badge/Clients-TUI%20%7C%20Desktop%20%7C%20Android%20%7C%20Web-7F52FF.svg)](#clients)
 [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00b894.svg)](docs/ADR-0002-kmp-agent-ui.md)
 [![Local-first](https://img.shields.io/badge/Local--First-No%20account%20required-green.svg)](#security-and-privacy)
@@ -30,7 +30,7 @@
 
 > **New to GRID?** The **[GRID Tools Test Guide](GRID_Tools_Test_Guide.docx)** is the full manual with tool descriptions, command reference and examples.
 
-> **Latest - Dec 21, 2026:** **Slash-command parity:** one canonical host catalog at `GET /api/v1/commands` (host commands + all tools + nested subcommands such as `/life goal add`) now drives autocomplete on TUI, Desktop, Android and Web. **Graphite redesign:** Web, Desktop and Android share one calm, Apple-like graphite design system - neutral surfaces, hairline separators, system typography, restrained blue accent, centered chat-first layouts, rounded composers and a compact optional avatar strip (the 3D avatar remains available fullscreen and in Ambient mode). **Memory depth pass and Web/Desktop polish:** every host chat turn (Desktop, Web, Android, host-connected TUI, gateway) now feeds `memory.md`, transcript indexing and the every-5-turn distillation; new transcript FTS5 search with LLM session summaries; a confidence-scored **user model**; reviewable **memory nudges** + duplicate consolidation; and a live **CONTEXT** meter in chat with **User model** and **Nudges** tabs in the Memory workspace. **Memory & context depth:** project-scoped hybrid recall and transcript sessions, conflict/update supersession and recency-ranked recall, profile fact replacement, opt-in background summaries with deterministic fallback, optional `tiktoken` mode, observed-usage tokenizer calibration, and per-provider prompt-cache strategies/breakpoints (OpenAI hints vs Anthropic/OpenRouter `cache_control`) - verified by the committed offline `evals/memory_eval.py` harness (10/10). See [CHANGELOG.md](CHANGELOG.md). **Compact prompt upgrade:** the always-on prompt is now ~1.9k estimated tokens (about 2.6k with native core-tool schemas) instead of ~10k, with deferred tool discovery, native tool calling, progressive skills, tool-result offload, auto-compaction and `/compact` / `/prompt` diagnostics - all 92 tools remain available; see [docs/PROMPT_AND_TOOLS.md](docs/PROMPT_AND_TOOLS.md). Also bundled: offline local video editing (`video`), recent social/web research (`last30days`), CLI-Anything app harnesses (`cli_harness`), and curated Claude-BugHunter + Superpowers Agent Skills - see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md). **Resilience & ops pass:** WhatsApp/Signal/Teams/Matrix channels + local voice-note transcription, retrying announced schedules, per-role/background/steerable/resumable subagents, named SSH/Docker machines (`machines`), auto-drafted DNA proposals + license-vetted `catalog`, skill usage (`/jobs usage|suggest`) and `ops` audit/storage/diagnostics - see [docs/RESILIENCE_AND_OPS.md](docs/RESILIENCE_AND_OPS.md).
+> **Latest - Dec 21, 2026:** **Provider breadth:** added Gemini, Groq, DeepSeek, xAI and Mistral (OpenAI-compatible) for 10 providers total. **Slash-command parity:** one canonical host catalog at `GET /api/v1/commands` (host commands + all tools + nested subcommands such as `/life goal add`) now drives autocomplete on TUI, Desktop, Android and Web. **Graphite redesign:** Web, Desktop and Android share one calm, Apple-like graphite design system - neutral surfaces, hairline separators, system typography, restrained blue accent, centered chat-first layouts, rounded composers and a compact optional avatar strip (the 3D avatar remains available fullscreen and in Ambient mode). **Memory depth pass and Web/Desktop polish:** every host chat turn (Desktop, Web, Android, host-connected TUI, gateway) now feeds `memory.md`, transcript indexing and the every-5-turn distillation; new transcript FTS5 search with LLM session summaries; a confidence-scored **user model**; reviewable **memory nudges** + duplicate consolidation; and a live **CONTEXT** meter in chat with **User model** and **Nudges** tabs in the Memory workspace. **Memory & context depth:** project-scoped hybrid recall and transcript sessions, conflict/update supersession and recency-ranked recall, profile fact replacement, opt-in background summaries with deterministic fallback, optional `tiktoken` mode, observed-usage tokenizer calibration, and per-provider prompt-cache strategies/breakpoints (OpenAI hints vs Anthropic/OpenRouter `cache_control`) - verified by the committed offline `evals/memory_eval.py` harness (10/10). See [CHANGELOG.md](CHANGELOG.md). **Compact prompt upgrade:** the always-on prompt is now ~1.9k estimated tokens (about 2.6k with native core-tool schemas) instead of ~10k, with deferred tool discovery, native tool calling, progressive skills, tool-result offload, auto-compaction and `/compact` / `/prompt` diagnostics - all 92 tools remain available; see [docs/PROMPT_AND_TOOLS.md](docs/PROMPT_AND_TOOLS.md). Also bundled: offline local video editing (`video`), recent social/web research (`last30days`), CLI-Anything app harnesses (`cli_harness`), and curated Claude-BugHunter + Superpowers Agent Skills - see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md). **Resilience & ops pass:** WhatsApp/Signal/Teams/Matrix channels + local voice-note transcription, retrying announced schedules, per-role/background/steerable/resumable subagents, named SSH/Docker machines (`machines`), auto-drafted DNA proposals + license-vetted `catalog`, skill usage (`/jobs usage|suggest`) and `ops` audit/storage/diagnostics - see [docs/RESILIENCE_AND_OPS.md](docs/RESILIENCE_AND_OPS.md).
 
 ---
 
@@ -64,7 +64,7 @@
 
 ## What is GRID?
 
-**GRID is a local-first AI agent for one operator.** It runs on your machine, talks to a local model (Ollama, LM Studio or optional Magnitude) or a cloud model (OpenRouter or OpenAI), remembers you across sessions, keeps its own goals and diary, and carries a purpose-built toolkit for reconnaissance, field hardware, media, automation and development.
+**GRID is a local-first AI agent for one operator.** It runs on your machine, talks to a local model (Ollama, LM Studio or optional Magnitude) or a cloud model (OpenRouter, OpenAI, Gemini, Groq, DeepSeek, xAI, Mistral), remembers you across sessions, keeps its own goals and diary, and carries a purpose-built toolkit for reconnaissance, field hardware, media, automation and development.
 
 One Python host owns the runtime, the database and the tool policy. Every client attaches to that same host:
 
@@ -85,7 +85,7 @@ One Python host owns the runtime, the database and the tool policy. Every client
 - **Field toolkit** — 92 tools in a default checkout covering OSINT, network recon, authorized passive REA, SDR/radio, satellites, microcontrollers, computer vision, local video editing, recent social/web research, CLI-Anything app harnesses, remote SSH/Docker machines, skill catalog and ops hygiene, flight/weather, documents, browser automation and more.
 - **Safe-by-default security** — network allowlist, fail-closed Docker shell sandbox, permission modes, approval gates, redacted audit log, scoped DNA token, and cookie/CSP-protected web sessions.
 - **Four clients, one host** — Terminal workspace (TUI), Compose Desktop, Android companion and the browser-based Web Command Deck, with an AG-UI 1.0 HTTP/SSE API.
-- **Your choice of brain** — Ollama, LM Studio, Magnitude, OpenRouter or OpenAI, switchable without restarting the host from TUI, Desktop, Android or Web.
+- **Your choice of brain** - Ollama, LM Studio, Magnitude, OpenRouter, OpenAI, Gemini, Groq, DeepSeek, xAI or Mistral, switchable without restarting the host from TUI, Desktop, Android or Web.
 ---
 
 ## Highlights
@@ -111,7 +111,7 @@ One Python host owns the runtime, the database and the tool policy. Every client
 - **Subagents, browser automation, local TTS, Agent Skills, MCP client/server, OpenCode bridge.**
 - **Bundled ecosystem tools & skills** — offline local video editing (`video`, 42 FFmpeg tools), last-30-days social/web research (`last30days`), CLI-Anything harness catalog/runner for 100+ apps and CLIs (`cli_harness`), plus curated Claude-BugHunter and Superpowers Agent Skills — MIT/Apache/CC BY with notices pinned to upstream commits; see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md).
 - **Resilience, remote execution, learning loop & ops** — durable resumable/steerable main-chat runs (persisted event log, reconnect/replay, persistent approvals, mid-turn steering and queued follow-ups); eleven messaging channels behind a channel adapter SDK (Home Assistant, iMessage bridge and Google Chat added with local voice-note transcription); pluggable execution-backend SDK with a serverless HTTP sandbox backend alongside local/Docker/SSH; retry-once schedules with job announcements and in-flight protection; per-role model/limit subagents with background checkpointed runs, steering and resume; named SSH/Docker `machines` with approval; usage-tracked skills, auto-drafted (human-approved) DNA proposals and a license-vetted `catalog`; `ops` security audit/fix, storage retention and redacted diagnostics — see [docs/RESILIENCE_AND_OPS.md](docs/RESILIENCE_AND_OPS.md).
-- **Extensive verification** - 811 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
+- **Extensive verification** - 813 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
 - **Runs offline** — web bundle is prebuilt in `web/dist`; no Node.js needed to use the Web Command Deck.
 
 ---
@@ -126,7 +126,7 @@ One Python host owns the runtime, the database and the tool policy. Every client
                     Python host (grid_agent.py)
         orchestrator · tool registry · permission policy · Life · DNA
                                   │
-             Ollama / LM Studio / Magnitude / OpenRouter / OpenAI
+             Ollama / LM Studio / Magnitude / OpenRouter / OpenAI / Gemini / Groq / DeepSeek / xAI / Mistral
                                   │
         DuckDB (memory, logs, DNA refs) + optional PocketBase mirror
 ```
@@ -365,7 +365,7 @@ Open **http://127.0.0.1:8771/**.
 - **Animation preview** — click the **Play** icon in the deck or **Preview anim** in fullscreen to cycle live → Idle → Thinking → Tool → Approval → Speaking → Error without sending a prompt.
 - **Streaming chat** — Markdown, threads/replay, approval cards, `grid.ui` cards, artifacts, tool dock with quick runner, slash command palette, stop-run, token/latency chips.
 - **Model & provider routing** — the sidebar **Provider // Switch** button and clickable deck brain chip open the **Model & provider** modal:
-  - lists Ollama, LM Studio, Magnitude, OpenRouter and OpenAI with availability and key status (`ACTIVE`, `READY`, `KEY SAVED`, `KEY MISSING`, `UNAVAILABLE`);
+  - lists Ollama, LM Studio, Magnitude, OpenRouter, OpenAI, Gemini, Groq, DeepSeek, xAI and Mistral with availability and key status (`ACTIVE`, `READY`, `KEY SAVED`, `KEY MISSING`, `UNAVAILABLE`);
   - edits base URL, accepts a cloud API key (or optional Magnitude remote key) in a masked field (stored only on the host), loads and filters models;
   - switches provider via `POST /api/v1/provider`, or model within the current provider via `POST /api/v1/model`.
 - **Workspaces** — topbar/sidebar tabs for **Chat**, **Life**, **DNA**, **Canvas**, **Memory** and **Settings** (persisted locally; `/life`, `/dna`, `/canvas`, `/memory` and `/settings` in chat jump directly):
@@ -760,6 +760,11 @@ Every reply, comment and post is secret-scanned and API keys live in gitignored 
 | **Magnitude** *(optional)* | Local OpenAI-compatible (start `magnitude serve` yourself) | none locally; optional key for remote network access | `http://127.0.0.1:10100/inference/v1` |
 | **OpenRouter** | HTTPS | API key required | `https://openrouter.ai/api/v1` |
 | **OpenAI** | HTTPS | API key required | `https://api.openai.com/v1` |
+| **Gemini** | HTTPS (OpenAI-compatible) | API key required | `https://generativelanguage.googleapis.com/v1beta/openai` |
+| **Groq** | HTTPS (OpenAI-compatible) | API key required | `https://api.groq.com/openai/v1` |
+| **DeepSeek** | HTTPS (OpenAI-compatible) | API key required | `https://api.deepseek.com/v1` |
+| **xAI** | HTTPS (OpenAI-compatible) | API key required | `https://api.x.ai/v1` |
+| **Mistral** | HTTPS (OpenAI-compatible) | API key required | `https://api.mistral.ai/v1` |
 
 **Magnitude notes:** GRID never bundles, auto-installs, auto-starts, updates or downloads models for Magnitude. `magnitude_reasoning_effort` defaults to `"none"` so Gemma 4 12B/Bonsai 27B do not spend the whole reply on hidden reasoning; set `"high"`/`"low"` (or `""` to omit the field) as needed. `magnitude_api_key` is optional and only for remote Magnitude with network access enabled. If Magnitude is offline, `--check` and the provider modal show a `magnitude serve` setup hint. See [docs/MAGNITUDE.md](docs/MAGNITUDE.md) for setup and the live benchmark notes.
 
@@ -1016,7 +1021,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **811 tests** (including 16 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **13 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
+Current suite: **813 tests** (including 16 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **13 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
 
 CI runs on every push and pull request: a Windows job (web build, syntax checks, secret scan, Python tests, routing evals, wheel with bundled web/skills, portable bundle) and an Ubuntu job (shared Kotlin tests, desktop compile, Android unit tests and debug APK).
 

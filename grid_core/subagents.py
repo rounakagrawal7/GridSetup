@@ -280,6 +280,11 @@ def resolve_role_backend(
         "magnitude": "http://127.0.0.1:10100/inference/v1",
         "openrouter": "https://openrouter.ai/api/v1",
         "openai": "https://api.openai.com/v1",
+        "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "groq": "https://api.groq.com/openai/v1",
+        "deepseek": "https://api.deepseek.com/v1",
+        "xai": "https://api.x.ai/v1",
+        "mistral": "https://api.mistral.ai/v1",
     }
     if str(role.base_url or "").strip():
         base_url = str(role.base_url).strip()

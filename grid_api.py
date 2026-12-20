@@ -170,12 +170,72 @@ PROVIDERS = (    {
         "needs_key": True,
         "package": "openai",
     },
+    {
+        "id": "gemini",
+        "name": "Gemini",
+        "description": "Google Gemini via OpenAI-compatible API",
+        "default_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "needs_key": True,
+        "package": "openai",
+    },
+    {
+        "id": "groq",
+        "name": "Groq",
+        "description": "Fast cloud inference via Groq",
+        "default_url": "https://api.groq.com/openai/v1",
+        "needs_key": True,
+        "package": "openai",
+    },
+    {
+        "id": "deepseek",
+        "name": "DeepSeek",
+        "description": "DeepSeek cloud models",
+        "default_url": "https://api.deepseek.com/v1",
+        "needs_key": True,
+        "package": "openai",
+    },
+    {
+        "id": "xai",
+        "name": "xAI",
+        "description": "Grok models via xAI",
+        "default_url": "https://api.x.ai/v1",
+        "needs_key": True,
+        "package": "openai",
+    },
+    {
+        "id": "mistral",
+        "name": "Mistral",
+        "description": "Mistral cloud models",
+        "default_url": "https://api.mistral.ai/v1",
+        "needs_key": True,
+        "package": "openai",
+    },
 )
+
+PROVIDER_KEY_FIELDS = {
+    "openrouter": "openrouter_api_key",
+    "openai": "openai_api_key",
+    "magnitude": "magnitude_api_key",
+    "gemini": "gemini_api_key",
+    "groq": "groq_api_key",
+    "deepseek": "deepseek_api_key",
+    "xai": "xai_api_key",
+    "mistral": "mistral_api_key",
+}
+
+PROVIDER_REQUIRED_KEYS = {
+    "openrouter", "openai", "gemini", "groq", "deepseek", "xai", "mistral",
+}
 
 
 API_KEY_FIELDS = {
     "openrouter_api_key": "OpenRouter cloud models",
     "openai_api_key": "OpenAI cloud models",
+    "gemini_api_key": "Google Gemini cloud models",
+    "groq_api_key": "Groq cloud models",
+    "deepseek_api_key": "DeepSeek cloud models",
+    "xai_api_key": "xAI Grok cloud models",
+    "mistral_api_key": "Mistral cloud models",
     "magnitude_api_key": "Magnitude remote server (optional; only for network-enabled servers)",
     "youtube_api_key": "YouTube comments and metadata",
     "shodan_api_key": "Shodan device search",
@@ -3364,12 +3424,9 @@ class GridAPIServer:
             package = provider["package"]
             flag = "HAS_OLLAMA" if package == "ollama" else "HAS_OPENAI"
             row["available"] = bool(getattr(self.runtime, flag, False))
-            if provider["id"] == "openrouter":
-                row["key_set"] = bool(cfg.get("openrouter_api_key"))
-            elif provider["id"] == "openai":
-                row["key_set"] = bool(cfg.get("openai_api_key"))
-            elif provider["id"] == "magnitude":
-                row["key_set"] = bool(str(cfg.get("magnitude_api_key") or "").strip())
+            key_name = PROVIDER_KEY_FIELDS.get(provider["id"], "")
+            if key_name:
+                row["key_set"] = bool(str(cfg.get(key_name) or "").strip())
             else:
                 row["key_set"] = True
             rows.append(row)
@@ -3396,13 +3453,9 @@ class GridAPIServer:
         api_key = str(body.get("api_key") or "").strip()
         loader = getattr(self.runtime, "load_config", None)
         cfg = loader() if callable(loader) else {}
-        key_name = {
-            "openrouter": "openrouter_api_key",
-            "openai": "openai_api_key",
-            "magnitude": "magnitude_api_key",
-        }.get(provider, "")
-        key_required = provider in ("openrouter", "openai")
-        if key_required and not api_key and not cfg.get(key_name):
+        key_name = PROVIDER_KEY_FIELDS.get(provider, "")
+        key_required = provider in PROVIDER_REQUIRED_KEYS
+        if key_required and not api_key and not str(cfg.get(key_name) or "").strip():
             return 400, {
                 "ok": False,
                 "error": f"{info['name']} API key is required",
@@ -3474,17 +3527,13 @@ class GridAPIServer:
         api_key = str(body.get("api_key") or "").strip()
         loader = getattr(self.runtime, "load_config", None)
         cfg = loader() if callable(loader) else {}
-        key_name = {
-            "openrouter": "openrouter_api_key",
-            "openai": "openai_api_key",
-            "magnitude": "magnitude_api_key",
-        }.get(provider, "")
-        key_required = provider in ("openrouter", "openai")
+        key_name = PROVIDER_KEY_FIELDS.get(provider, "")
+        key_required = provider in PROVIDER_REQUIRED_KEYS
         key_update: Dict[str, Any] = {}
         if key_name:
             if api_key:
                 key_update[key_name] = api_key
-            elif key_required and not cfg.get(key_name):
+            elif key_required and not str(cfg.get(key_name) or "").strip():
                 return 400, {
                     "ok": False,
                     "error": f"{info['name']} API key is required",

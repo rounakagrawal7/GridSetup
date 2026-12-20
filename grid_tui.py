@@ -109,6 +109,41 @@ _PROVIDER_FALLBACK = [    {
         "default_url": "https://api.openai.com/v1",
         "needs_key": True,
     },
+    {
+        "id": "gemini",
+        "name": "Gemini",
+        "description": "Google Gemini via OpenAI-compatible API",
+        "default_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "needs_key": True,
+    },
+    {
+        "id": "groq",
+        "name": "Groq",
+        "description": "Fast cloud inference via Groq",
+        "default_url": "https://api.groq.com/openai/v1",
+        "needs_key": True,
+    },
+    {
+        "id": "deepseek",
+        "name": "DeepSeek",
+        "description": "DeepSeek cloud models",
+        "default_url": "https://api.deepseek.com/v1",
+        "needs_key": True,
+    },
+    {
+        "id": "xai",
+        "name": "xAI",
+        "description": "Grok models via xAI",
+        "default_url": "https://api.x.ai/v1",
+        "needs_key": True,
+    },
+    {
+        "id": "mistral",
+        "name": "Mistral",
+        "description": "Mistral cloud models",
+        "default_url": "https://api.mistral.ai/v1",
+        "needs_key": True,
+    },
 ]
 
 
