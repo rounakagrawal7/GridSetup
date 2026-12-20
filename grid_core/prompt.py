@@ -12,11 +12,16 @@ and native tool schemas.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from grid_core.text import estimate_tokens
+from grid_core.tokenizer import (
+    active_profile as active_tokenizer_profile,
+    calibrated_tokenizer,
+)
 
 # ── Tool taxonomy ────────────────────────────────────────────────────────────
 
@@ -217,6 +222,7 @@ GROUP_KEYWORDS: Dict[str, str] = {
     "comms": "email telegram comms message social moltbook send notify",
     "memory": "memory remember profile reference ref recall history",
     "skills": "skill catalog plugin mcp harness research last30days subagent delegate",
+    "mcp": "mcp model context protocol external server tool integration",
     "devices": "radio sdr satellite iss kubernetes cubesphere microcontroller serial esp32 arduino lora",
     "discovery": "tool search describe call discovery catalog",
 }
@@ -449,7 +455,10 @@ def visible_tool_names(
     return names
 
 
-def tool_groups_present(names: Sequence[str]) -> List[Tuple[str, str, List[str]]]:
+def tool_groups_present(
+    names: Sequence[str],
+    registry: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> List[Tuple[str, str, List[str]]]:
     name_set = set(names)
     groups: List[Tuple[str, str, List[str]]] = []
     seen: set[str] = set()
@@ -459,9 +468,21 @@ def tool_groups_present(names: Sequence[str]) -> List[Tuple[str, str, List[str]]
             groups.append((gid, label, present))
             seen.update(present)
     extra = sorted(n for n in name_set if n not in TOOL_GROUP_BY_NAME)
-    if extra:
-        groups.append(("other", "Other", extra))
-        seen.update(extra)
+    dynamic: Dict[str, Tuple[str, List[str]]] = {}
+    for name in extra:
+        info = (registry or {}).get(name) or {}
+        gid = str(info.get("group") or "other")
+        label = str(info.get("group_label") or "Other")
+        dynamic.setdefault(gid, (label, []))[1].append(name)
+    for gid in sorted(dynamic):
+        label, members = dynamic[gid]
+        if gid == "other":
+            continue
+        groups.append((gid, label, sorted(members)))
+        seen.update(members)
+    remaining = sorted(n for n in extra if n not in seen)
+    if remaining:
+        groups.append(("other", "Other", remaining))
     return groups
 
 
@@ -490,12 +511,155 @@ def get_prompt_settings(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     else:
         core = list(CORE_TOOLS)
     cache_raw = raw.get("cache") if isinstance(raw.get("cache"), dict) else {}
+    cache_enabled = bool(cache_raw.get("enabled", False))
+    cache_providers = [
+        str(item).strip().lower()
+        for item in (cache_raw.get("providers") or ["openai"])
+        if str(item).strip()
+    ]
+    try:
+        cache_ttl = int(cache_raw.get("ttl_seconds", 300))
+    except (TypeError, ValueError):
+        cache_ttl = 300
+    cache = {
+        **cache_raw,
+        "enabled": cache_enabled,
+        "providers": cache_providers,
+        "ttl_seconds": max(0, min(86400, cache_ttl)),
+        "key": str(cache_raw.get("key") or "").strip(),
+        "field": str(cache_raw.get("field") or "prompt_cache_key").strip()
+        or "prompt_cache_key",
+        "retention_field": str(
+            cache_raw.get("retention_field") or "prompt_cache_retention"
+        ).strip()
+        or "prompt_cache_retention",
+        "retention_short": str(
+            cache_raw.get("retention_short") or "in_memory"
+        ).strip()
+        or "in_memory",
+        "retention_long": str(
+            cache_raw.get("retention_long") or "24h"
+        ).strip()
+        or "24h",
+        "long_ttl_seconds": max(
+            1,
+            int(cache_raw.get("long_ttl_seconds", 3600) or 3600),
+        ),
+    }
+    parallel_read = raw.get("parallel_read_tools", True)
+    if isinstance(parallel_read, str):
+        parallel_read = parallel_read.strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
     return {
         "profile": profile,
         "native_tools": native,
         "skill_index": skill_index,
         "core_tools": core,
-        "cache": dict(cache_raw),
+        "cache": cache,
+        "parallel_read_tools": bool(parallel_read),
+    }
+
+
+PROMPT_SNAPSHOT_VERSION = 1
+
+
+def prompt_snapshot(
+    registry: Dict[str, Dict[str, Any]],
+    enabled: Optional[Iterable[str]] = None,
+    *,
+    settings: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Build the committed, deterministic prompt-surface snapshot."""
+    base_settings = dict(settings or {})
+    base_settings.setdefault("native_tools", "always")
+    snapshot: Dict[str, Any] = {
+        "version": PROMPT_SNAPSHOT_VERSION,
+        "backend_type": "ollama",
+        "model": "snapshot-model",
+    }
+    with calibrated_tokenizer({}, "ollama", "snapshot-model"):
+        for key, native in (("text", False), ("native", True)):
+            built = build_compact_prompt(
+                registry=registry,
+                enabled=enabled,
+                identity="GRID",
+                backend_type="ollama",
+                model="snapshot-model",
+                plan_mode=False,
+                mcp_available=False,
+                native_tools=native,
+                settings={**base_settings, "native_tools": "always" if native else "never"},
+            )
+            snapshot[f"{key}_prompt"] = built["text"]
+            snapshot[f"{key}_active_tools"] = built["active_names"]
+            snapshot[f"{key}_core_tools"] = built["core_names"]
+            snapshot[f"{key}_stats"] = {
+                "base_tokens": built["stats"]["base_tokens"],
+                "tool_schema_tokens": built["stats"]["tool_schema_tokens"],
+                "core_tool_tokens": built["stats"]["core_tool_tokens"],
+                "deferred_catalog_tokens": built["stats"]["deferred_catalog_tokens"],
+                "skill_tokens": built["stats"]["skill_tokens"],
+                "prompt_text_tokens": built["stats"]["prompt_text_tokens"],
+                "native_tool_tokens": built["stats"]["native_tool_tokens"],
+                "total_model_tokens": built["stats"]["total_model_tokens"],
+                "core_count": built["stats"]["core_count"],
+                "deferred_count": built["stats"]["deferred_count"],
+                "visible_tool_count": built["stats"]["visible_tool_count"],
+                "tokenizer": built["stats"].get("tokenizer"),
+            }
+            if native:
+                snapshot["native_specs"] = built["native_specs"]
+    return snapshot
+
+
+def prompt_snapshot_digest(snapshot: Dict[str, Any]) -> str:
+    payload = json.dumps(snapshot, sort_keys=True, ensure_ascii=False, indent=2)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def prompt_cache_plan(
+    settings: Optional[Dict[str, Any]],
+    backend_type: str,
+    model: str,
+    system_text: str = "",
+) -> Dict[str, Any]:
+    """Return a provider-aware, stable prompt-cache hint plan (off by default)."""
+    cache = (settings or {}).get("cache") if isinstance(settings, dict) else {}
+    cache = cache if isinstance(cache, dict) else {}
+    provider = str(backend_type or "").strip().lower()
+    providers = [
+        str(item).strip().lower()
+        for item in (cache.get("providers") or ["openai"])
+        if str(item).strip()
+    ]
+    enabled = bool(cache.get("enabled", False))
+    apply = bool(enabled and provider in providers)
+    ttl = int(cache.get("ttl_seconds") or 0)
+    long_ttl = int(cache.get("long_ttl_seconds") or 3600)
+    key = str(cache.get("key") or "").strip()
+    if apply and not key:
+        digest = hashlib.sha256(
+            f"{provider}\n{model}\n{system_text}".encode("utf-8", "replace")
+        ).hexdigest()[:24]
+        key = f"grid-{digest}"
+    return {
+        "enabled": enabled,
+        "apply": apply,
+        "provider": provider,
+        "providers": providers,
+        "key": key if apply else "",
+        "ttl_seconds": ttl,
+        "retention": (
+            str(cache.get("retention_long") or "24h")
+            if ttl >= long_ttl
+            else str(cache.get("retention_short") or "in_memory")
+        ),
+        "field": str(cache.get("field") or "prompt_cache_key"),
+        "retention_field": str(cache.get("retention_field") or "prompt_cache_retention"),
     }
 
 
@@ -545,8 +709,10 @@ def build_base_behavior_prompt(
         )
     if mcp_available:
         lines.append(
-            "MCP servers are configured; use mcp_servers to list them, mcp_tools <server> to inspect a "
-            "server, and mcp_call <server> <tool> <json> to invoke one."
+            "MCP servers are configured; their tools appear in the deferred catalog as "
+            "mcp__<server>__<tool> — discover them with tool_search, inspect with "
+            "tool_describe, then call tool_call. Raw mcp_servers/mcp_tools/mcp_call remain "
+            "available."
         )
     return "\n".join(lines).strip()
 
@@ -606,6 +772,9 @@ def render_deferred_directory(
     ]
     for _gid, label, members in groups:
         for member in members:
+            info = registry.get(member) or {}
+            if info.get("mcp_server"):
+                continue
             lines.append(f"- {member}: {label}")
     return "\n".join(lines)
 
@@ -693,11 +862,144 @@ def native_tool_specs(
     return specs
 
 
-def native_args_to_tool_input(name: str, args: Any) -> str:
-    """Convert structured native tool arguments into GRID's string tool input."""
+_NATIVE_ARG_ALIASES: Dict[str, Dict[str, str]] = {
+    "read_file": {
+        "file": "path",
+        "file_path": "path",
+        "filename": "path",
+        "filepath": "path",
+    },
+    "write_file": {
+        "file": "path",
+        "file_path": "path",
+        "filename": "path",
+        "contents": "content",
+        "text": "content",
+        "data": "content",
+    },
+    "list_directory": {
+        "directory": "path",
+        "dir": "path",
+        "folder": "path",
+    },
+    "file_search": {
+        "glob": "pattern",
+        "query": "pattern",
+        "input": "pattern",
+    },
+    "run_command": {"cmd": "command"},
+    "run_code": {"source": "code", "input": "code", "script": "code"},
+    "web_search": {"q": "query", "input": "query", "search": "query"},
+    "web_fetch": {"input": "url", "link": "url", "href": "url"},
+    "memory_add": {"text": "fact", "input": "fact", "content": "fact"},
+    "memory_recall": {"q": "query", "input": "query"},
+    "skill_search": {"q": "query", "input": "query"},
+    "skill_load": {"skill": "name", "input": "name"},
+    "tool_search": {"q": "query", "input": "query"},
+    "tool_describe": {"tool": "name", "input": "name"},
+    "tool_call": {"tool_name": "tool", "name": "tool", "args": "input", "arguments": "input"},
+}
+
+
+def _coerce_native_value(tool_name: str, key: str, value: Any, kind: str) -> Any:
+    if kind == "string":
+        if isinstance(value, str):
+            return value
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if isinstance(value, (int, float)):
+            return str(value)
+        raise ValueError(f"argument '{key}' for {tool_name} must be a string")
+    if kind == "boolean":
+        if isinstance(value, bool):
+            return value
+        text = str(value).strip().lower()
+        if text in ("true", "1", "yes", "on"):
+            return True
+        if text in ("false", "0", "no", "off"):
+            return False
+        raise ValueError(f"argument '{key}' for {tool_name} must be a boolean")
+    if kind == "integer":
+        if isinstance(value, bool):
+            raise ValueError(f"argument '{key}' for {tool_name} must be an integer")
+        try:
+            return int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"argument '{key}' for {tool_name} must be an integer"
+            ) from exc
+    if kind == "number":
+        if isinstance(value, bool):
+            raise ValueError(f"argument '{key}' for {tool_name} must be a number")
+        try:
+            return float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"argument '{key}' for {tool_name} must be a number"
+            ) from exc
+    if kind == "array":
+        if isinstance(value, (list, tuple)):
+            return list(value)
+        raise ValueError(f"argument '{key}' for {tool_name} must be an array")
+    if kind == "object":
+        if isinstance(value, dict):
+            return dict(value)
+        raise ValueError(f"argument '{key}' for {tool_name} must be an object")
+    return value
+
+
+def coerce_native_arguments(name: str, args: Any) -> Dict[str, Any]:
+    """Validate/coerce native tool arguments against the compact schema."""
     if not isinstance(args, dict):
         raise ValueError(f"arguments for {name} must be a JSON object")
     args = {str(k): v for k, v in args.items()}
+    schema = CORE_NATIVE_SCHEMAS.get(name)
+    if schema is None:
+        return args
+    parameters = schema.get("parameters") or {}
+    properties = parameters.get("properties") or {}
+    required = [str(item) for item in (parameters.get("required") or [])]
+    aliases = _NATIVE_ARG_ALIASES.get(name, {})
+    normalized: Dict[str, Any] = {}
+    unknown: List[str] = []
+    for raw_key, raw_value in args.items():
+        if raw_key.startswith("_"):
+            continue
+        if raw_key in properties:
+            key = raw_key
+        elif raw_key in aliases and aliases[raw_key] in properties:
+            key = aliases[raw_key]
+        else:
+            unknown.append(raw_key)
+            continue
+        if raw_value is None:
+            continue
+        if name == "tool_call" and key == "input" and not isinstance(raw_value, str):
+            normalized[key] = json.dumps(raw_value, ensure_ascii=False)
+            continue
+        kind = str((properties.get(key) or {}).get("type") or "")
+        normalized[key] = _coerce_native_value(name, key, raw_value, kind)
+    if unknown:
+        raise ValueError(
+            f"unexpected argument(s) for {name}: {', '.join(sorted(unknown))}"
+        )
+    for key, spec in properties.items():
+        if key not in normalized and isinstance(spec, dict) and "default" in spec:
+            default = spec.get("default")
+            normalized[key] = str(default) if not isinstance(default, str) else default
+    for key in required:
+        if key not in normalized:
+            raise ValueError(f"missing required argument: {key}")
+    for key in ("path", "command", "fact", "name"):
+        if key in required and key in normalized:
+            if isinstance(normalized[key], str) and not normalized[key].strip():
+                raise ValueError(f"missing required argument: {key}")
+    return normalized
+
+
+def native_args_to_tool_input(name: str, args: Any) -> str:
+    """Convert structured native tool arguments into GRID's string tool input."""
+    args = coerce_native_arguments(name, args)
 
     def need(key: str) -> str:
         if key not in args or args[key] is None or str(args[key]) == "":
@@ -711,27 +1013,25 @@ def native_args_to_tool_input(name: str, args: Any) -> str:
     if name == "list_directory":
         return str(args.get("path") or ".")
     if name == "file_search":
-        return str(args.get("pattern") or args.get("input") or "") or "."
+        return str(args.get("pattern") or ".") or "."
     if name == "run_command":
         return need("command")
     if name == "run_code":
-        if "code" in args and args["code"] is not None:
-            return str(args.get("code"))
-        return str(args.get("input", "") or "")
+        return str(args.get("code", "") or "")
     if name == "web_search":
-        return str(args.get("query", args.get("input", "")) or "")
+        return str(args.get("query", "") or "")
     if name == "web_fetch":
-        return str(args.get("url", args.get("input", "")) or "")
+        return str(args.get("url", "") or "")
     if name == "memory_add":
         return need("fact")
     if name == "memory_recall":
-        return str(args.get("query") or args.get("input") or "") or ""
+        return str(args.get("query") or "")
     if name == "skill_search":
-        return str(args.get("query", args.get("input", "")) or "")
+        return str(args.get("query") or "")
     if name == "skill_load":
         return need("name")
     if name == "tool_search":
-        return str(args.get("query", args.get("input", "")) or "")
+        return str(args.get("query") or "")
     if name == "tool_describe":
         return str(args.get("name") or args.get("tool") or need("name"))
     if name == "tool_call":
@@ -812,12 +1112,14 @@ def search_tools_text(
         if n not in DISCOVERY_TOOLS and (include_core or n not in core)
     ]
     if not query:
-        groups = tool_groups_present(candidates)
+        groups = tool_groups_present(candidates, registry)
         if not groups:
             return "No deferred tools are available."
         lines = ["Deferred tool groups (use tool_search with a capability/keyword):"]
         for _gid, label, members in groups:
-            lines.append(f"- {label}: " + ", ".join(members))
+            shown = members[:24]
+            suffix = f" (+{len(members) - len(shown)} more)" if len(members) > len(shown) else ""
+            lines.append(f"- {label}: " + ", ".join(shown) + suffix)
         return "\n".join(lines)
     tokens = _search_tokens(query)
     scored: List[Tuple[float, str]] = []
@@ -850,7 +1152,12 @@ def search_tools_text(
     lines = [f"Tools matching '{query}' (use tool_describe <name> for exact usage, then tool_call):"]
     for _score, name in scored[:limit]:
         info = registry.get(name) or {}
-        group = TOOL_GROUP_LABEL.get(str(info.get("group") or TOOL_GROUP_BY_NAME.get(name, "")), "Other")
+        group = str(
+            info.get("group_label")
+            or TOOL_GROUP_LABEL.get(str(info.get("group") or TOOL_GROUP_BY_NAME.get(name, "")), "Other")
+        )
+        if info.get("mcp_server"):
+            group = f"{group} · {info.get('mcp_server')}"
         lines.append(
             f"- {name} [{group}]: {_short_summary(info.get('desc', ''), 220)} "
             f"(input: {_short_summary(info.get('input_desc', ''), 140)})"
@@ -872,11 +1179,24 @@ def describe_tool_text(
     if wanted not in active:
         return f"Tool '{wanted}' is disabled or denied by the current policy."
     info = registry.get(wanted) or {}
-    group = TOOL_GROUP_LABEL.get(str(info.get("group") or TOOL_GROUP_BY_NAME.get(wanted, "")), "Other")
+    group = str(
+        info.get("group_label")
+        or TOOL_GROUP_LABEL.get(
+            str(info.get("group") or TOOL_GROUP_BY_NAME.get(wanted, "")), "Other"
+        )
+    )
     if wanted in CORE_TOOLS:
         return (
             f"{wanted} is a core tool already described above [{group}]: "
             f"{info.get('desc', '')} (input: {info.get('input_desc', '')})"
+        )
+    if info.get("mcp_server"):
+        schema_text = str(info.get("input_schema_text") or "{}")
+        return (
+            f"- {wanted} [{group} · {info.get('mcp_server')}]: {info.get('desc', '')}\n"
+            f"  input schema: {schema_text}\n"
+            f"  invoke: tool_call with INPUT as JSON "
+            + json.dumps({"tool": wanted, "input": {}}, ensure_ascii=False)
         )
     return (
         f"- {wanted} [{group}]: {info.get('desc', '')}\n"
@@ -956,6 +1276,7 @@ def build_compact_prompt(
         "deferred_count": len(deferred),
         "visible_tool_count": len(active),
         "skill_mode": skill_index,
+        "tokenizer": active_tokenizer_profile(),
     }
     return {
         "text": text,
@@ -1007,6 +1328,12 @@ def format_prompt_stats(stats: Dict[str, Any]) -> str:
         f"({int(stats.get('deferred_count') or 0)} tools)",
         f"  skill policy            {int(stats.get('skill_tokens') or 0):>6,}",
     ]
+    tokenizer = stats.get("tokenizer") if isinstance(stats.get("tokenizer"), dict) else {}
+    if tokenizer:
+        lines.append(
+            f"  tokenizer estimate      {float(tokenizer.get('chars_per_token') or 4.0):>6.2f} chars/token "
+            f"({tokenizer.get('source', 'default')})"
+        )
     failures = over_budget(stats)
     lines.append(
         "  budget: OK" if not failures else "  budget: OVER (" + "; ".join(failures) + ")"

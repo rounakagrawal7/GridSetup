@@ -56,6 +56,7 @@ from grid_core.prompt import (
     build_compact_prompt as _build_compact_prompt,
     format_prompt_stats as _format_prompt_stats,
     get_prompt_settings as _get_prompt_settings,
+    prompt_cache_plan as _prompt_cache_plan,
 )
 from grid_orchestrator import (
     GridOrchestrator,
@@ -307,6 +308,8 @@ class LLMBackend:
         self.model = model
         self.base_url = base_url.rstrip("/")
         self.last_usage = {"input": 0, "output": 0}
+        self.last_cache_usage = {"cached_input": 0, "calls": 0}
+        self.last_cache_plan: Dict[str, Any] = {}
         cfg = load_config()
         self.compress_context = bool(
             (cfg.get("life") or {}).get("compress_context", False)
@@ -334,6 +337,7 @@ class LLMBackend:
 
     def reset_usage(self):
         self.last_usage = {"input": 0, "output": 0}
+        self.last_cache_usage = {"cached_input": 0, "calls": 0}
 
     def _add_usage(self, input_tokens: int = 0, output_tokens: int = 0):
         if input_tokens:
@@ -391,12 +395,38 @@ class LLMBackend:
                     os.environ["OLLAMA_HOST"] = self.base_url
                 self._client = _ollama
 
-    def _openai_request_extras(self) -> Dict[str, Any]:
+    def _prompt_cache_plan(self, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
+        try:
+            settings = _get_prompt_settings(load_config() or {})
+            system_text = "\n".join(
+                str(message.get("content") or "")
+                for message in (messages or [])
+                if isinstance(message, dict) and message.get("role") == "system"
+            )
+            return _prompt_cache_plan(
+                settings, self.type, self.model, system_text[:8000]
+            )
+        except Exception:
+            return {"enabled": False, "apply": False}
+
+    def _openai_request_extras(
+        self, messages: Optional[List[Dict[str, Any]]] = None
+    ) -> Dict[str, Any]:
+        extra_body: Dict[str, Any] = {}
         if self.type == "magnitude" and self.reasoning_effort:
             # extra_body merges this at the JSON request top level and works
             # with older openai SDK releases that lack a reasoning_effort arg.
-            return {"extra_body": {"reasoning_effort": self.reasoning_effort}}
-        return {}
+            extra_body["reasoning_effort"] = self.reasoning_effort
+        plan = self._prompt_cache_plan(messages or [])
+        self.last_cache_plan = plan
+        if plan.get("apply") and plan.get("key"):
+            extra_body[str(plan.get("field") or "prompt_cache_key")] = plan["key"]
+            extra_body[
+                str(plan.get("retention_field") or "prompt_cache_retention")
+            ] = plan.get("retention") or "in_memory"
+        if not extra_body:
+            return {}
+        return {"extra_body": extra_body}
 
     # ── Native tool calling (core tools only) ─────────────────────────
     #
@@ -556,6 +586,15 @@ class LLMBackend:
         completion_tokens = self._field(usage, "completion_tokens", 0) or 0
         if prompt_tokens or completion_tokens:
             self._add_usage(int(prompt_tokens), int(completion_tokens))
+        try:
+            details = self._field(usage, "prompt_tokens_details", None)
+            cached = (
+                self._field(details, "cached_tokens", 0) if details is not None else 0
+            ) or self._field(usage, "prompt_cache_hit_tokens", 0) or 0
+            self.last_cache_usage["cached_input"] += int(cached or 0)
+            self.last_cache_usage["calls"] += 1
+        except Exception:
+            pass
 
     def supports_native_tools(self) -> bool:
         if self.type in OPENAI_COMPATIBLE_BACKENDS:
@@ -586,7 +625,7 @@ class LLMBackend:
             "model": self.model,
             "messages": messages,
             "temperature": temperature,
-            **self._openai_request_extras(),
+            **self._openai_request_extras(messages),
         }
         if tools:
             kwargs["tools"] = tools
@@ -766,14 +805,11 @@ class LLMBackend:
             if self.type in OPENAI_COMPATIBLE_BACKENDS:
                 resp = self._client.chat.completions.create(
                     model=self.model, messages=messages, temperature=temperature,
-                    **self._openai_request_extras(),
+                    **self._openai_request_extras(messages),
                 )
                 usage = getattr(resp, "usage", None)
                 if usage is not None:
-                    self._add_usage(
-                        getattr(usage, "prompt_tokens", 0),
-                        getattr(usage, "completion_tokens", 0),
-                    )
+                    self._usage_from_openai(resp)
                 return resp.choices[0].message.content or ""
             resp = self._client.chat(
                 model=self.model, messages=messages,
@@ -805,17 +841,14 @@ class LLMBackend:
                     stream = self._client.chat.completions.create(
                         model=self.model, messages=messages, temperature=temperature,
                         stream=True,
-                        **self._openai_request_extras(),
+                        **self._openai_request_extras(messages),
                     )
                     for chunk in stream:
                         if Tools.cancel_token is not None and Tools.cancel_token.is_set():
                             break
                         usage = getattr(chunk, "usage", None)
                         if usage is not None:
-                            self._add_usage(
-                                getattr(usage, "prompt_tokens", 0),
-                                getattr(usage, "completion_tokens", 0),
-                            )
+                            self._usage_from_openai(chunk)
                         delta = chunk.choices[0].delta.content or ""
                         if delta:
                             chunks.put(delta)

@@ -50,6 +50,30 @@ they are callable everywhere a tool is allowed, but they are kept outside the
 Dynamic skills created with `save_skill` join the deferred catalog under
 `Other`.
 
+**MCP tools are unified into the same deferred catalog.** Each tool exposed by a
+configured MCP server appears as `mcp__<server>__<tool>` in `tool_search` and
+lists under the **MCP tools** group. `tool_describe mcp__server__tool` shows the
+remote description plus its input schema, truncated to
+`mcp_servers.<server>.schema_max_chars` (default 1200 characters). Invoking it
+uses the normal `tool_call` path:
+`{"tool": "mcp__server__tool", "input": "{\"key\": \"value\"}"}`. MCP virtual
+tools are always classified `confirm`: read-only mode refuses them, auto/life
+need explicit approval or `auto_approve`, and `deny` still wins. Per-server
+`allow` lists hide disallowed tools from the catalog and reject calls;
+`max_tools` (default 200) and `tool_cache_seconds` (default 60) bound listing.
+Raw `mcp_servers`, `mcp_tools` and `mcp_call` remain available.
+
+- **Reconnect:** broken/timed-out stdio clients retry once by default
+  (`reconnect_attempts`, `reconnect_backoff_seconds`); JSON-RPC tool errors are
+  not retried.
+- **OAuth/token injection:** `mcp_servers.<server>.oauth.token_file` reads a
+  refreshed token file at launch and injects it into the server environment as
+  `MCP_OAUTH_TOKEN` (`token_env`) and `MCP_AUTHORIZATION` (`header_env` +
+  `scheme`, default `Bearer`), so secrets stay out of `config.json`, prompts and
+  status output.
+- Tool listings are cached per server; `tool_search` groups cap long lists at 24
+  names with a `(+N more)` hint, and provider schemas stay out of the prompt.
+
 **Permissions are unchanged.** `tool_call` unwraps to the target tool before
 the permission check, approval callback, audit entry and tool events run. A
 read-only target works in read-only mode, a write target is blocked there, a
@@ -61,9 +85,22 @@ and input. Disabled tools are omitted from the prompt and refused by
 
 For Ollama and OpenAI-compatible backends (LM Studio, Magnitude, OpenRouter,
 OpenAI), GRID sends only the core tool schemas as native functions. A model can
-return several tool calls in one assistant turn; GRID runs them in order in
-that turn and returns every result before the next model call.
+return several tool calls in one assistant turn; GRID returns every result in
+order before the next model call.
 
+- **Parallel safe reads:** when `prompt.parallel_read_tools` is true (default),
+  a native batch whose calls all resolve to policy-allowed read-only operations
+  (`classify_tool` + `effective_risk` both `read`, including read-only
+  `tool_call` targets) runs concurrently in a small thread pool (up to 4
+  workers) with per-call policy context. Results, step logs, tool messages and
+  checkpoints keep the model's original call order. Any write/external/unknown
+  call, approval-gated path, input error or disabled tool keeps the whole batch
+  sequential.
+- **Argument validation/coercion:** structured native arguments are validated
+  against the compact schema before dispatch — aliases such as `file_path`/
+  `cmd`/`link`/`q` resolve to canonical fields, scalar numbers/booleans coerce
+  to strings for string fields, missing required arguments and unexpected fields
+  raise a clear `Invalid arguments for ...` tool error instead of guessing.
 - Responses stream text content through the same callbacks as before.
 - A model that narrates `TOOL_CALL: ...` in native mode is still handled.
 - If a server rejects tools ("does not support tools", unknown field, etc.),
@@ -93,10 +130,17 @@ Long output never needs to fill the window:
   results. Without a ref store the result is truncated to
   `max_tool_result_chars` (default 3000).
 - **Auto-compaction:** when the request approaches the context budget, older
-  messages are replaced by a deterministic checkpoint listing what the user
-  asked, which tools ran and short tool previews. Recent messages and any
-  assistant tool call/result pairs are kept intact. No extra model call is
-  needed, so this works offline on CPU-only machines.
+  messages are replaced by a structured deterministic checkpoint with
+  **Current goal**, **Open items** (TODO/pending/next/follow-up markers),
+  **Decisions**, **Files touched**, user requests, assistant notes, tool counts
+  and short tool previews. Recent messages and any assistant tool call/result
+  pairs are kept intact. No extra model call is needed, so this works offline on
+  CPU-only machines.
+- **Optional LLM-assisted checkpoint:** set `prompt.llm_checkpoint: true` to ask
+  the active backend to refine the deterministic checkpoint at compaction time
+  (goal/decisions/open tasks/file paths/findings, ≤1200 chars). Empty, failed or
+  `[Error]` replies silently fall back to the deterministic checkpoint; it is
+  off by default and never required.
 - **Manual compaction:** `/compact` (classic CLI, TUI, Desktop/Web host
   commands) compacts stored `memory.md` history into a checkpoint and saves it.
   `/memory context` shows the context breakdown and any compaction line.
@@ -118,7 +162,23 @@ limit it compacts at 24k estimated tokens and keeps about 6k. Override with
   "tool_result_offload_chars": 800,
   "tool_result_preview_chars": 400,
   "max_tool_result_chars": 3000,
-  "checkpoint_max_chars": 4000
+  "checkpoint_max_chars": 4000,
+  "llm_checkpoint": false,
+  "parallel_read_tools": true,
+  "cache": {
+    "enabled": false,
+    "providers": ["openai"],
+    "ttl_seconds": 300,
+    "long_ttl_seconds": 3600,
+    "retention_short": "in_memory",
+    "retention_long": "24h",
+    "key": ""
+  },
+  "tokenizer": {
+    "chars_per_token": 4.0,
+    "provider_overrides": {},
+    "model_overrides": {}
+  }
 }
 ```
 
@@ -129,6 +189,30 @@ limit it compacts at 24k estimated tokens and keeps about 6k. Override with
 - `skill_index`: `"none"`, `"names"` or `"descriptions"`.
 - `threshold_tokens`, `keep_tokens`, `reserve_tokens`: `0` derives them from
   the context window.
+- `llm_checkpoint`: off by default; see above.
+- `parallel_read_tools`: default `true`; safe read-only native batches run in
+  parallel.
+- **Provider prompt-cache hints/TTL:** off by default so arbitrary
+  OpenAI-compatible servers never receive unknown fields. When enabled, hints
+  are sent only to listed `providers` (default `["openai"]`) using a stable
+  `prompt_cache_key` derived from provider/model/stable system prefix (or
+  explicit `key`), and `prompt_cache_retention` mapped from `ttl_seconds`
+  (`"in_memory"` below `long_ttl_seconds`, default `"24h"` above). Field names
+  are configurable via `field` / `retention_field`. `LLMBackend` also records
+  `last_cache_usage.cached_input` from OpenAI-compatible
+  `prompt_tokens_details.cached_tokens` (or `prompt_cache_hit_tokens`) without
+  changing the existing `last_usage` shape. Prompt stats show whether the hint
+  applies, its provider, TTL and retention.
+- **Tokenizer calibration:** `prompt.tokenizer.chars_per_token` (4.0 default,
+  clamped 1.5–8.0) plus optional `provider_overrides` / `model_overrides`
+  calibrate every prompt/context/compaction token estimate; exact model matches
+  win, then longest substring, then provider, then default. Default behavior at
+  4.0 is unchanged and `/prompt` shows the active ratio/source.
+- **Prompt snapshots:** `tests/fixtures/prompt_snapshot.json` commits the
+  deterministic text + native prompt surface, active/core tool names, native
+  specs and budget stats for the 92-tool registry.
+  `python tools/check_prompt_snapshot.py` (CI) prints a unified diff on drift;
+  `--update` intentionally refreshes the fixture after review.
 
 ## Measured result on the same machine
 
@@ -153,8 +237,10 @@ input tokens in each call and avoiding the extra retry turn.
 ## Diagnostics and budgets
 
 - `/prompt` or `python grid_agent.py --prompt-stats` prints the token estimate
-  for base instructions, core tools, deferred catalog, skill policy and the
-  total against the budget.
+  for base instructions, core tools, deferred catalog, skill policy, the
+  calibrated tokenizer ratio and the total against the budget.
+- `python tools/check_prompt_snapshot.py` verifies the committed prompt
+  snapshot in CI and shows a unified diff when the surface changes.
 - `/memory context` prints the per-category context breakdown, Headroom
   compression state and any compaction summary.
 - The host's `grid.stats` SSE event includes `prompt` (the latest stats) and

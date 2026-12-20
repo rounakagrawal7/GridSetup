@@ -11,7 +11,7 @@ stay fast and offline-safe.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from grid_context import estimate_tokens
 
@@ -28,9 +28,10 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "tool_result_preview_chars": 400,
     "max_tool_result_chars": 3000,
     "checkpoint_max_chars": 4000,
+    "llm_checkpoint": False,
 }
 
-BOOL_KEYS = ("auto_compact",)
+BOOL_KEYS = ("auto_compact", "llm_checkpoint")
 INT_KEYS = (
     "threshold_tokens",
     "keep_tokens",
@@ -43,6 +44,20 @@ INT_KEYS = (
 
 CHECKPOINT_PREFIX = "[COMPACTED CONVERSATION CHECKPOINT]"
 TOOL_RESULT_PREFIX_RE = re.compile(r"^\s*\[Tool result(?: for ([^\]]+))?\]", re.I)
+OPEN_ITEM_RE = re.compile(
+    r"\b(?:TODO|FIXME|next step|remaining|still need|follow[- ]?up|pending|"
+    r"not yet|open task|to do)\b",
+    re.I,
+)
+DECISION_RE = re.compile(
+    r"\b(?:decided|decision|chose|chosen|switched to|will use|agreed to)\b",
+    re.I,
+)
+FILE_PATH_RE = re.compile(
+    r"(?:[A-Za-z]:\\|/)?(?:[\w.-]+/)+[\w.-]+\.[A-Za-z0-9]{1,8}\b|"
+    r"\b[\w.-]+\.(?:py|js|ts|tsx|jsx|json|md|txt|yaml|yml|toml|html|css|"
+    r"sh|ps1|kt|java|cpp|c|h|sql|env)\b"
+)
 
 
 def _as_bool(value: Any, default: bool) -> bool:
@@ -80,6 +95,9 @@ def get_compaction_settings(config: Optional[Dict[str, Any]] = None) -> Dict[str
     settings = dict(DEFAULT_SETTINGS)
     settings["auto_compact"] = _as_bool(
         merged.get("auto_compact"), DEFAULT_SETTINGS["auto_compact"]
+    )
+    settings["llm_checkpoint"] = _as_bool(
+        merged.get("llm_checkpoint"), DEFAULT_SETTINGS["llm_checkpoint"]
     )
     for key in INT_KEYS:
         minimum = 0 if key in ("threshold_tokens", "keep_tokens", "reserve_tokens") else 50
@@ -186,12 +204,73 @@ def _assistant_call_names(message: Dict[str, Any]) -> List[str]:
     return names
 
 
-def build_checkpoint(
+def extract_checkpoint_structure(
+    older_messages: Sequence[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Extract an explicit goal, open items, decisions and touched files."""
+    requests: List[str] = []
+    open_items: List[str] = []
+    decisions: List[str] = []
+    files: List[str] = []
+    seen_open: set[str] = set()
+    seen_decisions: set[str] = set()
+    seen_files: set[str] = set()
+    for message in older_messages:
+        if not isinstance(message, dict):
+            continue
+        role = str(message.get("role") or "")
+        if role == "system":
+            continue
+        content = message.get("content")
+        if not isinstance(content, str):
+            content = message_text(message)
+        stripped = content.strip()
+        if role == "user":
+            if stripped.startswith(CHECKPOINT_PREFIX):
+                continue
+            if TOOL_RESULT_PREFIX_RE.match(stripped) or stripped.startswith(
+                "[Tool result"
+            ):
+                continue
+            if stripped:
+                line = _one_line(stripped, 220)
+                if line not in requests:
+                    requests.append(line)
+        scan_text = message_text(message) if role != "user" else stripped
+        for line in str(scan_text or "").splitlines():
+            clean = _one_line(line, 150)
+            if not clean:
+                continue
+            if OPEN_ITEM_RE.search(clean) and clean not in seen_open:
+                seen_open.add(clean)
+                if len(open_items) < 6:
+                    open_items.append(clean)
+            if DECISION_RE.search(clean) and clean not in seen_decisions:
+                seen_decisions.add(clean)
+                if len(decisions) < 4:
+                    decisions.append(clean)
+        for match in FILE_PATH_RE.findall(str(scan_text or "")):
+            path = str(match or "").strip()
+            if path and path not in seen_files:
+                seen_files.add(path)
+                if len(files) < 8:
+                    files.append(path)
+    return {
+        "goal": requests[-1] if requests else "",
+        "requests": requests[-6:],
+        "open_items": open_items,
+        "decisions": decisions,
+        "files": files,
+    }
+
+
+def build_checkpoint_with_info(
     older_messages: Sequence[Dict[str, Any]],
     *,
     max_chars: int = 4000,
-) -> str:
-    """Build a deterministic checkpoint for messages being compacted."""
+    summary: str = "",
+) -> Tuple[str, Dict[str, Any]]:
+    """Build a deterministic structured checkpoint plus its extracted structure."""
     prior_lines: List[str] = []
     user_lines: List[str] = []
     assistant_lines: List[str] = []
@@ -236,13 +315,31 @@ def build_checkpoint(
             seen_previews.add(preview)
             tool_previews.append(f"- {name or 'tool'}: {preview}")
 
+    structure = extract_checkpoint_structure(older_messages)
     sections = [
         CHECKPOINT_PREFIX,
         "Earlier turns were compacted to save context. Use this checkpoint plus the "
         "recent messages below; do not ask the user to repeat what is captured here.",
     ]
+    summary_text = " ".join(str(summary or "").split()).strip()
+    if summary_text:
+        sections.append("Model summary:\n" + summary_text[:1600])
     if prior_lines:
         sections.append("Prior checkpoint:\n" + "\n".join(prior_lines[-3:])[:900])
+    if structure.get("goal"):
+        sections.append("Current goal: " + str(structure["goal"]))
+    if structure.get("open_items"):
+        sections.append(
+            "Open items:\n"
+            + "\n".join(f"- {item}" for item in structure["open_items"])
+        )
+    if structure.get("decisions"):
+        sections.append(
+            "Decisions:\n"
+            + "\n".join(f"- {item}" for item in structure["decisions"])
+        )
+    if structure.get("files"):
+        sections.append("Files touched: " + ", ".join(structure["files"]))
     if user_lines:
         sections.append(
             "User requests:\n" + "\n".join(f"- {line}" for line in user_lines[-8:])
@@ -253,15 +350,28 @@ def build_checkpoint(
             + "\n".join(f"- {line}" for line in assistant_lines[-4:])
         )
     if tool_counts:
-        summary = "; ".join(
+        summary_counts = "; ".join(
             f"{name} x{count}" for name, count in sorted(tool_counts.items())
         )
-        sections.append("Tools used: " + summary)
+        sections.append("Tools used: " + summary_counts)
     if tool_previews:
         sections.append("Key tool outputs:\n" + "\n".join(tool_previews))
     text = "\n\n".join(sections)
     if len(text) > max_chars:
         text = text[: max(0, max_chars - 32)].rstrip() + "\n\n...[checkpoint truncated]"
+    return text, structure
+
+
+def build_checkpoint(
+    older_messages: Sequence[Dict[str, Any]],
+    *,
+    max_chars: int = 4000,
+    summary: str = "",
+) -> str:
+    """Build a deterministic structured checkpoint for messages being compacted."""
+    text, _structure = build_checkpoint_with_info(
+        older_messages, max_chars=max_chars, summary=summary
+    )
     return text
 
 
@@ -279,6 +389,7 @@ def compact_messages(
     keep_tokens: int = 6000,
     checkpoint_max_chars: int = 4000,
     force: bool = False,
+    summarizer: Optional[Callable[[List[Dict[str, Any]], str], str]] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Compact older messages into a checkpoint when over threshold.
 
@@ -332,7 +443,18 @@ def compact_messages(
     if not older:
         return messages, info
 
-    checkpoint = build_checkpoint(older, max_chars=checkpoint_max_chars)
+    deterministic = build_checkpoint(older, max_chars=checkpoint_max_chars)
+    model_summary = ""
+    if callable(summarizer):
+        try:
+            model_summary = str(summarizer(list(older), deterministic) or "").strip()
+        except Exception:
+            model_summary = ""
+        if model_summary.lower().startswith("[error]"):
+            model_summary = ""
+    checkpoint, structure = build_checkpoint_with_info(
+        older, max_chars=checkpoint_max_chars, summary=model_summary
+    )
     checkpoint_message = {"role": "user", "content": checkpoint}
     new_messages = [*system, checkpoint_message, *recent]
     after_tokens = messages_tokens(new_messages)
@@ -347,6 +469,8 @@ def compact_messages(
             "checkpoint": checkpoint,
             "kept_messages": len(recent),
             "compacted_messages": len(older),
+            "structure": structure,
+            "llm_summary": bool(model_summary),
         }
     )
     return new_messages, info
@@ -359,6 +483,7 @@ def compact_history(
     keep_tokens: int = 2000,
     checkpoint_max_chars: int = 4000,
     force: bool = False,
+    summarizer: Optional[Callable[[List[Dict[str, Any]], str], str]] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Compact stored conversation history (user/assistant turns)."""
     return compact_messages(
@@ -367,6 +492,7 @@ def compact_history(
         keep_tokens=keep_tokens,
         checkpoint_max_chars=checkpoint_max_chars,
         force=force,
+        summarizer=summarizer,
     )
 
 

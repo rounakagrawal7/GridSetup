@@ -57,6 +57,7 @@ from grid_flight import flight_search, flight_tracker
 from grid_game import game_main as game_tool
 from grid_google import google_calendar
 from grid_machines import machines_main
+from grid_mcp import parse_mcp_tool_id
 from grid_micro import micro_main
 from grid_optional import nuclei_scan, pio_build, sherlock_scan
 from grid_ops import ops_main
@@ -327,15 +328,117 @@ class Tools:
         return Tools.meta_registry.get(name) or Tools.registry.get(name)
 
     @staticmethod
-    def _tool_search(query: str) -> str:
+    def _mcp_manager():
+        mcp = getattr(Tools, "mcp", None)
+        if not mcp or not callable(getattr(mcp, "names", None)):
+            return None
+        try:
+            if not mcp.names():
+                return None
+        except Exception:
+            return None
+        return mcp
+
+    @staticmethod
+    def _mcp_catalog(servers=None, refresh: bool = False):
+        mcp = Tools._mcp_manager()
+        if mcp is None or not callable(getattr(mcp, "catalog_entries", None)):
+            return {}
+        try:
+            entries = mcp.catalog_entries(servers=servers, refresh=refresh)
+        except TypeError:
+            try:
+                entries = mcp.catalog_entries()
+            except Exception:
+                return {}
+        except Exception:
+            return {}
+        if not isinstance(entries, dict):
+            return {}
+        if servers is not None:
+            wanted = {str(name) for name in servers}
+            entries = {
+                key: value
+                for key, value in entries.items()
+                if isinstance(value, dict)
+                and str(value.get("mcp_server") or "") in wanted
+            }
+        return entries
+
+    @staticmethod
+    def _mcp_tool_entry(name: str):
+        parsed = parse_mcp_tool_id(name)
+        if parsed is None:
+            return None
+        entries = Tools._mcp_catalog(servers=[parsed[0]])
+        entry = entries.get(str(name).strip())
+        return entry if isinstance(entry, dict) else None
+
+    @staticmethod
+    def _is_mcp_tool_name(name: str) -> bool:
+        parsed = parse_mcp_tool_id(name)
+        if parsed is None:
+            return False
+        manager = Tools._mcp_manager()
+        if manager is None:
+            return False
+        server, tool = parsed
+        try:
+            if server not in set(manager.names()):
+                return False
+        except Exception:
+            return False
+        config = getattr(manager, "config", {}) or {}
+        settings = config.get(server) if isinstance(config, dict) else {}
+        if not isinstance(settings, dict):
+            return False
+        if settings.get("enabled", True) is False:
+            return False
+        allow = settings.get("allow")
+        if isinstance(allow, (list, tuple)) and allow and tool not in allow:
+            return False
+        return True
+
+    @staticmethod
+    def _registry_with_mcp():
         registry = Tools.all_registry()
         active = visible_tool_names(registry, Tools.enabled)
+        entries = Tools._mcp_catalog()
+        if entries:
+            registry.update(entries)
+            active = sorted(set(active) | set(entries))
+        return registry, active
+
+    @staticmethod
+    def _run_mcp_tool(tool_name: str, tool_input: str) -> str:
+        manager = Tools._mcp_manager()
+        if manager is None:
+            return "Error: MCP client is not initialized."
+        try:
+            if callable(getattr(manager, "call_virtual", None)):
+                return str(manager.call_virtual(tool_name, str(tool_input or "")))
+            parsed = parse_mcp_tool_id(tool_name)
+            if parsed is None:
+                return f"Error: '{tool_name}' is not an MCP tool id."
+            return str(manager.call_text(parsed[0], parsed[1], str(tool_input or "")))
+        except Exception as exc:
+            return f"Error: MCP tool call failed ({exc.__class__.__name__})"
+
+    @staticmethod
+    def _tool_search(query: str) -> str:
+        registry, active = Tools._registry_with_mcp()
         return search_tools_text(registry, active, str(query or "").strip(), limit=6)
 
     @staticmethod
     def _tool_describe(name: str) -> str:
         registry = Tools.all_registry()
         active = visible_tool_names(registry, Tools.enabled)
+        if parse_mcp_tool_id(name) is not None:
+            label = str(name or "").strip()
+            entry = Tools._mcp_tool_entry(label)
+            if entry is not None and Tools._is_mcp_tool_name(label):
+                registry[label] = entry
+                active = sorted(set(active) | {label})
         return describe_tool_text(registry, active, str(name or "").strip())
 
     @staticmethod
@@ -365,9 +468,10 @@ class Tools:
         if target == "tool_call":
             return "Error: tool_call cannot call itself."
         info = Tools.get_tool_info(target)
-        if info is None:
+        is_mcp = Tools._is_mcp_tool_name(target)
+        if info is None and not is_mcp:
             return f"Unknown tool '{target}'. Use tool_search <query> to find one."
-        if target not in Tools.enabled:
+        if target not in Tools.enabled and not is_mcp:
             return f"Tool '{target}' is disabled"
         return Tools.safe_execute(target, inner)
 
@@ -417,7 +521,10 @@ class Tools:
                 )
             if target == "tool_call":
                 return "Error: tool_call cannot call itself."
-            if Tools.get_tool_info(target) is None:
+            if (
+                Tools.get_tool_info(target) is None
+                and not Tools._is_mcp_tool_name(target)
+            ):
                 return f"Unknown tool '{target}'. Use tool_search <query> to find one."
             return Tools.safe_execute(target, inner)
         # Missing policy is never permission to run: fall back to config's
@@ -3816,17 +3923,19 @@ Comment Data:
 
     @staticmethod
     def execute(tool_name: str, tool_input: str) -> str:
-        if tool_name not in Tools.enabled:
+        is_mcp = Tools._is_mcp_tool_name(tool_name)
+        if tool_name not in Tools.enabled and not is_mcp:
             return f"Tool '{tool_name}' is disabled"
         info = Tools.get_tool_info(tool_name)
-        if info:
-            if Tools._VAGUE_RE.match(tool_input.strip()) and Tools._last_tool:
-                resolved = Tools._last_input
-                console.print(f"  [dim]→ resolving '{tool_input.strip()}' as previous '{Tools._last_tool}' input[/dim]")
-                tool_input = resolved
-            else:
-                Tools._last_tool = tool_name
-                Tools._last_input = tool_input
+        if info or is_mcp:
+            if info:
+                if Tools._VAGUE_RE.match(tool_input.strip()) and Tools._last_tool:
+                    resolved = Tools._last_input
+                    console.print(f"  [dim]→ resolving '{tool_input.strip()}' as previous '{Tools._last_tool}' input[/dim]")
+                    tool_input = resolved
+                else:
+                    Tools._last_tool = tool_name
+                    Tools._last_input = tool_input
             call_id = f"call_{uuid.uuid4().hex[:12]}"
             emit_event(
                 {
@@ -3850,7 +3959,10 @@ Comment Data:
             )
             emit_event({"type": "TOOL_CALL_END", "toolCallId": call_id})
             start = time.time()
-            result = info["fn"](tool_input)
+            if is_mcp and not info:
+                result = Tools._run_mcp_tool(tool_name, tool_input)
+            else:
+                result = info["fn"](tool_input)
             if isinstance(result, str):
                 result = ANSI_ESCAPE_RE.sub("", result)
             try:

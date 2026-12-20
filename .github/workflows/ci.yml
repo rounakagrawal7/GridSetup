@@ -75,13 +75,16 @@ jobs:
       - name: Unit tests
         run: python -m unittest discover -s tests -v
 
+      - name: Prompt snapshot check
+        run: python tools/check_prompt_snapshot.py
+
       - name: Routing evals
         run: python evals/run_evals.py
 
       - name: Build wheel
         run: |
           python -m pip wheel . --no-deps -w dist
-          python -c "import zipfile,glob; w=glob.glob('dist/*.whl')[0]; n=zipfile.ZipFile(w).namelist(); assert any(x.endswith('share/grid/skills/slugify.py') for x in n); assert any(x.endswith('share/grid/third_party/ffmpeg_skill/scripts/probe.py') for x in n); assert any(x.endswith('share/grid/web/dist/index.html') for x in n); assert any(x.endswith('share/grid/skill_library/video-editing/SKILL.md') for x in n); missing=[m for m in ('grid_video.py','grid_research30.py','grid_cli_harness.py','grid_machines.py','grid_ops.py','grid_plugin_catalog.py','grid_core/plugin_catalog_data.py','grid_core/channels/base.py','grid_core/execution/serverless.py') if not any(x.endswith(m) for x in n)]; assert not missing, missing; assert not any('goal-acceptance-check' in x for x in n); print('wheel data OK')"
+          python -c "import zipfile,glob; w=glob.glob('dist/*.whl')[0]; n=zipfile.ZipFile(w).namelist(); assert any(x.endswith('share/grid/skills/slugify.py') for x in n); assert any(x.endswith('share/grid/third_party/ffmpeg_skill/scripts/probe.py') for x in n); assert any(x.endswith('share/grid/web/dist/index.html') for x in n); assert any(x.endswith('share/grid/skill_library/video-editing/SKILL.md') for x in n); missing=[m for m in ('grid_video.py','grid_research30.py','grid_cli_harness.py','grid_machines.py','grid_ops.py','grid_plugin_catalog.py','grid_core/plugin_catalog_data.py','grid_core/tokenizer.py','grid_core/channels/base.py','grid_core/execution/serverless.py') if not any(x.endswith(m) for x in n)]; assert not missing, missing; assert not any('goal-acceptance-check' in x for x in n); print('wheel data OK')"
 
       - name: Build portable bundle
         run: python tools/build_bundle.py --no-zip

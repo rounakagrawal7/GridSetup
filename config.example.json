@@ -12,7 +12,23 @@
     "tool_result_offload_chars": 800,
     "tool_result_preview_chars": 400,
     "max_tool_result_chars": 3000,
-    "checkpoint_max_chars": 4000
+    "checkpoint_max_chars": 4000,
+    "llm_checkpoint": false,
+    "parallel_read_tools": true,
+    "cache": {
+      "enabled": false,
+      "providers": ["openai"],
+      "ttl_seconds": 300,
+      "long_ttl_seconds": 3600,
+      "retention_short": "in_memory",
+      "retention_long": "24h",
+      "key": ""
+    },
+    "tokenizer": {
+      "chars_per_token": 4.0,
+      "provider_overrides": {},
+      "model_overrides": {}
+    }
   },
   "dna": {
     "wake": true,

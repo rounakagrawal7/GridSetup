@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextvars
 import json
 import re
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -19,6 +21,7 @@ from grid_core.compaction import (
     compact_messages,
     format_compaction_info,
     get_compaction_settings,
+    message_text,
     messages_tokens,
     offload_result,
     resolve_limits,
@@ -32,8 +35,10 @@ from grid_core.prompt import (
     get_prompt_settings,
     native_args_to_tool_input,
     parse_dispatch_input,
+    prompt_cache_plan,
 )
 from grid_core.text import strip_markdown
+from grid_core.tokenizer import set_tokenizer_calibration
 from grid_tools import Tools
 
 console = Console()
@@ -112,9 +117,67 @@ class GridOrchestrator:
         except Exception:
             cfg = {}
         settings = get_prompt_settings(cfg)
+        set_tokenizer_calibration(
+            cfg,
+            str(getattr(self.backend, "type", "") or ""),
+            str(getattr(self.backend, "model", "") or ""),
+        )
         if settings.get("profile") == "full":
             return self._build_messages_full(user_input)
         return self._build_messages_compact(user_input, settings, cfg)
+
+    def _make_checkpoint_summarizer(self, comp_settings: Dict[str, Any]):
+        """Optional LLM-assisted checkpoint with strict deterministic fallback."""
+        if not comp_settings.get("llm_checkpoint"):
+            return None
+
+        def summarize(older: List[Dict[str, Any]], deterministic: str) -> str:
+            try:
+                chunks: List[str] = []
+                budget = 5000
+                for message in reversed(older):
+                    text = message_text(message)
+                    if not text:
+                        continue
+                    piece = text[:1600]
+                    if len(piece) > budget:
+                        break
+                    chunks.append(piece)
+                    budget -= len(piece)
+                    if budget <= 0:
+                        break
+                chunks.reverse()
+                older_text = "\n---\n".join(chunks)[:5000]
+                reply = self.backend.chat(
+                    [
+                        {
+                            "role": "system",
+                            "content": (
+                                "Create a compact factual checkpoint of the older "
+                                "conversation turns. Keep the current goal, decisions, "
+                                "open tasks, file paths and concrete tool findings. "
+                                "Do not invent facts or mention this instruction. "
+                                "Return plain text, at most 1200 characters."
+                            ),
+                        },
+                        {
+                            "role": "user",
+                            "content": (
+                                f"Deterministic checkpoint:\n{deterministic[:3500]}\n\n"
+                                f"Older turns:\n{older_text}"
+                            ),
+                        },
+                    ],
+                    temperature=0.2,
+                )
+                text = str(reply or "").strip()
+                if not text or text.lower().startswith("[error]"):
+                    return ""
+                return text[:1200]
+            except Exception:
+                return ""
+
+        return summarize
 
     def _build_messages_compact(
         self,
@@ -156,6 +219,18 @@ class GridOrchestrator:
             settings=settings,
         )
         self.last_prompt_stats = prompt["stats"]
+        backend_type = str(getattr(self.backend, "type", "local") or "local")
+        model_name = str(getattr(self.backend, "model", "local") or "local")
+        try:
+            plan = prompt_cache_plan(settings, backend_type, model_name, prompt["text"])
+            self.last_prompt_stats["cache"] = {
+                "enabled": bool(plan.get("enabled")),
+                "apply": bool(plan.get("apply")),
+                "ttl_seconds": int(plan.get("ttl_seconds") or 0),
+                "retention": str(plan.get("retention") or ""),
+            }
+        except Exception:
+            pass
         self._native_active = native
         self._native_specs = prompt["native_specs"] if native else []
 
@@ -194,6 +269,7 @@ class GridOrchestrator:
                     threshold_tokens=limits["threshold_tokens"],
                     keep_tokens=limits["keep_tokens"],
                     checkpoint_max_chars=comp_settings["checkpoint_max_chars"],
+                    summarizer=self._make_checkpoint_summarizer(comp_settings),
                 )
                 self.last_compaction = compaction
             context_limit = self._context_limit()
@@ -556,6 +632,7 @@ class GridOrchestrator:
             keep_tokens=keep,
             checkpoint_max_chars=settings["checkpoint_max_chars"],
             force=True,
+            summarizer=self._make_checkpoint_summarizer(settings),
         )
         self.last_compaction = info
         if not info.get("compacted"):
@@ -1082,6 +1159,73 @@ class GridOrchestrator:
         ).strip()
         return "web_search", query or text
 
+    def _prepare_native_call(self, call: Dict[str, Any]) -> Dict[str, Any]:
+        raw_name = str(call.get("name") or "")
+        tool_name = raw_name
+        tool_input = ""
+        input_error = ""
+        skill_redirect = ""
+        if Tools.get_tool_info(raw_name) is None and getattr(
+            Tools, "skilldocs", None
+        ):
+            try:
+                if raw_name in Tools.skilldocs.skills:
+                    tool_name = "skill_load"
+                    skill_redirect = raw_name
+            except Exception:
+                pass
+        if "text_input" in call:
+            tool_input = str(call.get("text_input") or "")
+        elif skill_redirect:
+            tool_input = skill_redirect
+        elif Tools.get_tool_info(raw_name) is None:
+            input_error = (
+                f"Unknown tool '{raw_name}'. Use tool_search to find a tool."
+            )
+        else:
+            try:
+                tool_input = native_args_to_tool_input(
+                    tool_name, call.get("arguments") or {}
+                )
+            except Exception as exc:
+                input_error = f"Invalid arguments for {raw_name}: {exc}"
+        return {
+            "raw_name": raw_name,
+            "tool_name": tool_name,
+            "tool_input": tool_input,
+            "input_error": input_error,
+            "skill_redirect": skill_redirect,
+        }
+
+    @staticmethod
+    def _parallel_safe_target(tool_name: str, tool_input: str) -> bool:
+        """True when a tool call is a policy-allowed read-only operation."""
+        try:
+            from grid_permissions import classify_tool, effective_risk
+
+            target = tool_name
+            inner = tool_input
+            if tool_name == "tool_call":
+                target, inner = parse_dispatch_input(tool_input)
+                if not target or target == "tool_call":
+                    return False
+            if Tools.get_tool_info(target) is None:
+                return False
+            if target not in Tools.enabled:
+                return False
+            if classify_tool(target) != "read":
+                return False
+            if effective_risk(target, inner) != "read":
+                return False
+            policy = Tools.current_policy()
+            if policy is not None:
+                allowed, _reason = policy.allow(target, inner)
+                if not allowed:
+                    return False
+            return True
+        except Exception:
+            return False
+
     @staticmethod
     def _render_pipe_table(text: str) -> str:
         if PRESERVE_PIPE_TABLES:
@@ -1307,6 +1451,11 @@ class GridOrchestrator:
             cfg = load_config() or {}
         except Exception:
             cfg = {}
+        set_tokenizer_calibration(
+            cfg,
+            str(getattr(self.backend, "type", "") or ""),
+            str(getattr(self.backend, "model", "") or ""),
+        )
         comp_settings = get_compaction_settings(cfg)
         limits = resolve_limits(self._context_limit(), comp_settings)
         native_enabled = bool(getattr(self, "_native_active", False))
@@ -1545,37 +1694,72 @@ class GridOrchestrator:
                     messages.append({"role": "assistant", "content": llm_response})
                     _checkpoint(turn, tool_calls, False)
 
+            parallel_calls = None
+            try:
+                parallel_enabled = bool(
+                    get_prompt_settings(cfg).get("parallel_read_tools", True)
+                )
+            except Exception:
+                parallel_enabled = True
+            if is_native and len(tool_calls) > 1 and parallel_enabled:
+                prepared_list = [
+                    self._prepare_native_call(call) for call in tool_calls
+                ]
+                if all(
+                    not item["input_error"]
+                    and not item["skill_redirect"]
+                    and item["tool_name"] in Tools.enabled
+                    and self._parallel_safe_target(
+                        item["tool_name"], item["tool_input"]
+                    )
+                    for item in prepared_list
+                ):
+                    with ThreadPoolExecutor(
+                        max_workers=min(4, len(prepared_list))
+                    ) as pool:
+                        futures = []
+                        for item in prepared_list:
+                            context = contextvars.copy_context()
+                            futures.append(
+                                pool.submit(
+                                    context.run,
+                                    Tools.safe_execute,
+                                    item["tool_name"],
+                                    item["tool_input"],
+                                )
+                            )
+                        for item, future in zip(prepared_list, futures):
+                            try:
+                                item["result"] = future.result()
+                            except Exception as exc:
+                                item["result"] = f"Error: {exc}"
+                    parallel_calls = prepared_list
+                    if isinstance(self.last_prompt_stats, dict):
+                        self.last_prompt_stats["parallel_batches"] = (
+                            int(self.last_prompt_stats.get("parallel_batches") or 0)
+                            + 1
+                        )
+                        self.last_prompt_stats["parallel_calls"] = (
+                            int(self.last_prompt_stats.get("parallel_calls") or 0)
+                            + len(prepared_list)
+                        )
+
             cancelled = False
             for call_index, call in enumerate(tool_calls):
-                raw_name = str(call.get("name") or "")
-                tool_name = raw_name
-                tool_input = ""
-                input_error = ""
-                skill_redirect = ""
-                if Tools.get_tool_info(raw_name) is None and getattr(
-                    Tools, "skilldocs", None
-                ):
-                    try:
-                        if raw_name in Tools.skilldocs.skills:
-                            tool_name = "skill_load"
-                            skill_redirect = raw_name
-                    except Exception:
-                        pass
-                if "text_input" in call:
-                    tool_input = str(call.get("text_input") or "")
-                elif skill_redirect:
-                    tool_input = skill_redirect
-                elif Tools.get_tool_info(raw_name) is None:
-                    input_error = (
-                        f"Unknown tool '{raw_name}'. Use tool_search to find a tool."
-                    )
+                pre = parallel_calls[call_index] if parallel_calls else None
+                if pre is not None:
+                    raw_name = str(pre.get("raw_name") or "")
+                    tool_name = str(pre.get("tool_name") or raw_name)
+                    tool_input = str(pre.get("tool_input") or "")
+                    input_error = str(pre.get("input_error") or "")
+                    skill_redirect = str(pre.get("skill_redirect") or "")
                 else:
-                    try:
-                        tool_input = native_args_to_tool_input(
-                            tool_name, call.get("arguments") or {}
-                        )
-                    except Exception as exc:
-                        input_error = f"Invalid arguments for {raw_name}: {exc}"
+                    prepared_call = self._prepare_native_call(call)
+                    raw_name = str(prepared_call.get("raw_name") or "")
+                    tool_name = str(prepared_call.get("tool_name") or raw_name)
+                    tool_input = str(prepared_call.get("tool_input") or "")
+                    input_error = str(prepared_call.get("input_error") or "")
+                    skill_redirect = str(prepared_call.get("skill_redirect") or "")
 
                 step_info = (
                     f"[bold {M}]Step {turn + 1}:[/] {tool_name}  "
@@ -1596,7 +1780,10 @@ class GridOrchestrator:
                     tool_name, tool_input = self._guard_tool_choice(
                         tool_name, tool_input
                     )
-                    result = Tools.safe_execute(tool_name, tool_input)
+                    if pre is not None and "result" in pre:
+                        result = str(pre.get("result") or "")
+                    else:
+                        result = Tools.safe_execute(tool_name, tool_input)
                     _note_tool_error(tool_name, result)
                     if Tools.cancel_token is not None and Tools.cancel_token.is_set():
                         cancelled = True
@@ -1634,6 +1821,7 @@ class GridOrchestrator:
                     threshold_tokens=limits["threshold_tokens"],
                     keep_tokens=limits["keep_tokens"],
                     checkpoint_max_chars=comp_settings["checkpoint_max_chars"],
+                    summarizer=self._make_checkpoint_summarizer(comp_settings),
                 )
                 if compaction.get("compacted"):
                     self.last_compaction = compaction

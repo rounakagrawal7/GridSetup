@@ -38,11 +38,10 @@ CATEGORY_LABELS = (
 
 
 def estimate_tokens(text: Any) -> int:
-    """Cheap, dependency-free token estimate (~4 characters per token)."""
-    value = str(text or "")
-    if not value:
-        return 0
-    return max(1, (len(value) + 3) // 4)
+    """Token estimate using the active calibrated chars-per-token ratio."""
+    from grid_core.tokenizer import estimate_tokens as _calibrated_estimate
+
+    return _calibrated_estimate(text, mode="ceil")
 
 
 def estimate_messages_tokens(messages: Optional[List[Dict[str, Any]]]) -> int:

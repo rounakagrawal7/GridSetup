@@ -37,4 +37,6 @@ def strip_markdown_compact(text: str) -> str:
 
 
 def estimate_tokens(text: str) -> int:
-    return len(text or "") // 4
+    from grid_core.tokenizer import estimate_tokens as _calibrated_estimate
+
+    return _calibrated_estimate(text, mode="floor")
