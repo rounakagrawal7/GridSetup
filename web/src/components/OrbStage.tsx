@@ -12,12 +12,12 @@ interface Palette {
 }
 
 const PALETTES: Record<OrbState, Palette> = {
-  idle: { a: "#36ffa8", b: "#20c9ff", c: "#7dffe0", intensity: 0.9, speed: 0.35 },
-  thinking: { a: "#42ffbe", b: "#4ed8ff", c: "#b7ffef", intensity: 1.08, speed: 1.15 },
-  tool: { a: "#41ffd3", b: "#5a7dff", c: "#9effff", intensity: 1.2, speed: 1.85 },
-  approval: { a: "#ffbe55", b: "#ff743d", c: "#ffe0a6", intensity: 1.04, speed: 0.95 },
-  speaking: { a: "#52ffe0", b: "#b7fff1", c: "#e2fff9", intensity: 1.22, speed: 1.5 },
-  error: { a: "#ff5675", b: "#ff9a5c", c: "#ffc7cf", intensity: 1.0, speed: 0.6 },
+  idle: { a: "#0a84ff", b: "#64d2ff", c: "#c7e6ff", intensity: 0.86, speed: 0.35 },
+  thinking: { a: "#409cff", b: "#5ac8fa", c: "#d4ecff", intensity: 1.04, speed: 1.1 },
+  tool: { a: "#2997ff", b: "#5e5ce6", c: "#a8d8ff", intensity: 1.14, speed: 1.75 },
+  approval: { a: "#ff9f0a", b: "#ff6b22", c: "#ffe2b0", intensity: 1.02, speed: 0.95 },
+  speaking: { a: "#64d2ff", b: "#bfe6ff", c: "#f0f8ff", intensity: 1.16, speed: 1.45 },
+  error: { a: "#ff453a", b: "#ff9f0a", c: "#ffd0cc", intensity: 0.98, speed: 0.6 },
 };
 
 const BASE_Z = 5.1;

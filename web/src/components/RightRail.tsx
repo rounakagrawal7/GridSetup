@@ -109,8 +109,8 @@ export function RightRail({
     <aside className="right-rail panel">
       <div className="rail-head">
         <div>
-          <span className="eyebrow">LIVE TELEMETRY</span>
-          <h2>Mission feed</h2>
+          <span className="eyebrow">Live status</span>
+          <h2>Session</h2>
         </div>
         <span className={`rail-live ${state.running ? "pulse" : ""}`}>
           <Activity size={13} /> {state.running ? "LIVE" : "IDLE"}
@@ -139,7 +139,7 @@ export function RightRail({
                 <i key={index} />
               ))}
             </span>
-            <span>{state.running ? "Processing request" : "Awaiting next directive"}</span>
+            <span>{state.running ? "Working on your request" : "Ready for your next message"}</span>
           </div>
         )}
         <div className="signal-counts">
@@ -159,7 +159,7 @@ export function RightRail({
         </div>
         {approvals.length === 0 ? (
           <div className="rail-empty">
-            <ShieldCheck size={15} /> No pending approvals
+            <ShieldCheck size={15} /> All clear
           </div>
         ) : (
           <div className="rail-approvals">
@@ -207,7 +207,7 @@ export function RightRail({
         </div>
         {recentTools.length === 0 ? (
           <div className="rail-empty">
-            <Wrench size={15} /> Tools used in this run appear here
+            <Wrench size={15} /> Tools used in this run will appear here
           </div>
         ) : (
           <div className="tool-trace">
@@ -260,7 +260,7 @@ export function RightRail({
         </div>
         {!hasContext ? (
           <div className="rail-empty">
-            <Gauge size={15} /> Context usage appears after the next reply
+            <Gauge size={15} /> Appears after the next reply
           </div>
         ) : (
           <>

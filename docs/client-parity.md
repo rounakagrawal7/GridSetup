@@ -63,7 +63,8 @@ GRID has four first-class clients. They should not all become the same app.
 ### Desktop
 
 - Four workspaces: Chat, Life, DNA, Tools, plus embedded Web Command Deck (avatar, Canvas, Life, DNA, Memory, Settings) inside the desktop window via JCEF/KCEF; `/deck`, `/canvas` or `--deck` open it directly
-- Modern messaging-style chat UI: rounded gradient chat surface, compact asymmetric bubbles, GRID avatar badge on replies, empty-state quick actions and a pill composer with circular attach/send controls, inline attachment chip and slash palette
+- Modern chat-first graphite UI: calm split-pane chat shell, centered messages, quiet tool/approval cards and a rounded composer with circular attach/send controls
+- Light/dark graphite palettes shared with Web and Android
 - Host lifecycle, provider/model switching, pairing
 - Launch-on-demand defaults: no Startup shortcuts, tray or resident at install; closing Desktop stops a host it started; optional Life resident/tray are opt-in via `install_autostart.ps1` / `uninstall_autostart.ps1`
 - Native tool cards, tables, forms, approvals and artifacts
@@ -75,6 +76,7 @@ GRID has four first-class clients. They should not all become the same app.
 
 ### Android
 
+- Compact graphite chat shell with model chip, status row, centered messages, clean cards and rounded composer
 - Pairing and encrypted token storage
 - Chat, streaming, tool cards, approvals and history
 - Durable chat runs: auto-reconnect/resume with replay, mid-run steering while busy, Stop cancels the host run, active-run attach on startup
@@ -94,6 +96,7 @@ Android explicitly does **not** get:
 ### Web Command Deck
 
 - React + TypeScript + Vite; static bundle served same-origin by `grid_api.py`
+- **Graphite design system:** shared Apple-like visual language with Web, Desktop and Android — neutral surfaces, hairline separators, system typography, restrained blue accent, compact ambient avatar status strip (avatar no longer a dominant hero), centered chat column, quiet composer/dock and responsive mobile layout
 - Pairing-code login exchanged for an HttpOnly SameSite=Strict session cookie
 - Streaming chat, threads/replay, approvals, tool cards, artifacts, tool dock + quick runner, slash command palette
 - **Durable runs:** auto-reconnect to an active run with event replay and reconnect banner, attach to an active host run, mid-run steering from the composer, Stop cancels the server run, cross-client approval resolution

@@ -3,9 +3,9 @@
 /* ── In-chat diffs ─────────────────────────────────────────────────────── */
 .diff-view {
   margin: 8px 0;
-  border: 1px solid rgba(72, 255, 165, 0.16);
+  border: 1px solid rgba(30, 134, 246, 0.16);
   border-radius: 10px;
-  background: rgba(4, 12, 9, 0.82);
+  background: rgba(8, 8, 10, 0.82);
   font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.55;
@@ -32,16 +32,16 @@
   padding: 0;
 }
 .diff-add {
-  background: rgba(72, 255, 165, 0.11);
-  color: #a8ffd2;
+  background: rgba(30, 134, 246, 0.11);
+  color: #ecedef;
 }
 .diff-del {
   background: rgba(255, 98, 123, 0.12);
   color: #ffb3c0;
 }
 .diff-hunk {
-  background: rgba(72, 180, 255, 0.09);
-  color: #8fd4ff;
+  background: rgba(66, 185, 241, 0.09);
+  color: #54c0f2;
 }
 .diff-meta {
   color: var(--muted);
@@ -62,8 +62,8 @@
   margin: 0 2px 8px;
   padding: 6px 9px;
   border-radius: 10px;
-  border: 1px dashed rgba(72, 255, 165, 0.24);
-  background: rgba(8, 24, 18, 0.45);
+  border: 1px dashed rgba(30, 134, 246, 0.24);
+  background: rgba(16, 16, 18, 0.45);
   color: var(--muted);
   font-size: 11px;
 }
@@ -103,8 +103,8 @@
   gap: 10px;
   padding: 14px;
   border-radius: 16px;
-  border: 1px solid rgba(72, 255, 165, 0.28);
-  background: linear-gradient(180deg, rgba(8, 23, 17, 0.98), rgba(4, 12, 9, 0.98));
+  border: 1px solid rgba(30, 134, 246, 0.28);
+  background: linear-gradient(180deg, rgba(16, 16, 18, 0.98), rgba(8, 8, 10, 0.98));
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(16px);
 }
@@ -162,12 +162,12 @@
 .side-chat-message {
   border-radius: 11px;
   padding: 8px 10px;
-  border: 1px solid rgba(72, 255, 165, 0.12);
-  background: rgba(8, 22, 16, 0.7);
+  border: 1px solid rgba(30, 134, 246, 0.12);
+  background: rgba(15, 15, 17, 0.7);
 }
 .side-chat-message.user {
-  border-color: rgba(72, 255, 165, 0.24);
-  background: rgba(72, 255, 165, 0.06);
+  border-color: rgba(30, 134, 246, 0.24);
+  background: rgba(30, 134, 246, 0.06);
 }
 .side-chat-message.pending {
   opacity: 0.72;
@@ -203,7 +203,7 @@
   border: 1px solid var(--border-strong);
   border-radius: 13px;
   padding: 7px 8px 7px 10px;
-  background: rgba(4, 12, 9, 0.78);
+  background: rgba(8, 8, 10, 0.78);
 }
 .side-chat-input {
   flex: 1;
@@ -228,11 +228,11 @@
 }
 .topbar-toggle.notify-toggle.active {
   color: var(--green-bright);
-  border-color: rgba(72, 255, 165, 0.42);
+  border-color: rgba(30, 134, 246, 0.42);
 }
 .ghost-btn.side-chat-launch.active {
   color: var(--green-bright);
-  border-color: rgba(72, 255, 165, 0.42);
+  border-color: rgba(30, 134, 246, 0.42);
 }
 @media (max-width: 760px) {
   .side-chat-panel {

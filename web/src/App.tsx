@@ -1362,7 +1362,7 @@ export default function App() {
   }
   const approvals = pendingApprovals(session.items);
   const activeThreadTitle =
-    threads.find((thread) => thread.id === activeThreadId)?.title || "New briefing";
+    threads.find((thread) => thread.id === activeThreadId)?.title || "New chat";
 
   function applySuggestion(index: number) {
     if (!palette || !palette.entries[index]) return;
@@ -1552,21 +1552,21 @@ export default function App() {
             <div className="topbar-title">
               <span className="eyebrow">
                 {workspace === "chat"
-                  ? "THREAD // ACTIVE"
-                  : `WORKSPACE // ${workspace.toUpperCase()}`}
+                  ? "Chat"
+                  : `${workspace.charAt(0).toUpperCase()}${workspace.slice(1)}`}
               </span>
               <strong>
                 {workspace === "chat"
                   ? activeThreadTitle
                   : workspace === "life"
-                    ? "Autonomous life loop"
+                    ? "Autonomous life"
                     : workspace === "dna"
-                      ? "DNA evolution bus"
+                      ? "DNA evolution"
                       : workspace === "canvas"
-                        ? "Workspace canvas"
+                        ? "Canvas"
                         : workspace === "memory"
-                          ? "Layered memory"
-                          : "Host settings"}
+                          ? "Memory"
+                          : "Settings"}
               </strong>
             </div>
             <nav className="workspace-nav" aria-label="Workspaces">
@@ -1699,19 +1699,19 @@ export default function App() {
                     type="button"
                     className="ghost-btn cinematic-launch-btn"
                     onClick={openCinematic}
-                    title="Cinematic demo mode (C)"
+                    title="Ambient presentation mode (C)"
                   >
                     <Film size={13} />
-                    <span>Cinematic</span>
+                    <span>Ambient</span>
                   </button>
                   <button
                     type="button"
                     className="ghost-btn core-launch-btn"
                     onClick={openCoreFocus}
-                    title="Fullscreen core (F)"
+                    title="Open fullscreen avatar (F)"
                   >
                     <Maximize2 size={13} />
-                    <span>Core</span>
+                    <span>Avatar</span>
                   </button>
                 </>
               ) : null}
@@ -1981,8 +1981,8 @@ export default function App() {
                     rows={2}
                     placeholder={
                       session.running
-                        ? "GRID is working — type a steering note and press Enter"
-                        : "Directive for GRID… type / for commands"
+                        ? "Steer the run — press Enter to send"
+                        : "Message GRID…"
                     }
                     value={input}
                     onChange={(event) =>
@@ -2030,8 +2030,8 @@ export default function App() {
                     type="button"
                     className={`send-btn ${session.running ? "stop" : ""}`}
                     onClick={() => (session.running ? stopRun() : void submitRaw(input))}
-                    aria-label={session.running ? "Stop run" : "Send directive"}
-                    title={session.running ? "Stop run" : "Send directive"}
+                    aria-label={session.running ? "Stop run" : "Send message"}
+                    title={session.running ? "Stop run" : "Send message"}
                   >
                     {session.running ? <Square size={16} /> : <Send size={17} />}
                   </button>

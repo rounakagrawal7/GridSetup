@@ -5,33 +5,33 @@ export const STATE_COPY: Record<
   { eyebrow: string; title: string; sub: string }
 > = {
   idle: {
-    eyebrow: "STANDBY // CHANNEL OPEN",
-    title: "Command deck online.",
-    sub: "Local-first agent core ready. Awaiting your next directive.",
+    eyebrow: "Ready",
+    title: "GRID is ready.",
+    sub: "Ask a question, hand over a task, or start from a suggestion below.",
   },
   thinking: {
-    eyebrow: "COGNITION // ACTIVE",
-    title: "Reasoning through the request.",
-    sub: "Routing context, tools and memory into a response.",
+    eyebrow: "Thinking",
+    title: "Working through it.",
+    sub: "Bringing together context, tools and memory.",
   },
   tool: {
-    eyebrow: "TOOL ARRAY // EXECUTING",
-    title: "Running the tool chain.",
-    sub: "Live telemetry is streaming into the mission feed.",
+    eyebrow: "Using tools",
+    title: "Running a task.",
+    sub: "Progress and results appear in the conversation.",
   },
   approval: {
-    eyebrow: "SECURITY GATE // HOLD",
-    title: "Approval requested.",
-    sub: "A sensitive action is waiting for your decision.",
+    eyebrow: "Needs approval",
+    title: "Your decision, please.",
+    sub: "A sensitive action is paused until you approve or deny it.",
   },
   speaking: {
-    eyebrow: "VOICE HALO // OUTPUT",
-    title: "Reading the briefing aloud.",
-    sub: "Audio is playing on the selected voice channel.",
+    eyebrow: "Speaking",
+    title: "Reading the reply aloud.",
+    sub: "Audio is playing on the selected voice.",
   },
   error: {
-    eyebrow: "FAULT // LINK DEGRADED",
-    title: "Something interrupted the run.",
-    sub: "Check the log below and retry when ready.",
+    eyebrow: "Interrupted",
+    title: "Something went wrong.",
+    sub: "Check the details in the conversation and try again.",
   },
 };

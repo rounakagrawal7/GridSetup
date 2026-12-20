@@ -164,51 +164,51 @@ private data class GridPalette(
 )
 
 private val DarkPalette = GridPalette(
-    background = Color(0xFF0B0F0C),
-    panel = Color(0xFF111813),
-    panelRaised = Color(0xFF162119),
-    green = Color(0xFF00FF88),
-    greenDim = Color(0xFF7CF7B0),
-    muted = Color(0xFF8A9B8F),
-    danger = Color(0xFFFF6B6B),
-    warning = Color(0xFFFFD166),
-    onSurface = Color.White,
-    onAccent = Color.Black,
-    selected = Color(0xFF173B27),
-    userBubble = Color(0xFF123326),
-    toolSurface = Color(0xFF0F1A13),
-    artifactSurface = Color(0xFF102016),
-    warningSurface = Color(0xFF231E10),
-    dangerSurface = Color(0xFF2A1414),
-    composerSurface = Color(0xFF0E1711),
-    toneSuccess = Color(0xFF102A19),
-    toneWarning = Color(0xFF2A2410),
-    toneDanger = Color(0xFF2A1414),
-    toneDefault = Color(0xFF101A13),
+    background = Color(0xFF0F0F11),
+    panel = Color(0xFF18181A),
+    panelRaised = Color(0xFF2C2C2E),
+    green = Color(0xFF0A84FF),
+    greenDim = Color(0xFF64D2FF),
+    muted = Color(0xFF98989D),
+    danger = Color(0xFFFF453A),
+    warning = Color(0xFFFF9F0A),
+    onSurface = Color(0xFFF5F5F7),
+    onAccent = Color(0xFFFFFFFF),
+    selected = Color(0xFF102A47),
+    userBubble = Color(0xFF0A84FF),
+    toolSurface = Color(0xFF1C1C1E),
+    artifactSurface = Color(0xFF1C1C1E),
+    warningSurface = Color(0xFF352711),
+    dangerSurface = Color(0xFF351B18),
+    composerSurface = Color(0xFF1D1D1F),
+    toneSuccess = Color(0xFF142A19),
+    toneWarning = Color(0xFF33260F),
+    toneDanger = Color(0xFF351B18),
+    toneDefault = Color(0xFF1C1C1E),
 )
 
 private val LightPalette = GridPalette(
-    background = Color(0xFFF4F7F4),
+    background = Color(0xFFF2F2F7),
     panel = Color(0xFFFFFFFF),
-    panelRaised = Color(0xFFE7EFE9),
-    green = Color(0xFF0B7A4A),
-    greenDim = Color(0xFF166B45),
-    muted = Color(0xFF5F6F64),
-    danger = Color(0xFFB3261E),
-    warning = Color(0xFF8A5A00),
-    onSurface = Color(0xFF102016),
-    onAccent = Color.White,
-    selected = Color(0xFFD7EFDF),
-    userBubble = Color(0xFFDDF3E4),
-    toolSurface = Color(0xFFF0F5F1),
-    artifactSurface = Color(0xFFE6F4EA),
-    warningSurface = Color(0xFFFFF1D6),
-    dangerSurface = Color(0xFFFDE2E0),
-    composerSurface = Color.White,
-    toneSuccess = Color(0xFFDFF5E7),
-    toneWarning = Color(0xFFFFF1D6),
-    toneDanger = Color(0xFFFDE2E0),
-    toneDefault = Color(0xFFEDF3EE),
+    panelRaised = Color(0xFFF2F2F7),
+    green = Color(0xFF007AFF),
+    greenDim = Color(0xFF0062CC),
+    muted = Color(0xFF6E6E73),
+    danger = Color(0xFFFF3B30),
+    warning = Color(0xFFFF9500),
+    onSurface = Color(0xFF1C1C1E),
+    onAccent = Color(0xFFFFFFFF),
+    selected = Color(0xFFE3F0FF),
+    userBubble = Color(0xFF007AFF),
+    toolSurface = Color(0xFFFFFFFF),
+    artifactSurface = Color(0xFFFFFFFF),
+    warningSurface = Color(0xFFFFF4E0),
+    dangerSurface = Color(0xFFFFE9E7),
+    composerSurface = Color(0xFFFFFFFF),
+    toneSuccess = Color(0xFFE5F7EA),
+    toneWarning = Color(0xFFFFF4E0),
+    toneDanger = Color(0xFFFFE9E7),
+    toneDefault = Color(0xFFF2F2F7),
 )
 
 private var ActivePalette by mutableStateOf(DarkPalette)
@@ -216,11 +216,11 @@ private var DarkMode by mutableStateOf(true)
 private var ThemeRoot: File? = null
 
 private val GridShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(30.dp),
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(26.dp),
 )
 
 internal val Background: Color get() = ActivePalette.background
@@ -1517,15 +1517,8 @@ private fun App(
             Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Background,
-                            if (DarkMode) Color(0xFF0C140F) else Color(0xFFEDF4EE),
-                        )
-                    )
-                )
-                .padding(horizontal = 20.dp, vertical = 14.dp)
+                .background(Background)
+                .padding(horizontal = 22.dp, vertical = 14.dp)
         ) {
             Header(
                 status = status,
@@ -1542,17 +1535,13 @@ private fun App(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .shadow(12.dp, RoundedCornerShape(24.dp))
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Panel.copy(alpha = if (DarkMode) 0.92f else 1f))
-                    .border(1.dp, PanelRaised, RoundedCornerShape(24.dp))
             ) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 18.dp, end = 14.dp, top = 16.dp, bottom = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     itemsIndexed(items) { index, item ->
                         when (item) {
@@ -1604,17 +1593,18 @@ private fun App(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        GridMark(sizeDp = 54)
+                        GridMark(sizeDp = 44)
                         Text(
-                            "What should GRID work on?",
+                            "What can I help with?",
                             color = OnSurface,
-                            fontSize = 23.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp,
                             textAlign = TextAlign.Center,
                         )
                         Text(
-                            "Ask anything, attach a file, or open the Command Deck " +
-                                "for the 3D avatar and visual workspaces.",
+                            "Ask a question, attach a file, or open the visual workspace " +
+                                "for the avatar, canvas, Life and DNA.",
                             color = Muted,
                             fontSize = 12.sp,
                             lineHeight = 18.sp,
@@ -1623,12 +1613,12 @@ private fun App(
                         Spacer(Modifier.height(2.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             GridPillButton(
-                                label = "System briefing",
+                                label = "Status briefing",
                                 accent = true,
                                 onClick = { send("system info") },
                             )
                             GridPillButton(
-                                label = "Open Command Deck",
+                                label = "Open workspace",
                                 filled = true,
                                 onClick = { showDeck = true },
                             )
@@ -1639,11 +1629,11 @@ private fun App(
                     adapter = rememberScrollbarAdapter(listState),
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(vertical = 10.dp, horizontal = 4.dp)
+                        .padding(vertical = 10.dp, horizontal = 0.dp)
                         .fillMaxHeight(),
                 )
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             Composer(
                 input = input,
                 busy = busy || commandBusy,
@@ -3940,44 +3930,44 @@ private fun Sidebar(
     var modelMenu by remember { mutableStateOf(false) }
     Column(
         Modifier
-            .width(272.dp)
+            .width(264.dp)
             .fillMaxHeight()
             .background(Panel)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 16.dp)
+            .padding(horizontal = 14.dp, vertical = 16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            GridMark(sizeDp = 42)
-            Spacer(Modifier.width(11.dp))
+            GridMark(sizeDp = 32)
+            Spacer(Modifier.width(10.dp))
             Column {
                 Text(
                     "GRID",
                     color = OnSurface,
-                    fontSize = 25.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 1.sp,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp,
                 )
                 Text(
-                    "COMMAND DECK // LOCAL",
+                    "Local agent",
                     color = Muted,
-                    fontSize = 9.sp,
-                    letterSpacing = 1.8.sp,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
                 )
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
 
         Surface(
-            color = PanelRaised.copy(alpha = if (darkMode) 0.55f else 0.60f),
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, PanelRaised),
+            color = OnSurface.copy(alpha = 0.045f),
+            shape = RoundedCornerShape(12.dp),
+            border = null,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(Modifier.padding(horizontal = 13.dp, vertical = 11.dp)) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier
-                            .size(8.dp)
+                            .size(7.dp)
                             .background(if (tokenReady) GridGreen else Danger, CircleShape)
                     )
                     Spacer(Modifier.width(8.dp))
@@ -3992,32 +3982,22 @@ private fun Sidebar(
                     Text(
                         if (tokenReady) "ONLINE" else "OFFLINE",
                         color = if (tokenReady) GridGreen else Danger,
-                        fontSize = 8.sp,
-                        letterSpacing = 1.2.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
                     baseUrl,
-                    color = GridGreenDim,
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    threadId,
                     color = Muted,
-                    fontSize = 9.sp,
+                    fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
         Button(
             onClick = onNewThread,
@@ -4025,40 +4005,44 @@ private fun Sidebar(
                 containerColor = GridGreen,
                 contentColor = OnAccent,
             ),
-            shape = RoundedCornerShape(16.dp),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("+  New briefing", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text("New chat", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         Surface(
-            color = GridGreen.copy(alpha = 0.12f),
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, GridGreen.copy(alpha = 0.32f)),
+            color = OnSurface.copy(alpha = 0.04f),
+            shape = RoundedCornerShape(12.dp),
+            border = null,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .clickable { onCommandDeck() },
         ) {
             Row(
-                Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "Command Deck",
-                        color = GridGreen,
+                        "Workspace",
+                        color = OnSurface,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text("3D avatar  /  Canvas  /  Life  /  DNA", color = Muted, fontSize = 9.sp)
+                    Text(
+                        "Avatar  ·  Canvas  ·  Life  ·  DNA",
+                        color = Muted,
+                        fontSize = 10.sp,
+                    )
                 }
                 Text("\u2726", color = GridGreen, fontSize = 14.sp)
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             SidebarMiniTile("Life", Modifier.weight(1f), onClick = onLifeRoom)
             SidebarMiniTile("DNA", Modifier.weight(1f), onClick = onDnaRoom)
             SidebarMiniTile("Tools", Modifier.weight(1f), onClick = onToolsRoom)
@@ -4066,29 +4050,28 @@ private fun Sidebar(
         Spacer(Modifier.height(12.dp))
 
         Surface(
-            color = PanelRaised.copy(alpha = if (darkMode) 0.45f else 0.55f),
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, PanelRaised),
+            color = OnSurface.copy(alpha = 0.04f),
+            shape = RoundedCornerShape(12.dp),
+            border = null,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(Modifier.padding(13.dp)) {
+            Column(Modifier.padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "BRAIN // ROUTER",
+                        "Model",
                         color = Muted,
-                        fontSize = 9.sp,
-                        letterSpacing = 1.5.sp,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f),
                     )
                     Text(
                         "ON-DEVICE",
                         color = GridGreen,
-                        fontSize = 8.sp,
-                        letterSpacing = 1.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
-                Spacer(Modifier.height(7.dp))
+                Spacer(Modifier.height(5.dp))
                 Text(
                     providerLabel(provider),
                     color = OnSurface,
@@ -4098,13 +4081,13 @@ private fun Sidebar(
                 )
                 Text(
                     model.ifBlank { "(unknown)" },
-                    color = GridGreenDim,
-                    fontSize = 10.sp,
+                    color = Muted,
+                    fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(9.dp))
+                Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     GridPillButton(
                         label = "Provider",
@@ -4141,25 +4124,23 @@ private fun Sidebar(
                         }
                     }
                 }
-                Spacer(Modifier.height(9.dp))
+                Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         "${formatTokens(totalTokens)} tokens",
                         color = Muted,
-                        fontSize = 9.sp,
-                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
                     )
                     Spacer(Modifier.weight(1f))
                     Text(
                         "$runCount runs \u00b7 ${formatDuration(lastLatency)}",
                         color = Muted,
-                        fontSize = 9.sp,
-                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
                     )
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             GridPillButton(
                 label = "Pair phone",
@@ -4178,58 +4159,57 @@ private fun Sidebar(
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "RECENT THREADS",
+                "Chats",
                 color = Muted,
-                fontSize = 9.sp,
-                letterSpacing = 1.5.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.weight(1f))
             Text(
                 "Refresh",
                 color = Muted,
-                fontSize = 9.sp,
+                fontSize = 10.sp,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .clickable { onRefreshThreads() }
-                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
             )
             Text(
                 "Clear",
                 color = Danger,
-                fontSize = 9.sp,
+                fontSize = 10.sp,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .clickable { onClearHistory() }
-                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         if (threads.isEmpty()) {
-            Text("No saved threads yet", color = Muted, fontSize = 10.sp)
+            Text("No conversations yet", color = Muted, fontSize = 11.sp)
         } else {
             threads.take(10).forEach { thread ->
                 val active = thread.id == activeThreadId
                 Surface(
                     color = if (active) SelectedSurface else Color.Transparent,
-                    shape = RoundedCornerShape(12.dp),
-                    border = if (active) BorderStroke(1.dp, GridGreen.copy(alpha = 0.28f)) else null,
+                    shape = RoundedCornerShape(9.dp),
+                    border = null,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 2.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .padding(vertical = 1.dp)
+                        .clip(RoundedCornerShape(9.dp))
                         .clickable { onThreadOpen(thread.id) },
                 ) {
                     Column(Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
                         Text(
                             thread.title.ifBlank { "Untitled" },
-                            color = if (active) GridGreen else OnSurface,
-                            fontSize = 11.sp,
+                            color = if (active) OnSurface else OnSurface.copy(alpha = 0.86f),
+                            fontSize = 12.sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text("${thread.messageCount} messages", color = Muted, fontSize = 9.sp)
+                        Text("${thread.messageCount} messages", color = Muted, fontSize = 10.sp)
                     }
                 }
             }
@@ -4237,32 +4217,31 @@ private fun Sidebar(
         Spacer(Modifier.height(14.dp))
 
         Text(
-            "QUICK START",
+            "Suggestions",
             color = Muted,
-            fontSize = 9.sp,
-            letterSpacing = 1.5.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(5.dp))
         listOf(
             "system info",
             "ping 127.0.0.1",
             "rea authorized http://127.0.0.1:8765/",
         ).forEach { prompt ->
             Surface(
-                color = PanelRaised.copy(alpha = if (darkMode) 0.35f else 0.50f),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, PanelRaised),
+                color = OnSurface.copy(alpha = 0.035f),
+                shape = RoundedCornerShape(9.dp),
+                border = null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 2.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(9.dp))
                     .clickable { onQuickPrompt(prompt) },
             ) {
                 Text(
                     prompt,
-                    color = GridGreenDim,
-                    fontSize = 10.sp,
+                    color = OnSurface.copy(alpha = 0.82f),
+                    fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
                     maxLines = 2,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -4273,13 +4252,13 @@ private fun Sidebar(
         if (!tokenReady) {
             Surface(
                 color = DangerSurface,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
                     "Missing run/api_token.\nStart: python grid_agent.py --api --no-input",
                     color = Danger,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     modifier = Modifier.padding(10.dp),
                 )
             }
@@ -4287,8 +4266,7 @@ private fun Sidebar(
             Text(
                 "AG-UI 1.0  \u00b7  local only",
                 color = Muted,
-                fontSize = 9.sp,
-                letterSpacing = 0.8.sp,
+                fontSize = 10.sp,
             )
         }
     }
@@ -4300,31 +4278,31 @@ private fun SidebarMiniTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(10.dp)
     Surface(
-        color = PanelRaised,
+        color = OnSurface.copy(alpha = 0.04f),
         shape = shape,
-        border = BorderStroke(1.dp, PanelRaised),
+        border = null,
         modifier = modifier
             .clip(shape)
             .clickable(onClick = onClick),
     ) {
         Text(
             label,
-            color = GridGreenDim,
-            fontSize = 10.sp,
+            color = OnSurface.copy(alpha = 0.85f),
+            fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp),
+                .padding(vertical = 7.dp),
         )
     }
 }
 
 @Composable
 private fun GridMark(sizeDp: Int = 36) {
-    val shape = RoundedCornerShape((sizeDp * 0.30).dp)
+    val shape = RoundedCornerShape((sizeDp * 0.28).dp)
     Box(
         Modifier
             .size(sizeDp.dp)
@@ -4332,19 +4310,18 @@ private fun GridMark(sizeDp: Int = 36) {
             .background(
                 Brush.linearGradient(
                     listOf(
-                        GridGreen.copy(alpha = 0.24f),
-                        PanelRaised,
+                        GridGreen,
+                        GridGreen.copy(alpha = 0.72f),
                     )
                 )
-            )
-            .border(1.dp, GridGreen.copy(alpha = 0.38f), shape),
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             "G",
-            color = GridGreen,
-            fontSize = (sizeDp * 0.48f).sp,
-            fontWeight = FontWeight.Black,
+            color = OnAccent,
+            fontSize = (sizeDp * 0.46f).sp,
+            fontWeight = FontWeight.Bold,
         )
     }
 }
@@ -4363,9 +4340,9 @@ private fun GridPillButton(
     val shape = RoundedCornerShape(50)
     val background = when {
         filled -> GridGreen
-        accent -> GridGreen.copy(alpha = 0.14f)
+        accent -> GridGreen.copy(alpha = 0.16f)
         danger -> DangerSurface
-        else -> PanelRaised
+        else -> OnSurface.copy(alpha = 0.055f)
     }
     val foreground = when {
         filled -> OnAccent
@@ -4374,14 +4351,15 @@ private fun GridPillButton(
         else -> OnSurface
     }
     val border = when {
-        accent -> GridGreen.copy(alpha = 0.38f)
-        danger -> Danger.copy(alpha = 0.22f)
-        else -> PanelRaised
+        filled -> Color.Transparent
+        accent -> Color.Transparent
+        danger -> Color.Transparent
+        else -> Color.Transparent
     }
     Surface(
         color = background,
         shape = shape,
-        border = BorderStroke(1.dp, border),
+        border = if (border == Color.Transparent) null else BorderStroke(1.dp, border),
         modifier = modifier
             .clip(shape)
             .clickable(enabled = enabled, onClick = onClick),
@@ -4389,12 +4367,12 @@ private fun GridPillButton(
         Text(
             label,
             color = if (!enabled) Muted.copy(alpha = 0.55f) else foreground,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             fontWeight = if (filled || accent) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             textAlign = if (fillWidth) TextAlign.Center else TextAlign.Start,
             modifier = Modifier
-                .padding(horizontal = 13.dp, vertical = 8.dp)
+                .padding(horizontal = 12.dp, vertical = 7.dp)
                 .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier),
         )
     }
@@ -4406,29 +4384,20 @@ private fun Header(status: String, threadId: String, onOpenDeck: () -> Unit) {
         status.contains("offline", ignoreCase = true) ||
         status.contains("failed", ignoreCase = true)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        GridMark(sizeDp = 36)
-        Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "GRID Chat",
+                    "Chat",
                     color = OnSurface,
-                    fontSize = 20.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.3).sp,
+                    letterSpacing = (-0.2).sp,
                 )
                 Spacer(Modifier.width(10.dp))
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(
-                            if (statusIsError) DangerSurface else GridGreen.copy(alpha = 0.12f)
-                        )
-                        .border(
-                            1.dp,
-                            if (statusIsError) Danger.copy(alpha = 0.25f) else GridGreen.copy(alpha = 0.22f),
-                            RoundedCornerShape(50),
-                        )
+                        .background(OnSurface.copy(alpha = 0.055f))
                         .padding(horizontal = 9.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -4440,8 +4409,8 @@ private fun Header(status: String, threadId: String, onOpenDeck: () -> Unit) {
                     Spacer(Modifier.width(6.dp))
                     Text(
                         status,
-                        color = if (statusIsError) Danger else GridGreenDim,
-                        fontSize = 10.sp,
+                        color = if (statusIsError) Danger else OnSurface.copy(alpha = 0.78f),
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                     )
@@ -4457,8 +4426,7 @@ private fun Header(status: String, threadId: String, onOpenDeck: () -> Unit) {
             )
         }
         GridPillButton(
-            label = "Command Deck  ✦",
-            accent = true,
+            label = "Open workspace",
             onClick = onOpenDeck,
         )
     }
@@ -4475,17 +4443,17 @@ private fun UserBubble(text: String) {
                 bottomEnd = 6.dp,
                 bottomStart = 20.dp,
             ),
-            border = BorderStroke(1.dp, GridGreen.copy(alpha = 0.16f)),
+            border = null,
             modifier = Modifier.widthIn(max = 560.dp),
         ) {
             Row(
-                Modifier.padding(start = 15.dp, top = 11.dp, end = 8.dp, bottom = 11.dp),
+                Modifier.padding(start = 15.dp, top = 10.dp, end = 8.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.Top,
             ) {
                 SelectionContainer(Modifier.weight(1f, fill = false)) {
                     Text(
                         text,
-                        color = OnSurface,
+                        color = OnAccent,
                         fontSize = 14.sp,
                         lineHeight = 21.sp,
                     )
@@ -4493,7 +4461,7 @@ private fun UserBubble(text: String) {
                 Spacer(Modifier.width(6.dp))
                 CopyButton(
                     text = text,
-                    tint = OnSurface.copy(alpha = 0.55f),
+                    tint = OnAccent.copy(alpha = 0.72f),
                 )
             }
         }
@@ -4509,50 +4477,38 @@ private fun AssistantBubble(item: GridItem.Assistant) {
     ) {
         Box(
             Modifier
-                .padding(top = 4.dp)
-                .size(28.dp)
+                .padding(top = 2.dp)
+                .size(24.dp)
                 .clip(CircleShape)
-                .background(GridGreen.copy(alpha = 0.14f))
-                .border(1.dp, GridGreen.copy(alpha = 0.30f), CircleShape),
+                .background(GridGreen.copy(alpha = 0.18f)),
             contentAlignment = Alignment.Center,
         ) {
-            Text("G", color = GridGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("G", color = GridGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.width(10.dp))
-        Surface(
-            color = PanelRaised.copy(alpha = if (DarkMode) 0.92f else 0.72f),
-            shape = RoundedCornerShape(
-                topStart = 6.dp,
-                topEnd = 20.dp,
-                bottomEnd = 20.dp,
-                bottomStart = 20.dp,
-            ),
-            border = BorderStroke(1.dp, PanelRaised),
-            modifier = Modifier.widthIn(max = 700.dp),
+        Column(
+            Modifier.weight(1f).padding(top = 2.dp),
         ) {
-            Column(Modifier.padding(horizontal = 15.dp, vertical = 12.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                    SelectionContainer(Modifier.weight(1f)) {
-                        Text(
-                            item.text.ifBlank { "\u2026" },
-                            color = OnSurface,
-                            fontSize = 14.sp,
-                            lineHeight = 21.sp,
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    CopyButton(text = item.text)
-                }
-                if (item.durationMs > 0 || item.tokens > 0) {
-                    Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                SelectionContainer(Modifier.weight(1f)) {
                     Text(
-                        "${formatDuration(item.durationMs)}  \u00b7  " +
-                            "${formatTokens(item.tokens)}${if (item.estimated) " est." else ""} tokens",
-                        color = Muted,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
+                        item.text.ifBlank { "\u2026" },
+                        color = OnSurface,
+                        fontSize = 14.5.sp,
+                        lineHeight = 22.sp,
                     )
                 }
+                Spacer(Modifier.width(8.dp))
+                CopyButton(text = item.text)
+            }
+            if (item.durationMs > 0 || item.tokens > 0) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "${formatDuration(item.durationMs)}  \u00b7  " +
+                        "${formatTokens(item.tokens)}${if (item.estimated) " est." else ""} tokens",
+                    color = Muted,
+                    fontSize = 10.sp,
+                )
             }
         }
     }
@@ -4630,14 +4586,19 @@ private fun ToolCard(
     val result = item.result
     val uiRoot = item.uiRoot
     Card(
-        colors = CardDefaults.cardColors(containerColor = ToolSurface),
+        colors = CardDefaults.cardColors(
+            containerColor = ToolSurface,
+            contentColor = OnSurface,
+        ),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, OnSurface.copy(alpha = 0.08f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(13.dp)) {
+        Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("TOOL", color = GridGreen, fontSize = 10.sp, letterSpacing = 1.5.sp)
+                Text("Tool", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.width(8.dp))
-                Text(item.name, color = OnSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(item.name, color = OnSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
                 if (result == null) {
                     CircularProgressIndicator(
@@ -4671,8 +4632,8 @@ private fun ToolCard(
                     SelectionContainer {
                         Text(
                             result.take(1600),
-                            color = GridGreenDim,
-                            fontSize = 11.sp,
+                            color = OnSurface.copy(alpha = 0.86f),
+                            fontSize = 12.sp,
                             fontFamily = FontFamily.Monospace,
                         )
                     }
@@ -5507,14 +5468,13 @@ private fun Composer(
                     ) {
                         Text(
                             if (showSubMode) {
-                                "SUBCOMMANDS / $commandName (${suggestions.size})"
+                                "Commands / $commandName (${suggestions.size})"
                             } else {
-                                "COMMANDS / ${suggestions.size} of ${allCommands.size}"
+                                "Commands · ${suggestions.size} of ${allCommands.size}"
                             },
-                            color = GridGreen,
-                            fontSize = 9.sp,
+                            color = Muted,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 1.2.sp,
                         )
                         Spacer(Modifier.weight(1f))
                         Text(
@@ -5562,13 +5522,14 @@ private fun Composer(
             shape = composerShape,
             border = BorderStroke(
                 1.dp,
-                if (focused) GridGreen.copy(alpha = 0.55f) else PanelRaised,
+                if (focused) GridGreen.copy(alpha = 0.60f)
+                else OnSurface.copy(alpha = 0.12f),
             ),
-            shadowElevation = 10.dp,
+            shadowElevation = 2.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
-                Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 8.dp)
+                Modifier.padding(start = 8.dp, end = 8.dp, top = 7.dp, bottom = 6.dp)
             ) {
                 if (!attachmentName.isNullOrBlank()) {
                     Surface(
@@ -5738,16 +5699,16 @@ private fun Composer(
                 ) {
                     Text(
                         if (runActive) {
-                            "Enter to steer active run  \u00b7  Stop cancels the durable run"
+                            "Enter to steer  ·  Stop cancels the run"
                         } else {
-                            "Enter to send  \u00b7  Shift+Enter new line  \u00b7  / commands"
+                            "Enter to send  ·  Shift+Enter new line  ·  / commands"
                         },
-                        color = Muted.copy(alpha = 0.75f),
+                        color = Muted.copy(alpha = 0.72f),
                         fontSize = 10.sp,
                     )
                     Spacer(Modifier.weight(1f))
                     if (busy && !runActive) {
-                        Text("Working\u2026", color = GridGreenDim, fontSize = 10.sp)
+                        Text("Working\u2026", color = Muted, fontSize = 10.sp)
                     }
                 }
             }
@@ -5763,14 +5724,11 @@ private fun ComposerToolButton(
 ) {
     val shape = CircleShape
     Surface(
-        color = if (active) GridGreen.copy(alpha = 0.16f) else PanelRaised,
+        color = if (active) GridGreen.copy(alpha = 0.18f) else Color.Transparent,
         shape = shape,
-        border = BorderStroke(
-            1.dp,
-            if (active) GridGreen.copy(alpha = 0.35f) else PanelRaised,
-        ),
+        border = null,
         modifier = Modifier
-            .size(42.dp)
+            .size(38.dp)
             .clip(shape)
             .clickable(enabled = enabled, onClick = onClick),
     ) {
@@ -5780,7 +5738,7 @@ private fun ComposerToolButton(
                 val tint = when {
                     !enabled -> Muted.copy(alpha = 0.4f)
                     active -> GridGreen
-                    else -> GridGreenDim
+                    else -> Muted
                 }
                 val cx = size.width / 2f
                 val cy = size.height / 2f
@@ -5815,7 +5773,7 @@ private fun ComposerSendButton(
     val background = when {
         runActive -> Danger.copy(alpha = 0.16f)
         canSend -> GridGreen
-        else -> PanelRaised
+        else -> OnSurface.copy(alpha = 0.08f)
     }
     val foreground = when {
         runActive -> Danger
@@ -5825,12 +5783,9 @@ private fun ComposerSendButton(
     Surface(
         color = background,
         shape = shape,
-        border = BorderStroke(
-            1.dp,
-            if (runActive) Danger.copy(alpha = 0.35f) else Color.Transparent,
-        ),
+        border = null,
         modifier = Modifier
-            .size(42.dp)
+            .size(38.dp)
             .clip(shape)
             .clickable(enabled = enabled, onClick = onClick),
     ) {

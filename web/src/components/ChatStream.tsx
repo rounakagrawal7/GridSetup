@@ -95,7 +95,7 @@ function UserBubble({ item }: { item: UserItem }) {
     <div className="message-row user-row">
       <div className="user-bubble">
         <div className="bubble-meta">
-          <span>YOU</span>
+          <span>You</span>
           <span>{formatTime(item.at)}</span>
         </div>
         {item.attachments?.length ? (
@@ -133,7 +133,7 @@ function AssistantBriefing({
         <header className="briefing-head">
           <div className="briefing-title">
             <span className="briefing-orb" />
-            <span>GRID // BRIEFING</span>
+            <span>GRID</span>
           </div>
           <div className="briefing-chips">
             {item.durationMs ? <span>{formatDuration(item.durationMs)}</span> : null}
@@ -168,7 +168,7 @@ function AssistantBriefing({
             <CopyButton text={item.text} label="Copy" />
           </div>
           {item.text ? (
-            <span className="briefing-wordmark">GRID v3 // COMMAND DECK</span>
+            <span className="briefing-wordmark">GRID</span>
           ) : null}
         </footer>
       </article>
@@ -190,11 +190,11 @@ function ToolCard({ item }: { item: ToolItem }) {
               <span className="tool-state">
                 {running ? (
                   <>
-                    <LoaderCircle size={12} className="spin" /> EXECUTING
+                    <LoaderCircle size={12} className="spin" /> Running
                   </>
                 ) : (
                   <>
-                    <Check size={12} /> COMPLETE
+                    <Check size={12} /> Done
                   </>
                 )}
               </span>
@@ -439,29 +439,29 @@ export function ChatStream({
     const missions = [
       {
         icon: <Monitor size={18} />,
-        tag: "SYSTEM",
-        title: "Run a machine briefing",
+        tag: "System",
+        title: "Status briefing",
         prompt: "Give me a status briefing on this machine",
         tone: "green",
       },
       {
         icon: <Globe size={18} />,
-        tag: "BROWSER",
-        title: "Open and inspect a page",
+        tag: "Browser",
+        title: "Open a page",
         prompt: "Use the browser to open a local page",
         tone: "cyan",
       },
       {
         icon: <Search size={18} />,
-        tag: "RESEARCH",
-        title: "Search and cite sources",
+        tag: "Research",
+        title: "Search and summarize",
         prompt: "Search the web and summarize the sources",
         tone: "violet",
       },
       {
         icon: <Volume2 size={18} />,
-        tag: "VOICE",
-        title: "Speak a short audio test",
+        tag: "Voice",
+        title: "Test audio output",
         prompt: "Speak a short audio test",
         tone: "amber",
       },
@@ -471,13 +471,13 @@ export function ChatStream({
         <div className="empty-briefing">
           <div className="empty-eyebrow">
             <span className="empty-line" />
-            <span>CHANNEL OPEN // AWAITING DIRECTIVE</span>
+            <span>Ready when you are</span>
             <span className="empty-line" />
           </div>
-          <h3>What should GRID work on?</h3>
+          <h3>What can I help with?</h3>
           <p>
-            Direct the agent in plain language, or type <code>/</code> to open
-            the command matrix.
+            Ask a question, hand over a task, or type <code>/</code> for
+            commands.
           </p>
           <div className="mission-grid">
             {missions.map((mission) => (

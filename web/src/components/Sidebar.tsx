@@ -109,7 +109,7 @@ export function Sidebar({
         <img src="/grid-mark.svg" alt="" className="brand-mark" />
         <div className="brand-text">
           <span className="brand-name">GRID</span>
-          <span className="brand-sub">COMMAND DECK // LOCAL</span>
+          <span className="brand-sub">Local agent</span>
         </div>
         <button
           type="button"
@@ -124,9 +124,10 @@ export function Sidebar({
       <div className="host-chip">
         <span className={`status-dot ${health?.ok ? "online" : "offline"}`} />
         <div>
-          <strong>{health?.ok ? "HOST LINK ACTIVE" : "HOST OFFLINE"}</strong>
+          <strong>{health?.ok ? "Connected" : "Host offline"}</strong>
           <span>
-            {health?.runtime || "GRID API"} · protocol {health?.protocol || "1.0"}
+            {health?.model || health?.runtime || "GRID API"} ·{" "}
+            {health?.ok ? "on this device" : "reconnecting"}
           </span>
         </div>
       </div>
@@ -184,12 +185,12 @@ export function Sidebar({
 
       <button type="button" className="new-thread-btn" onClick={onNewThread}>
         <Plus size={16} />
-        <span>New briefing</span>
+        <span>New chat</span>
         <kbd>⌘K</kbd>
       </button>
 
       <div className="section-bar">
-        <span className="section-label">THREADS // {threads.length}</span>
+        <span className="section-label">Chats · {threads.length}</span>
         <button
           type="button"
           className="icon-btn small"
@@ -203,7 +204,7 @@ export function Sidebar({
       <div className="thread-list">
         {threads.length === 0 ? (
           <div className="thread-empty">
-            No saved briefings yet. Start a thread and GRID will log the mission here.
+            No conversations yet. Start one and it will appear here.
           </div>
         ) : (
           threads.map((thread) => (
@@ -235,7 +236,7 @@ export function Sidebar({
           <div className="brain-head">
             <span className="eyebrow">
               <BrainCircuit size={13} />
-              BRAIN // {isLocal ? "LOCAL" : backend ? backend.toUpperCase() : "LINK"}
+              Model
             </span>
             <span className={`local-badge ${isLocal ? "local" : "cloud"}`}>
               {isLocal ? "ON-DEVICE" : "REMOTE"}
@@ -250,34 +251,36 @@ export function Sidebar({
           >
             {isLocal ? <Cpu size={14} /> : <Cloud size={14} />}
             <span>
-              <small>PROVIDER // SWITCH</small>
+              <small>Provider</small>
               <strong>{providerName}</strong>
             </span>
             <ChevronDown size={13} className="provider-select-caret" />
           </button>
           <div className="model-name">{model}</div>
-          <div className="model-switch-row">
-            <select
-              className="select-input compact"
-              value={model}
-              disabled={switching || !models.length}
-              onChange={(event) => void changeModel(event.target.value)}
-            >
-              {models.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
-            {switching ? <span className="mini-status">switching…</span> : null}
-          </div>
+          {models.length > 1 ? (
+            <div className="model-switch-row">
+              <select
+                className="select-input compact"
+                value={model}
+                disabled={switching}
+                onChange={(event) => void changeModel(event.target.value)}
+              >
+                {models.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+              {switching ? <span className="mini-status">switching…</span> : null}
+            </div>
+          ) : null}
         </div>
 
         <div className="voice-mini-card">
           <div className="brain-head">
             <span className="eyebrow">
               <AudioLines size={13} />
-              VOICE OUTPUT
+              Voice
             </span>
             <button
               type="button"

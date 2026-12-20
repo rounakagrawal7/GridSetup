@@ -51,31 +51,31 @@ export function LoginScreen({
             <OrbCore state={busy ? "thinking" : "idle"} reducedMotion={reducedMotion} />
           </div>
           <div className="login-visual-copy">
-            <div className="login-eyebrow">GRID // COMMAND DECK</div>
+            <div className="login-eyebrow">GRID</div>
             <h2>
-              Local intelligence.
+              Your local workspace.
               <br />
-              <span>Zero cloud required.</span>
+              <span>No cloud required.</span>
             </h2>
             <p>
-              Your agent core, tools, memory and models run on this machine.
-              Link this browser to open the deck.
+              Chat, run tools and keep memory on this machine. Pair this
+              browser to open GRID.
             </p>
           </div>
           <div className="login-telemetry">
             <div>
               <BrainCircuit size={14} />
-              <span>NEURAL CORE // {busy ? "SYNCING" : "STANDBY"}</span>
+              <span>Private by default</span>
               <i />
             </div>
             <div>
               <ShieldCheck size={14} />
-              <span>HTTPONLY SESSION // COOKIE AUTH</span>
+              <span>Secure session cookie</span>
               <i />
             </div>
             <div>
               <Radio size={14} />
-              <span>LOOPBACK LINK // LOCALHOST</span>
+              <span>Runs on localhost</span>
               <i />
             </div>
           </div>
@@ -87,11 +87,11 @@ export function LoginScreen({
               <div className="login-core-glow" />
               <img src="/grid-mark.svg" alt="" className="login-mark" />
             </div>
-            <div className="login-eyebrow">SECURE UPLINK</div>
-            <h1>Establish local link</h1>
+            <div className="login-eyebrow">Local access</div>
+            <h1>Pair this browser</h1>
             <p className="login-copy">
-              Enter the 6-digit pairing code from <code>/pair</code> on the
-              host, or press <strong>Pair phone</strong> in the desktop app.
+              Enter the 6-digit code from <code>/pair</code> on the host, or
+              press <strong>Pair phone</strong> in the Desktop app.
             </p>
           </div>
           {hostOffline ? (

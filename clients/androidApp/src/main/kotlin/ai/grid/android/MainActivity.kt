@@ -43,6 +43,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -57,6 +58,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -105,14 +107,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
 
-private val Background = Color(0xFF0B0F0C)
-private val Panel = Color(0xFF111813)
-private val PanelRaised = Color(0xFF162119)
-private val GridGreen = Color(0xFF00FF88)
-private val GridGreenDim = Color(0xFF7CF7B0)
-private val Muted = Color(0xFF8A9B8F)
-private val Danger = Color(0xFFFF6B6B)
-private val Warning = Color(0xFFFFD166)
+private val Background = Color(0xFF0F0F11)
+private val Panel = Color(0xFF18181A)
+private val PanelRaised = Color(0xFF2C2C2E)
+private val GridGreen = Color(0xFF0A84FF)
+private val GridGreenDim = Color(0xFF64D2FF)
+private val Muted = Color(0xFF98989D)
+private val Danger = Color(0xFFFF453A)
+private val Warning = Color(0xFFFF9F0A)
+private val OnSurface = Color(0xFFF5F5F7)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -136,11 +139,15 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(
                 colorScheme = darkColorScheme(
                     primary = GridGreen,
-                    onPrimary = Color.Black,
+                    onPrimary = Color.White,
+                    secondary = GridGreenDim,
                     background = Background,
-                    onBackground = Color.White,
+                    onBackground = OnSurface,
                     surface = Panel,
-                    onSurface = Color.White,
+                    onSurface = OnSurface,
+                    surfaceVariant = PanelRaised,
+                    onSurfaceVariant = Muted,
+                    outline = Color(0xFF48484A),
                 )
             ) {
                 GridRoot(store)
@@ -262,11 +269,11 @@ private fun SetupScreen(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("GRID", color = GridGreen, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-        Text("ANDROID COMPANION", color = Muted, fontSize = 11.sp, letterSpacing = 2.sp)
+        Text("GRID", color = OnSurface, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text("Local agent", color = Muted, fontSize = 11.sp)
         Spacer(Modifier.height(12.dp))
 
-        Text("PAIR WITH YOUR DESKTOP", color = GridGreen, fontSize = 11.sp, letterSpacing = 1.2.sp)
+        Text("Pair with your PC", color = GridGreen, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Text(
             "1. Open GRID on the PC and click Pair phone.",
             color = Muted,
@@ -303,8 +310,8 @@ private fun SetupScreen(
             discovered.forEach { host ->
                 val selected = selectedHost?.url == host.url
                 Surface(
-                    color = if (selected) Color(0xFF173B27) else PanelRaised,
-                    shape = RoundedCornerShape(8.dp),
+                    color = if (selected) Color(0xFF102A47) else PanelRaised,
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth().clickable { selectedHost = host },
                 ) {
                     Row(
@@ -342,13 +349,14 @@ private fun SetupScreen(
                 Button(
                     onClick = { pair() },
                     enabled = !pairing && selectedHost != null && pairCode.length == 6,
-                    colors = ButtonDefaults.buttonColors(containerColor = GridGreen, contentColor = Color.Black),
+                    colors = ButtonDefaults.buttonColors(containerColor = GridGreen, contentColor = Color.White),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.height(56.dp),
                 ) {
                     if (pairing) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
-                            color = Color.Black,
+                            color = Color.White,
                             strokeWidth = 2.dp,
                         )
                     } else {
@@ -1029,7 +1037,7 @@ private fun DnaScreen(
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = GridGreen,
-                    contentColor = Color.Black,
+                    contentColor = Color.White,
                 ),
             ) { Text("Ask GRID", fontSize = 11.sp) }
         }
@@ -1063,7 +1071,7 @@ private fun DnaMessageCard(
         },
     ) {
         Surface(
-            color = if (message.sender == "user") Color(0xFF123326) else PanelRaised,
+            color = if (message.sender == "user") Color(0xFF12325A) else PanelRaised,
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth(0.92f),
         ) {
@@ -1354,7 +1362,7 @@ private fun DnaRoomsDialog(
                 }
                 rooms.forEach { item ->
                     Surface(
-                        color = if (item.id == activeId) Color(0xFF173B27) else PanelRaised,
+                        color = if (item.id == activeId) Color(0xFF102A47) else PanelRaised,
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1651,7 +1659,7 @@ private fun LifeScreen(
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = GridGreen,
-                    contentColor = Color.Black,
+                    contentColor = Color.White,
                 ),
             ) { Text("Start", fontSize = 11.sp) }
             OutlinedButton(
@@ -2249,10 +2257,35 @@ private fun ChatScreen(
             .navigationBarsPadding()
             .imePadding()
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(top = 6.dp, bottom = 4.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("GRID", color = GridGreen, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.weight(1f))
+                Text(
+                    "GRID",
+                    color = OnSurface,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.2).sp,
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier
+                        .size(7.dp)
+                        .background(if (status == "API offline") Danger else GridGreen, RoundedCornerShape(50))
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    status,
+                    color = if (status == "API offline") Danger else Muted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 TextButton(
                     onClick = {
                         clipboard.setText(
@@ -2260,113 +2293,142 @@ private fun ChatScreen(
                         )
                         chatCopied = true
                     },
-                    contentPadding = PaddingValues(horizontal = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 7.dp),
                     modifier = Modifier.semantics {
                         contentDescription = "Copy full chat"
                     },
                 ) {
                     Text(
-                        if (chatCopied) "✓" else "⧉",
-                        color = if (chatCopied) GridGreen else Muted,
-                        fontSize = 15.sp,
+                        if (chatCopied) "Copied" else "Copy",
+                        color = Muted,
+                        fontSize = 11.sp,
                     )
                 }
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    status,
-                    color = if (status == "API offline") Danger else GridGreenDim,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    threadId,
-                    color = Muted,
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    onClick = onLife,
-                    contentPadding = PaddingValues(horizontal = 6.dp),
-                ) { Text("Life", fontSize = 11.sp) }
-                TextButton(
-                    onClick = onDna,
-                    contentPadding = PaddingValues(horizontal = 6.dp),
-                ) { Text("DNA", fontSize = 11.sp) }
                 TextButton(
                     onClick = {
                         threadId = GridAgentClient.newThreadId()
                         items.clear()
                         status = "Ready"
                     },
-                    contentPadding = PaddingValues(horizontal = 6.dp),
-                ) { Text("New", fontSize = 11.sp) }
-                TextButton(
-                    onClick = {
-                        showHistory = true
-                        refreshThreads()
-                    },
-                    contentPadding = PaddingValues(horizontal = 6.dp),
-                ) { Text("History", fontSize = 11.sp) }
-                TextButton(
-                    onClick = { showSecurity = true },
-                    contentPadding = PaddingValues(horizontal = 6.dp),
-                ) { Text("Security", fontSize = 11.sp) }
+                    contentPadding = PaddingValues(horizontal = 7.dp),
+                ) { Text("New", color = GridGreen, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
                 TextButton(
                     onClick = onSettings,
-                    contentPadding = PaddingValues(horizontal = 6.dp),
-                ) { Text("⚙", fontSize = 14.sp) }
+                    contentPadding = PaddingValues(horizontal = 7.dp),
+                ) { Text("Settings", color = Muted, fontSize = 11.sp) }
             }
             Row(
                 Modifier.fillMaxWidth().padding(top = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(
-                    Modifier.weight(1f).clickable { showModels = true },
+                Surface(
+                    color = Panel,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f).clickable { showModels = true },
                 ) {
-                    Text(
-                        model.ifBlank { "model: (unknown)" },
-                        color = GridGreenDim,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        "${provider.ifBlank { "provider" }} · tap to change",
-                        color = Muted,
-                        fontSize = 9.sp,
-                        maxLines = 1,
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        "${formatTokens(totalTokens)} tok · $runCount runs",
-                        color = GridGreenDim,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                    Text(
-                        "last ${formatDuration(lastLatency)} · ${formatTokens(lastTokens)} tok",
-                        color = Muted,
-                        fontSize = 9.sp,
-                        fontFamily = FontFamily.Monospace,
-                    )
+                    Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        Text(
+                            model.ifBlank { "Choose model" },
+                            color = OnSurface,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            provider.ifBlank { "Provider" } + " \u00b7 tap to change",
+                            color = Muted,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
-            HorizontalDivider(color = PanelRaised, modifier = Modifier.padding(top = 6.dp))
+            Row(
+                Modifier.fillMaxWidth().padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    threadId,
+                    color = Muted,
+                    fontSize = 9.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                    TextButton(
+                        onClick = onLife,
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) { Text("Life", color = Muted, fontSize = 11.sp) }
+                    TextButton(
+                        onClick = onDna,
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) { Text("DNA", color = Muted, fontSize = 11.sp) }
+                    TextButton(
+                        onClick = {
+                            showHistory = true
+                            refreshThreads()
+                        },
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) { Text("History", color = Muted, fontSize = 11.sp) }
+                    TextButton(
+                        onClick = { showSecurity = true },
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) { Text("Security", color = Muted, fontSize = 11.sp) }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 1.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "${formatTokens(totalTokens)} tok \u00b7 $runCount runs",
+                    color = Muted,
+                    fontSize = 9.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "last ${formatDuration(lastLatency)} \u00b7 ${formatTokens(lastTokens)} tok",
+                    color = Muted,
+                    fontSize = 9.sp,
+                )
+            }
+            HorizontalDivider(
+                color = OnSurface.copy(alpha = 0.08f),
+                modifier = Modifier.padding(top = 6.dp),
+            )
         }
 
         LazyColumn(
             state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (items.isEmpty()) {
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(top = 64.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            "What can I help with?",
+                            color = OnSurface,
+                            fontSize = 23.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.3).sp,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Ask a question or type / for commands.",
+                            color = Muted,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+            }
             itemsIndexed(items) { index, item ->
                 when (item) {
                     is GridItem.User -> UserBubble(item.text)
@@ -2396,7 +2458,7 @@ private fun ChatScreen(
             }
         }
 
-        Column(Modifier.fillMaxWidth().padding(10.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
             palette?.let { panel ->
                 Surface(
                     color = PanelRaised,
@@ -2481,19 +2543,39 @@ private fun ChatScreen(
                     onValueChange = { input = it },
                     modifier = Modifier.weight(1f).focusRequester(focusRequester),
                     placeholder = {
-                        Text(if (busy) "Steer active run…" else "Ask GRID…", color = Muted)
+                        Text(
+                            if (busy) "Steer the run\u2026" else "Message GRID\u2026",
+                            color = Muted,
+                            fontSize = 14.sp,
+                        )
                     },
+                    shape = RoundedCornerShape(22.dp),
                     maxLines = 4,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = GridGreen,
+                        unfocusedBorderColor = OnSurface.copy(alpha = 0.14f),
+                        focusedContainerColor = Panel,
+                        unfocusedContainerColor = Panel,
+                        cursorColor = GridGreen,
+                        focusedTextColor = OnSurface,
+                        unfocusedTextColor = OnSurface,
+                    ),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { send() }),
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
                 OutlinedButton(
                     onClick = { attachmentPicker.launch(arrayOf("*/*")) },
                     enabled = !busy,
-                    modifier = Modifier.height(56.dp),
-                ) { Text("Attach", fontSize = 10.sp) }
-                Spacer(Modifier.width(8.dp))
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(44.dp).semantics {
+                        contentDescription = "Attach file"
+                    },
+                ) {
+                    Text("+", color = if (busy) Muted else OnSurface, fontSize = 20.sp)
+                }
+                Spacer(Modifier.width(6.dp))
                 Button(
                     onClick = {
                         if (busy) {
@@ -2507,13 +2589,24 @@ private fun ChatScreen(
                     } else {
                         input.text.isNotBlank()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = GridGreen, contentColor = Color.Black),
-                    modifier = Modifier.height(56.dp),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(0.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = GridGreen,
+                        contentColor = Color.White,
+                        disabledContainerColor = PanelRaised,
+                        disabledContentColor = Muted,
+                    ),
+                    modifier = Modifier.size(44.dp),
                 ) {
                     if (busy) {
-                        Text("Stop", fontSize = 10.sp)
+                        Box(
+                            Modifier
+                                .size(12.dp)
+                                .background(Color.White, RoundedCornerShape(2.dp))
+                        )
                     } else {
-                        Text("Send")
+                        Text("\u2191", fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -2701,15 +2794,26 @@ private fun SecurityDialog(
 private fun UserBubble(text: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         Surface(
-            color = Color(0xFF123326),
-            shape = RoundedCornerShape(12.dp),
+            color = GridGreen,
+            shape = RoundedCornerShape(
+                topStart = 20.dp,
+                topEnd = 20.dp,
+                bottomEnd = 6.dp,
+                bottomStart = 20.dp,
+            ),
             modifier = Modifier.fillMaxWidth(0.86f),
         ) {
-            Column(Modifier.padding(start = 11.dp, end = 5.dp, top = 3.dp, bottom = 7.dp)) {
+            Column(Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    CopyButton(text)
+                    CopyButton(text, tint = Color.White.copy(alpha = 0.78f))
                 }
-                Text(text, color = Color.White, modifier = Modifier.padding(end = 6.dp), fontSize = 14.sp)
+                Text(
+                    text,
+                    color = Color.White,
+                    modifier = Modifier.padding(end = 6.dp),
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                )
             }
         }
     }
@@ -2723,22 +2827,22 @@ private fun AssistantBubble(
     estimated: Boolean = false,
 ) {
     Surface(
-        color = PanelRaised,
-        shape = RoundedCornerShape(12.dp),
+        color = Panel,
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth(0.94f),
     ) {
-        Column(Modifier.padding(start = 12.dp, end = 5.dp, top = 4.dp, bottom = 9.dp)) {
+        Column(Modifier.padding(start = 13.dp, end = 7.dp, top = 8.dp, bottom = 10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("GRID", color = GridGreen, fontSize = 9.sp, letterSpacing = 1.sp)
+                Text("GRID", color = GridGreen, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
                 CopyButton(text)
             }
             Text(
                 text.ifBlank { "…" },
-                color = Color.White,
-                modifier = Modifier.padding(end = 7.dp),
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
+                color = OnSurface,
+                modifier = Modifier.padding(end = 7.dp, top = 2.dp),
+                fontSize = 14.5.sp,
+                lineHeight = 21.sp,
             )
             if (durationMs > 0 || tokens > 0) {
                 Text(
@@ -2746,8 +2850,7 @@ private fun AssistantBubble(
                         (if (estimated) " est." else "") + " tok",
                     color = Muted,
                     fontSize = 9.sp,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = 5.dp),
                 )
             }
         }
@@ -2759,14 +2862,15 @@ private fun ToolCard(item: GridItem.Tool) {
     val result = item.result
     val uiRoot = item.uiRoot
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1A13)),
+        colors = CardDefaults.cardColors(containerColor = Panel),
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(11.dp)) {
+        Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("TOOL", color = GridGreen, fontSize = 9.sp, letterSpacing = 1.sp)
+                Text("Tool", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.width(6.dp))
-                Text(item.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text(item.name, color = OnSurface, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 Spacer(Modifier.weight(1f))
                 if (result != null) {
                     CopyButton(result)
@@ -2788,7 +2892,10 @@ private fun ToolCard(item: GridItem.Tool) {
                 )
             }
             result?.let {
-                HorizontalDivider(color = PanelRaised, modifier = Modifier.padding(vertical = 7.dp))
+                HorizontalDivider(
+                    color = OnSurface.copy(alpha = 0.08f),
+                    modifier = Modifier.padding(vertical = 7.dp),
+                )
                 val ui = uiRoot?.takeIf { root -> root.isNotBlank() }
                 if (ui != null) {
                     val node = remember(ui) { parseGridUi(ui) }
@@ -2797,16 +2904,16 @@ private fun ToolCard(item: GridItem.Tool) {
                     } else {
                         Text(
                             it.take(1200),
-                            color = GridGreenDim,
-                            fontSize = 10.sp,
+                            color = OnSurface.copy(alpha = 0.84f),
+                            fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
                         )
                     }
                 } else {
                     Text(
                         it.take(1200),
-                        color = GridGreenDim,
-                        fontSize = 10.sp,
+                        color = OnSurface.copy(alpha = 0.84f),
+                        fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                     )
                 }
@@ -2823,10 +2930,11 @@ private fun GridUiCard(
 ) {
     val node = remember(root, surfaceId) { parseGridUi(root) }
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1A13)),
+        colors = CardDefaults.cardColors(containerColor = Panel),
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(11.dp)) {
+        Column(Modifier.padding(12.dp)) {
             if (node == null) {
                 Text(
                     fallback.ifBlank { "Unsupported UI surface." },
@@ -2849,10 +2957,10 @@ private fun GridUiNodeView(
     when (node) {
         is GridUiNode.Card -> {
             val tone = when (node.tone) {
-                "success" -> Color(0xFF102A19)
-                "warning" -> Color(0xFF2A2410)
-                "danger" -> Color(0xFF2A1414)
-                else -> Color(0xFF101A13)
+                "success" -> Color(0xFF142A19)
+                "warning" -> Color(0xFF33260F)
+                "danger" -> Color(0xFF351B18)
+                else -> Panel
             }
             Surface(
                 color = tone,
@@ -2970,19 +3078,20 @@ private fun GridUiNodeView(
 @Composable
 private fun ArtifactCard(path: String) {
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF102016)),
+        colors = CardDefaults.cardColors(containerColor = Panel),
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(12.dp)) {
-            Text("REA REPORT", color = GridGreen, fontSize = 9.sp, letterSpacing = 1.sp)
+            Text("Artifact", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 path,
-                color = GridGreenDim,
-                fontSize = 10.sp,
+                color = OnSurface.copy(alpha = 0.86f),
+                fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
                 modifier = Modifier.padding(top = 4.dp),
             )
-            Text("Open it on the desktop host.", color = Muted, fontSize = 10.sp)
+            Text("Open it on the desktop host.", color = Muted, fontSize = 11.sp)
         }
     }
 }
@@ -2999,14 +3108,15 @@ private fun ApprovalCard(
         armed = true
     }
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF231E10)),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2110)),
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(12.dp)) {
-            Text("APPROVAL REQUIRED", color = Warning, fontSize = 9.sp, letterSpacing = 1.sp)
+        Column(Modifier.padding(13.dp)) {
+            Text("Approval needed", color = Warning, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 approval.tool,
-                color = Color.White,
+                color = OnSurface,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(top = 3.dp),
@@ -3014,22 +3124,30 @@ private fun ApprovalCard(
             Text("risk: ${approval.risk}", color = Muted, fontSize = 10.sp)
             Text(
                 approval.input,
-                color = GridGreenDim,
-                fontSize = 10.sp,
+                color = OnSurface.copy(alpha = 0.86f),
+                fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
                 modifier = Modifier.padding(top = 5.dp),
             )
             if (approval.resolved) {
-                Text("Answered", color = GridGreenDim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                Text("Answered", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
             } else {
                 Row(Modifier.padding(top = 9.dp)) {
                     Button(
                         onClick = onApprove,
                         enabled = armed,
-                        colors = ButtonDefaults.buttonColors(containerColor = GridGreen, contentColor = Color.Black),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = GridGreen,
+                            contentColor = Color.White,
+                        ),
                     ) { Text("Approve") }
                     Spacer(Modifier.width(8.dp))
-                    OutlinedButton(onClick = onDeny, enabled = armed) { Text("Deny") }
+                    OutlinedButton(
+                        onClick = onDeny,
+                        enabled = armed,
+                        shape = RoundedCornerShape(10.dp),
+                    ) { Text("Deny", color = OnSurface) }
                 }
             }
         }
@@ -3039,7 +3157,8 @@ private fun ApprovalCard(
 @Composable
 private fun MessageCard(message: String, color: Color) {
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF17120B)),
+        colors = CardDefaults.cardColors(containerColor = Panel),
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -3051,6 +3170,7 @@ private fun MessageCard(message: String, color: Color) {
                 color = color,
                 modifier = Modifier.weight(1f),
                 fontSize = 12.sp,
+                lineHeight = 18.sp,
             )
             CopyButton(message)
         }
@@ -3058,7 +3178,7 @@ private fun MessageCard(message: String, color: Color) {
 }
 
 @Composable
-private fun CopyButton(text: String) {
+private fun CopyButton(text: String, tint: Color = Muted) {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
@@ -3072,12 +3192,12 @@ private fun CopyButton(text: String) {
             clipboard.setText(AnnotatedString(text))
             copied = true
         },
-        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+        contentPadding = PaddingValues(horizontal = 5.dp, vertical = 0.dp),
     ) {
         Text(
             if (copied) "Copied" else "Copy",
-            color = if (copied) GridGreen else Muted,
-            fontSize = 9.sp,
+            color = if (copied) GridGreen else tint,
+            fontSize = 10.sp,
         )
     }
 }
@@ -3127,7 +3247,7 @@ private fun HistoryDialog(
                                 Modifier
                                     .fillMaxWidth()
                                     .background(
-                                        if (thread.id == activeThreadId) Color(0xFF173B27) else Color.Transparent,
+                                        if (thread.id == activeThreadId) Color(0xFF102A47) else Color.Transparent,
                                         RoundedCornerShape(6.dp),
                                     )
                                     .clickable { onOpen(thread.id) }
@@ -3263,7 +3383,7 @@ private fun ModelProviderDialog(
                         Modifier
                             .fillMaxWidth()
                             .background(
-                                if (selectedProvider?.id == option.id) Color(0xFF173B27) else Color.Transparent,
+                                if (selectedProvider?.id == option.id) Color(0xFF102A47) else Color.Transparent,
                                 RoundedCornerShape(6.dp),
                             )
                             .clickable(enabled = option.available && !applying) {
@@ -3317,7 +3437,7 @@ private fun ModelProviderDialog(
                             Modifier
                                 .fillMaxWidth()
                                 .background(
-                                    if (active) Color(0xFF173B27) else Color.Transparent,
+                                    if (active) Color(0xFF102A47) else Color.Transparent,
                                     RoundedCornerShape(6.dp),
                                 )
                                 .clickable(enabled = !applying) { apply(candidate) }
@@ -3378,7 +3498,7 @@ private fun ActivityCard(activity: GridItem.Activity) {
     val summary = activityText(activity)
     val label = if (activity.total == 0) "Thinking" + ".".repeat(dots) else "+$summary"
     Surface(
-        color = Color(0xFF0E1711),
+        color = Color(0xFF1C1C1E),
         shape = RoundedCornerShape(8.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {

@@ -29,8 +29,8 @@
   border-radius: 50%;
   background: radial-gradient(
     circle,
-    rgba(72, 255, 165, 0.42),
-    rgba(71, 230, 255, 0.12) 48%,
+    rgba(30, 134, 246, 0.42),
+    rgba(65, 185, 241, 0.12) 48%,
     transparent 72%
   );
   filter: blur(22px);
