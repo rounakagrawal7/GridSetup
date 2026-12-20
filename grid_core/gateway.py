@@ -32,6 +32,11 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from grid_telegram import TelegramBot, TelegramError
+from grid_core.channels import (
+    ChannelAdapter,
+    channel_adapter_classes,
+    channel_schema,
+)
 
 MAX_MESSAGE = 3800
 MAX_VOICE_BYTES = 25 * 1024 * 1024
@@ -45,6 +50,9 @@ DEFAULT_CHANNEL_NAMES = (
     "signal",
     "teams",
     "matrix",
+    "homeassistant",
+    "imessage",
+    "googlechat",
 )
 
 
@@ -347,7 +355,7 @@ def parse_channels(config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
         "sync_timeout": max(0, min(60, sync_timeout)),
     }
 
-    return {
+    channels = {
         "telegram": telegram_cfg,
         "slack": slack_cfg,
         "discord": discord_cfg,
@@ -357,6 +365,13 @@ def parse_channels(config: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
         "teams": teams_cfg,
         "matrix": matrix_cfg,
     }
+    for adapter_name, adapter_cls in channel_adapter_classes().items():
+        if adapter_name in channels:
+            continue
+        channels[adapter_name] = adapter_cls.parse_config(
+            raw_for(adapter_name), config
+        )
+    return channels
 
 
 class GatewayHub:
@@ -378,6 +393,8 @@ class GatewayHub:
     ):
         self.config = config if isinstance(config, dict) else {}
         self.channels = parse_channels(self.config)
+        self._adapters: Dict[str, ChannelAdapter] = {}
+        self._build_adapters()
         self._handler = handler
         self._status_provider = status_provider
         self._schedule_command = schedule_command
@@ -402,6 +419,19 @@ class GatewayHub:
         self._matrix_last_error = ""
         self._stop = threading.Event()
 
+    def _build_adapters(self) -> None:
+        self._adapters = {}
+        for name, adapter_cls in channel_adapter_classes().items():
+            cfg = self.channels.get(name)
+            if isinstance(cfg, dict):
+                self._adapters[name] = adapter_cls(self, cfg)
+
+    def adapter_names(self) -> List[str]:
+        return list(self._adapters.keys())
+
+    def adapter_schema(self) -> Dict[str, Dict[str, Any]]:
+        return channel_schema()
+
     def reload(self, config: Dict[str, Any]) -> None:
         """Apply updated channel config; restarts polling loops if running."""
         was_running = bool(
@@ -414,6 +444,7 @@ class GatewayHub:
             self.stop()
         self.config = config if isinstance(config, dict) else {}
         self.channels = parse_channels(self.config)
+        self._build_adapters()
         if was_running or matrix_running:
             self.start()
 
@@ -429,6 +460,12 @@ class GatewayHub:
         result: Dict[str, Any] = {}
         for name, cfg in self.channels.items():
             enabled = bool(cfg.get("enabled"))
+            adapter = self._adapters.get(name)
+            if adapter is not None:
+                info = adapter.status()
+                info["enabled"] = enabled
+                result[name] = info
+                continue
             if name == "telegram":
                 configured = bool(cfg.get("token") and cfg.get("allowed_chat_ids"))
                 can_send = bool(enabled and configured)
@@ -648,10 +685,16 @@ class GatewayHub:
             "receive_channels": [
                 name for name, info in result.items() if info["can_receive"]
             ],
+            "channel_schema": self.adapter_schema(),
         }
 
     def start(self) -> None:
         self._stop.clear()
+        for adapter in self._adapters.values():
+            try:
+                adapter.start()
+            except Exception:
+                pass
         self._start_telegram()
         self._start_matrix()
 
@@ -707,6 +750,11 @@ class GatewayHub:
 
     def stop(self) -> None:
         self._stop.set()
+        for adapter in self._adapters.values():
+            try:
+                adapter.stop()
+            except Exception:
+                pass
         bot = self._telegram_bot
         if bot is not None:
             try:
@@ -962,6 +1010,14 @@ class GatewayHub:
         if not parts:
             raise GatewayError("message text is empty")
         target = str(recipient or "").strip()
+        adapter = self._adapters.get(name)
+        if adapter is not None:
+            try:
+                return adapter.send(parts, target)
+            except GatewayError:
+                raise
+            except Exception as exc:
+                raise GatewayError(str(exc) or exc.__class__.__name__) from exc
         if name == "telegram":
             token = str(cfg.get("token") or "")
             if not token:
@@ -1349,6 +1405,12 @@ class GatewayHub:
         except GatewayError as exc:
             return 404, str(exc)
         query = {str(k): str(v) for k, v in (query or {}).items()}
+        adapter = self._adapters.get(name)
+        if adapter is not None:
+            result = adapter.verify_inbound(query)
+            if result is not None:
+                return result
+            return 400, f"webhook verification is not supported for {name}"
         if name == "whatsapp":
             mode = query.get("hub.mode") or query.get("hub_mode") or ""
             token = query.get("hub.verify_token") or query.get("hub_verify_token") or ""
@@ -1417,9 +1479,20 @@ class GatewayHub:
             cfg = self.channel_config(name)
         except GatewayError as exc:
             return 404, {"ok": False, "error": str(exc)}
+        payload = payload if isinstance(payload, dict) else {}
+        adapter = self._adapters.get(name)
+        if adapter is not None:
+            try:
+                return adapter.process_inbound(payload, headers, raw_body)
+            except GatewayError as exc:
+                return 502, {"ok": False, "error": str(exc)}
+            except Exception as exc:
+                return 500, {
+                    "ok": False,
+                    "error": f"{name} inbound failed ({exc.__class__.__name__})",
+                }
         if name not in ("slack", "discord", "webhook", "whatsapp", "signal", "teams", "matrix"):
             return 404, {"ok": False, "error": "unsupported inbound channel"}
-        payload = payload if isinstance(payload, dict) else {}
         ok, error, status = self._authorize_inbound(
             name, cfg, payload, headers, raw_body=raw_body
         )

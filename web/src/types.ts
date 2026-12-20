@@ -605,6 +605,7 @@ export interface GatewayStatus {
   channels: Record<string, GatewayChannelStatus>;
   send_channels: string[];
   receive_channels: string[];
+  channel_schema?: Record<string, unknown>;
   channel?: string;
   message?: string;
 }

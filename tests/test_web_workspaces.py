@@ -1034,7 +1034,7 @@ class WebWorkspaceBrowserTests(unittest.TestCase):
                                   this.onresult({ resultIndex: 0, results: [result] });
                                 }
                                 if (this.onend) this.onend();
-                              }, 80);
+                              }, 600);
                             }
                             stop() { if (this.onend) this.onend(); }
                             abort() {}
@@ -1464,6 +1464,10 @@ class WebWorkspaceBrowserTests(unittest.TestCase):
                     modal.locator(".primary-btn", has_text="Use model").click()
                     page.wait_for_selector(".provider-panel", state="detached", timeout=5000)
                     self.assertEqual(model_posts[-1].get("model"), "gemma4:12b-it-qat")
+                    page.wait_for_function(
+                        """() => (document.querySelector('.sidebar .model-name')?.textContent || '').includes('gemma4:12b-it-qat')""",
+                        timeout=5000,
+                    )
                     self.assertIn(
                         "gemma4:12b-it-qat",
                         page.locator(".sidebar .model-name").inner_text(),

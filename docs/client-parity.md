@@ -108,7 +108,7 @@ Android explicitly does **not** get:
 - **Settings workspace:** Host / Brain / Voice quick cards, Safe/Trusted-local presets (trusted requires confirmation), effective sandbox/Docker status, network allow/deny rule editor with filter and remove, write-only API key status/save/clear, GRID updates card, messaging gateway + scheduled prompts cards, local data privacy summary; `/memory` and `/settings` slash shortcuts
 - **Voice mode + wake word:** continuous conversation toggle with live transcript/waveform, auto-send + auto-speak, configurable wake phrase (`Hey GRID`), browser SpeechRecognition or host-STT chunk fallback, microphone/speaking avatar energy reactions
 - **Game-like polish:** optional WebAudio sound cues, smooth transitions, richer fullscreen Core energy scene, speaking reactions, cinematic demo mode (`C`/`Esc`)
-- **Updates + Messaging gateway + Scheduled delivery:** Settings cards for GitHub Releases update check/download/install, Telegram/Slack/Discord/webhook configuration + test send (write-only secrets, allowlists), scheduled prompts with channel/recipient and run/pause/resume/remove; `/schedule` and `/gateway` slash commands
+- **Updates + Messaging gateway + Scheduled delivery:** Settings cards for GitHub Releases update check/download/install, all eleven messaging channels including Home Assistant, iMessage bridge and Google Chat (write-only secrets, allowlists, test send), scheduled prompts with channel/recipient and run/pause/resume/remove; `/schedule` and `/gateway` slash commands
 - Web next scope: advanced canvas interactions (connectors/grouping/export), native multimodal understanding, and continued cinematic/voice polish
 
 ## Delivery order
@@ -128,7 +128,8 @@ Android explicitly does **not** get:
 13. ✅ Web Life, DNA, Workspace Canvas, attachments/media, microphone/STT, Memory + Settings; next: iOS, cloud backends, advanced web canvas/voice polish
 14. Done: standalone Windows installer + auto-update
 15. Done: Telegram/Slack/Discord/webhook gateway + scheduled delivery, voice mode + wake word, cinematic mode
-16. Next: public skill/plugin ecosystem, additional gateway channels, and continued GRID core/client polish
+16. Done: channel adapter SDK + Home Assistant, iMessage bridge and Google Chat adapters
+17. Next: execution-backend interface + first cloud/serverless backend, Prompt Phase 3 + MCP unification, and continued GRID core/client polish (installer/package publishing last)
 
 ## Definition of done
 

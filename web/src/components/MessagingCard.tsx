@@ -34,7 +34,10 @@ type ChannelName =
   | "whatsapp"
   | "signal"
   | "teams"
-  | "matrix";
+  | "matrix"
+  | "homeassistant"
+  | "imessage"
+  | "googlechat";
 
 interface ChannelField {
   key: string;
@@ -54,6 +57,9 @@ const CHANNEL_LABELS: Record<ChannelName, string> = {
   signal: "Signal",
   teams: "Teams",
   matrix: "Matrix",
+  homeassistant: "Home Assistant",
+  imessage: "iMessage",
+  googlechat: "Google Chat",
 };
 
 const CHANNEL_FIELDS: Record<ChannelName, ChannelField[]> = {
@@ -397,6 +403,150 @@ const CHANNEL_FIELDS: Record<ChannelName, ChannelField[]> = {
       placeholder: "",
     },
   ],
+  homeassistant: [
+    {
+      key: "base_url",
+      label: "Home Assistant URL",
+      placeholder: "http://homeassistant.local:8123",
+    },
+    {
+      key: "access_token",
+      label: "Long-lived access token",
+      secret: true,
+      placeholder: "Home Assistant profile token",
+    },
+    {
+      key: "notify_service",
+      label: "Notify service",
+      placeholder: "notify.notify",
+    },
+    {
+      key: "default_title",
+      label: "Default notification title",
+      placeholder: "Optional title for notifications",
+    },
+    {
+      key: "allowed_user_ids",
+      label: "Allowed sender IDs",
+      list: true,
+      placeholder: "alice, home-assistant",
+    },
+    {
+      key: "allowed_entity_ids",
+      label: "Allowed entity IDs",
+      list: true,
+      placeholder: "automation.front_door, binary_sensor.motion",
+    },
+    {
+      key: "inbound_secret",
+      label: "Inbound shared secret",
+      secret: true,
+      placeholder: "Sent as X-Grid-Gateway-Secret header",
+    },
+    {
+      key: "signing_secret",
+      label: "Callback signing secret (HMAC)",
+      secret: true,
+      placeholder: "Checks timestamp + X-Grid-Gateway-Signature",
+    },
+    {
+      key: "require_signature",
+      label: "Require signed callbacks",
+      boolean: true,
+      placeholder: "",
+    },
+  ],
+  imessage: [
+    {
+      key: "api_url",
+      label: "iMessage bridge URL",
+      placeholder: "http://127.0.0.1:1234",
+    },
+    {
+      key: "password",
+      label: "Bridge password",
+      secret: true,
+      placeholder: "BlueBubbles server password",
+    },
+    {
+      key: "default_recipient",
+      label: "Default chat GUID or handle",
+      placeholder: "iMessage;-;+15551234567 or +15551234567",
+    },
+    {
+      key: "allowed_user_ids",
+      label: "Allowed handles / chat GUIDs",
+      list: true,
+      placeholder: "+15551234567, iMessage;-;+15551234567",
+    },
+    {
+      key: "inbound_secret",
+      label: "Inbound shared secret",
+      secret: true,
+      placeholder: "Sent as X-Grid-Gateway-Secret header",
+    },
+    {
+      key: "signing_secret",
+      label: "Callback signing secret (HMAC)",
+      secret: true,
+      placeholder: "Checks timestamp + X-Grid-Gateway-Signature",
+    },
+    {
+      key: "require_signature",
+      label: "Require signed callbacks",
+      boolean: true,
+      placeholder: "",
+    },
+  ],
+  googlechat: [
+    {
+      key: "webhook_url",
+      label: "Space webhook URL",
+      secret: true,
+      placeholder: "https://chat.googleapis.com/v1/spaces/.../messages?key=...",
+    },
+    {
+      key: "verification_token",
+      label: "Inbound bearer/verification token",
+      secret: true,
+      placeholder: "Optional Google Chat callback token",
+    },
+    {
+      key: "allowed_user_ids",
+      label: "Allowed user IDs / emails",
+      list: true,
+      placeholder: "users/123456, alice@example.com",
+    },
+    {
+      key: "allowed_space_ids",
+      label: "Allowed space IDs",
+      list: true,
+      placeholder: "spaces/AAAA...",
+    },
+    {
+      key: "default_space_id",
+      label: "Default space ID",
+      placeholder: "spaces/AAAA...",
+    },
+    {
+      key: "inbound_secret",
+      label: "Inbound shared secret",
+      secret: true,
+      placeholder: "Sent as X-Grid-Gateway-Secret header",
+    },
+    {
+      key: "signing_secret",
+      label: "Callback signing secret (HMAC)",
+      secret: true,
+      placeholder: "Checks timestamp + X-Grid-Gateway-Signature",
+    },
+    {
+      key: "require_signature",
+      label: "Require signed callbacks",
+      boolean: true,
+      placeholder: "",
+    },
+  ],
 };
 
 function formatNext(job: ScheduledJob): string {
@@ -657,8 +807,9 @@ export function MessagingCard({ onAuthLost }: { onAuthLost: () => void }) {
         </header>
         <p className="settings-help">
           Connect Telegram, Slack, Discord, WhatsApp, Signal, Microsoft Teams,
-          Matrix or a generic webhook. Secrets are write-only from this screen
-          and never shown back. Inbound callbacks post to{" "}
+          Matrix, Home Assistant, iMessage, Google Chat or a generic webhook.
+          Secrets are write-only from this screen and never shown back. Inbound
+          callbacks post to{" "}
           <code>/api/v1/gateway/inbound/&lt;channel&gt;</code>. Configure the
           channel signature secret (Slack signing secret, Discord public key,
           WhatsApp app secret, or timestamped HMAC signing secret) and leave{" "}

@@ -349,6 +349,39 @@
         "poll": true,
         "sync_timeout": 20,
         "require_signature": true
+      },
+      "homeassistant": {
+        "enabled": false,
+        "base_url": "",
+        "access_token": "",
+        "notify_service": "notify.notify",
+        "default_title": "",
+        "allowed_user_ids": [],
+        "allowed_entity_ids": [],
+        "inbound_secret": "",
+        "signing_secret": "",
+        "require_signature": true
+      },
+      "imessage": {
+        "enabled": false,
+        "api_url": "http://127.0.0.1:1234",
+        "password": "",
+        "default_recipient": "",
+        "allowed_user_ids": [],
+        "inbound_secret": "",
+        "signing_secret": "",
+        "require_signature": true
+      },
+      "googlechat": {
+        "enabled": false,
+        "webhook_url": "",
+        "verification_token": "",
+        "allowed_user_ids": [],
+        "allowed_space_ids": [],
+        "default_space_id": "",
+        "inbound_secret": "",
+        "signing_secret": "",
+        "require_signature": true
       }
     }
   },

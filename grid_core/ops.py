@@ -476,6 +476,36 @@ def security_audit(
                             "fixable": False,
                         }
                     )
+            elif name == "homeassistant":
+                if not (chan.get("allowed_user_ids") or chan.get("allowed_entity_ids")):
+                    findings.append(
+                        {
+                            "code": "homeassistant_no_allowlist",
+                            "severity": "medium",
+                            "message": "Home Assistant is enabled without sender/entity allowlists.",
+                            "fixable": False,
+                        }
+                    )
+            elif name == "imessage":
+                if not chan.get("allowed_user_ids"):
+                    findings.append(
+                        {
+                            "code": "imessage_no_allowlist",
+                            "severity": "medium",
+                            "message": "iMessage is enabled without allowed_user_ids.",
+                            "fixable": False,
+                        }
+                    )
+            elif name == "googlechat":
+                if not (chan.get("allowed_user_ids") or chan.get("allowed_space_ids")):
+                    findings.append(
+                        {
+                            "code": "googlechat_no_allowlist",
+                            "severity": "medium",
+                            "message": "Google Chat is enabled without user/space allowlists.",
+                            "fixable": False,
+                        }
+                    )
     machines = security.get("machines") if isinstance(security.get("machines"), dict) else {}
     if machines:
         try:

@@ -5,11 +5,24 @@ is local-first and guarded by GRID's existing permission/approval system.
 
 ## 1. Channels + voice notes
 
-`gateway.channels` now supports **eight channels**: Telegram, Slack, Discord,
+`gateway.channels` now supports **eleven channels**: Telegram, Slack, Discord,
 generic Webhook, **WhatsApp Cloud API**, **Signal (signal-cli REST)**, **Microsoft
-Teams (workflow webhook)** and **Matrix**. Configure them in Settings →
-Messaging (Web/Desktop) or in `config.json`; secrets are write-only in the UI
-and never shown in status output.
+Teams (workflow webhook)**, **Matrix**, **Home Assistant**, **iMessage
+(BlueBubbles-compatible bridge)** and **Google Chat**. Configure them in
+Settings → Messaging (Web/Desktop) or in `config.json`; secrets are write-only
+in the UI and never shown in status output. New channels ship disabled in
+`config.example.json` and require explicit local/remote bridge endpoints — GRID
+never bundles, installs or auto-starts a bridge.
+
+**Channel adapter SDK:** `grid_core/channels/` defines `ChannelAdapter`,
+`ChannelField` and a registry (`register_channel`, `get_channel_adapter`,
+`channel_schema`). Each built-in adapter owns its config normalization,
+secret-free status details, outbound send and inbound auth/parsing; Home
+Assistant, iMessage and Google Chat live in `grid_core/channels/` and are
+registered at import. `GET /api/v1/gateway` includes `channel_schema` (labels,
+field kinds, write-only flags, credential fields) for every adapter. Third-party
+channels can subclass `ChannelAdapter` and register in-process; the Web
+Settings card keeps explicit field lists matching the bundled adapters.
 
 | Channel | Outbound | Inbound |
 |---|---|---|
@@ -17,11 +30,16 @@ and never shown in status output.
 | Signal | signal-cli REST `POST {api_url}/v2/send` (`number`, optional `api_token`) | webhook `POST /api/v1/gateway/inbound/signal` with timestamped HMAC (`signing_secret`) or legacy `X-Grid-Gateway-Secret` |
 | Teams | incoming workflow webhook (`webhook_url`) sends Adaptive Cards | webhook `POST /api/v1/gateway/inbound/teams` with timestamped HMAC (`signing_secret`), legacy `X-Grid-Gateway-Secret`, or payload `token` matching `verification_token` |
 | Matrix | Client-Server `PUT /_matrix/client/v3/rooms/{room}/send/m.room.message/{txn}` (`homeserver`, `access_token`) | optional `/sync` polling (`poll`, `sync_timeout`, `allowed_room_ids`, `user_id` to ignore own messages) or webhook with timestamped HMAC (`signing_secret`) / legacy `inbound_secret` |
+| Home Assistant | REST `POST {base_url}/api/services/{domain}/{service}` (`access_token`, `notify_service`, optional `default_title`; JSON `message`/`title`) | webhook `POST /api/v1/gateway/inbound/homeassistant` with timestamped HMAC (`signing_secret`) or legacy `X-Grid-Gateway-Secret` when `require_signature: false`; sender/entity must match `allowed_user_ids` / `allowed_entity_ids` |
+| iMessage | BlueBubbles-compatible bridge `POST {api_url}/api/v1/message/text?password=…` (`chatGuid` from `default_recipient`/handle; recipient must be allowed) | webhook `POST /api/v1/gateway/inbound/imessage` with timestamped HMAC or legacy secret; ignores `isFromMe`; requires `allowed_user_ids` (handle or chat GUID) |
+| Google Chat | space incoming webhook `POST webhook_url` with JSON `{text}` | webhook `POST /api/v1/gateway/inbound/googlechat`; when configured, `signing_secret` + timestamped HMAC take precedence, otherwise `verification_token` (Bearer header or payload `token`) is accepted only with `require_signature: false`; requires `allowed_user_ids` and/or `allowed_space_ids` |
 
-Inbound allowlists are fail-closed for the new channels: WhatsApp/Signal require
-`allowed_user_ids`; Teams requires `allowed_user_ids` and/or
+Inbound allowlists are fail-closed for all callback channels: WhatsApp/Signal/
+iMessage require `allowed_user_ids`; Teams requires `allowed_user_ids` and/or
 `allowed_conversation_ids`; Matrix requires `allowed_room_ids` and/or
-`allowed_user_ids`. Secrets stay in `config.json` only.
+`allowed_user_ids`; Home Assistant requires `allowed_user_ids` and/or
+`allowed_entity_ids`; Google Chat requires `allowed_user_ids` and/or
+`allowed_space_ids`. Secrets stay in `config.json` only.
 
 **Signed callbacks (recommended default for public endpoints):** configure
 provider-native verification — Slack `signing_secret` (timestamp + HMAC over the
@@ -64,7 +82,20 @@ Example config:
   "matrix":   { "enabled": true, "homeserver": "https://matrix.example",
                 "access_token": "…", "user_id": "@grid:example",
                 "allowed_room_ids": ["!room:example"], "default_room_id": "!room:example",
-                "signing_secret": "…", "require_signature": true, "poll": true }
+                "signing_secret": "…", "require_signature": true, "poll": true },
+  "homeassistant": { "enabled": true, "base_url": "http://homeassistant.local:8123",
+                "access_token": "…", "notify_service": "notify.mobile_app_phone",
+                "default_title": "GRID", "allowed_user_ids": ["alice"],
+                "allowed_entity_ids": ["automation.front_door"],
+                "signing_secret": "…", "require_signature": true },
+  "imessage": { "enabled": true, "api_url": "http://127.0.0.1:1234",
+                "password": "…", "default_recipient": "iMessage;-;+15551234567",
+                "allowed_user_ids": ["+15551234567"],
+                "signing_secret": "…", "require_signature": true },
+  "googlechat": { "enabled": true, "webhook_url": "https://chat.googleapis.com/v1/spaces/…/messages?key=…",
+                "verification_token": "…", "allowed_user_ids": ["users/123456"],
+                "allowed_space_ids": ["spaces/AAAA…"],
+                "signing_secret": "…", "require_signature": true }
 } }
 ```
 

@@ -203,6 +203,151 @@ class GatewayAPITests(unittest.TestCase):
         self.assertEqual(inbound.json()["reply"], "echo: hello from whatsapp")
         self.assertTrue(inbound.json()["delivered"])
 
+    def test_new_channel_adapter_api_config_schema_and_inbound(self):
+        status = requests.get(
+            f"{self.base}/gateway", headers=self.headers, timeout=5
+        ).json()
+        for name in ("homeassistant", "imessage", "googlechat"):
+            self.assertIn(name, status["channel_schema"])
+            self.assertIn(name, status["channels"])
+
+        home = requests.post(
+            f"{self.base}/gateway/channel",
+            json={
+                "channel": "homeassistant",
+                "enabled": True,
+                "base_url": "http://ha.test:8123",
+                "access_token": "ha-secret-token",
+                "notify_service": "notify.mobile_app_phone",
+                "default_title": "GRID",
+                "allowed_user_ids": ["alice"],
+                "allowed_entity_ids": ["automation.front_door"],
+                "inbound_secret": "ha-inbound-secret",
+                "require_signature": False,
+            },
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(home.status_code, 200)
+        payload = home.json()
+        self.assertTrue(payload["channels"]["homeassistant"]["can_send"])
+        self.assertTrue(payload["channels"]["homeassistant"]["can_receive"])
+        for secret in (
+            "ha-secret-token",
+            "ha-inbound-secret",
+            "ha.test",
+        ):
+            self.assertNotIn(secret, home.text)
+        saved = json.loads(self.config_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            saved["gateway"]["channels"]["homeassistant"]["notify_service"],
+            "notify.mobile_app_phone",
+        )
+        self.assertEqual(
+            saved["gateway"]["channels"]["homeassistant"]["allowed_entity_ids"],
+            ["automation.front_door"],
+        )
+
+        calls = []
+
+        def fake_request(method, url, headers, payload, timeout):
+            calls.append((method, url, headers, payload))
+            return {"ok": True}
+
+        self.server.gateway._request = fake_request
+        inbound = requests.post(
+            f"{self.base}/gateway/inbound/homeassistant",
+            json={
+                "sender": "alice",
+                "entity_id": "automation.front_door",
+                "text": "front door opened",
+            },
+            headers={"X-Grid-Gateway-Secret": "ha-inbound-secret"},
+            timeout=5,
+        )
+        self.assertEqual(inbound.status_code, 200)
+        self.assertEqual(inbound.json()["reply"], "echo: front door opened")
+        self.assertTrue(inbound.json()["delivered"])
+        self.assertEqual(
+            calls[-1][1],
+            "http://ha.test:8123/api/services/notify/mobile_app_phone",
+        )
+        self.assertEqual(calls[-1][2]["Authorization"], "Bearer ha-secret-token")
+        self.assertEqual(
+            calls[-1][3],
+            {"message": "echo: front door opened", "title": "GRID"},
+        )
+
+        imessage = requests.post(
+            f"{self.base}/gateway/channel",
+            json={
+                "channel": "imessage",
+                "enabled": True,
+                "api_url": "http://bridge.test:1234",
+                "password": "bridge-secret",
+                "default_recipient": "iMessage;-;+15551234567",
+                "allowed_user_ids": ["+15551234567"],
+                "inbound_secret": "imessage-inbound",
+                "require_signature": False,
+            },
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(imessage.status_code, 200)
+        self.assertTrue(imessage.json()["channels"]["imessage"]["can_send"])
+        self.assertTrue(imessage.json()["channels"]["imessage"]["can_receive"])
+        for secret in ("bridge-secret", "imessage-inbound", "bridge.test"):
+            self.assertNotIn(secret, imessage.text)
+
+        chat = requests.post(
+            f"{self.base}/gateway/channel",
+            json={
+                "channel": "googlechat",
+                "enabled": True,
+                "webhook_url": "https://chat.googleapis.com/v1/spaces/S/messages?key=secret",
+                "verification_token": "chat-verify-secret",
+                "allowed_user_ids": ["users/123"],
+                "allowed_space_ids": ["spaces/S"],
+                "default_space_id": "spaces/S",
+                "inbound_secret": "googlechat-inbound",
+                "require_signature": False,
+            },
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(chat.status_code, 200)
+        self.assertTrue(chat.json()["channels"]["googlechat"]["can_send"])
+        self.assertTrue(chat.json()["channels"]["googlechat"]["can_receive"])
+        for secret in (
+            "chat-verify-secret",
+            "googlechat-inbound",
+            "spaces/S/messages?key=secret",
+        ):
+            self.assertNotIn(secret, chat.text)
+
+        sent = []
+        self.server.gateway._transport = (
+            lambda url, payload, timeout: sent.append((url, payload))
+            or {"ok": True}
+        )
+        reply = requests.post(
+            f"{self.base}/gateway/inbound/googlechat",
+            json={
+                "type": "MESSAGE",
+                "message": {"text": "hello chat"},
+                "user": {"name": "users/123"},
+                "space": {"name": "spaces/S"},
+            },
+            headers={"Authorization": "Bearer chat-verify-secret"},
+            timeout=5,
+        )
+        self.assertEqual(reply.status_code, 200)
+        self.assertEqual(reply.json()["reply"], "echo: hello chat")
+        self.assertTrue(reply.json()["delivered"])
+        self.assertEqual(
+            sent[-1][1], {"text": "echo: hello chat"}
+        )
+
     def test_gateway_send_and_validation(self):
         sent = []
 
