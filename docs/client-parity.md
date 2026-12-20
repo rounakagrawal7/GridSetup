@@ -63,7 +63,8 @@ GRID has four first-class clients. They should not all become the same app.
 ### Desktop
 
 - Four workspaces: Chat, Life, DNA, Tools, plus embedded Web Command Deck (avatar, Canvas, Life, DNA, Memory, Settings) inside the desktop window via JCEF/KCEF; `/deck`, `/canvas` or `--deck` open it directly
-- Modern chat-first graphite UI: calm split-pane chat shell, centered messages, quiet tool/approval cards and a rounded composer with circular attach/send controls
+- Modern chat-first graphite UI: calm split-pane shell, centered messages, quiet tool/approval cards and a rounded composer with circular attach/send controls
+- `/` autocomplete consumes the live `/api/v1/commands` catalog (host commands, tools, and 3-level subcommands)
 - Light/dark graphite palettes shared with Web and Android
 - Host lifecycle, provider/model switching, pairing
 - Launch-on-demand defaults: no Startup shortcuts, tray or resident at install; closing Desktop stops a host it started; optional Life resident/tray are opt-in via `install_autostart.ps1` / `uninstall_autostart.ps1`
@@ -77,6 +78,7 @@ GRID has four first-class clients. They should not all become the same app.
 ### Android
 
 - Compact graphite chat shell with model chip, status row, centered messages, clean cards and rounded composer
+- `/` autocomplete consumes the live `/api/v1/commands` catalog (host commands, tools, and 3-level subcommands)
 - Pairing and encrypted token storage
 - Chat, streaming, tool cards, approvals and history
 - Durable chat runs: auto-reconnect/resume with replay, mid-run steering while busy, Stop cancels the host run, active-run attach on startup

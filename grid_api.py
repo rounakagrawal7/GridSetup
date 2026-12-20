@@ -4096,6 +4096,18 @@ class GridAPIServer:
         rows.sort(key=lambda row: row["name"])
         return {"ok": True, "count": len(rows), "tools": rows}
 
+    def _commands_info(self) -> Dict[str, Any]:
+        from grid_subcommands import build_command_catalog
+
+        tools = getattr(self.runtime, "Tools", None)
+        registry = getattr(tools, "registry", {}) if tools is not None else {}
+        entries = [
+            {"name": name, "description": str(info.get("desc") or "")}
+            for name, info in registry.items()
+        ]
+        rows = build_command_catalog(entries)
+        return {"ok": True, "count": len(rows), "commands": rows}
+
     def _set_apikey(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
         key = str(body.get("key") or "").strip()
         if key not in API_KEY_FIELDS:
@@ -6167,6 +6179,8 @@ class GridAPIServer:
                     )
                 elif path == "/api/v1/tools":
                     server._json(self, 200, server._tools_info())
+                elif path == "/api/v1/commands":
+                    server._json(self, 200, server._commands_info())
                 elif path == "/api/v1/security":
                     server._json(self, 200, server._security_info())
                 elif path == "/api/v1/apikeys":

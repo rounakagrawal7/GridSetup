@@ -2047,10 +2047,10 @@ private fun ChatScreen(
     }
 
     fun helpText(): String = buildString {
-        appendLine("Android commands:")
-        APP_COMMANDS.forEach { appendLine("  ${it.name.padEnd(12)} = ${it.description}") }
+        val catalog = mergeSlashCommands(APP_COMMANDS, toolCommands)
+        appendLine("GRID commands (${catalog.size}):")
+        catalog.forEach { appendLine("  ${it.name.padEnd(16)} = ${it.description}") }
         appendLine()
-        appendLine("Plus ${toolCommands.size} host tools (type /tools).")
         append("Type / to autocomplete; tap a suggestion to insert it.")
     }
 

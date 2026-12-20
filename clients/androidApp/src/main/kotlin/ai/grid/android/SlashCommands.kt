@@ -8,6 +8,7 @@ internal data class SlashSubcommand(
     val name: String,
     val description: String,
     val template: String? = null,
+    val subcommands: List<SlashSubcommand> = emptyList(),
 )
 
 internal data class SlashCommand(
@@ -15,6 +16,7 @@ internal data class SlashCommand(
     val description: String,
     val template: String? = null,
     val subcommands: List<SlashSubcommand> = emptyList(),
+    val source: String = "client",
 )
 
 internal data class SlashSuggestion(
@@ -30,9 +32,11 @@ internal data class SlashPalette(
 
 /** Commands handled by POST /api/v1/command on the host. */
 internal val SERVER_COMMANDS = setOf(
-    "/memory", "/security", "/subagents", "/browser", "/voice", "/life", "/rea", "/plan", "/ref", "/jobs", "/persona", "/social",
-    "/pb", "/export", "/save", "/comms", "/ctf", "/game", "/gcal", "/gsheet",
-    "/model", "/tools", "/pair",
+    "/help", "/memory", "/security", "/subagents", "/browser", "/voice", "/life",
+    "/schedule", "/gateway", "/rea", "/plan", "/compact", "/prompt", "/ref",
+    "/jobs", "/pb", "/persona", "/social", "/comms", "/ctf", "/game", "/video",
+    "/last30days", "/cli_harness", "/machines", "/catalog", "/ops", "/gcal",
+    "/gsheet", "/save", "/export", "/model", "/tools", "/pair",
 )
 
 /**
@@ -199,28 +203,36 @@ internal val APP_COMMANDS = listOf(
 )
 
 /**
- * Merges app commands with the host tool registry. App descriptions win when
- * a name exists in both; the first non-empty subcommand list is kept so
- * /rea and /social pick up the server metadata.
+ * Merges client commands with the canonical host `/api/v1/commands` catalog.
+ * Client descriptions win when a name exists in both; host subcommands win
+ * when present so new subcommands appear without client updates.
  */
 internal fun mergeSlashCommands(
     app: List<SlashCommand>,
     tools: List<SlashCommand>,
 ): List<SlashCommand> {
-    return (app + tools)
-        .groupBy { it.name.lowercase() }
-        .map { (_, group) ->
-            val base = group.first()
-            val withSubcommands = group.firstOrNull { it.subcommands.isNotEmpty() }
+    val merged = LinkedHashMap<String, SlashCommand>()
+    app.forEach { command ->
+        merged[command.name.lowercase()] = command
+    }
+    tools.forEach { host ->
+        val key = host.name.lowercase()
+        val base = merged[key]
+        merged[key] = if (base == null) {
+            host
+        } else {
             base.copy(
-                subcommands = if (base.subcommands.isNotEmpty()) {
-                    base.subcommands
+                template = base.template ?: host.template,
+                subcommands = if (host.subcommands.isNotEmpty()) {
+                    host.subcommands
                 } else {
-                    withSubcommands?.subcommands ?: emptyList()
+                    base.subcommands
                 },
+                source = host.source,
             )
         }
-        .sortedBy { it.name }
+    }
+    return merged.values.sortedBy { it.name }
 }
 
 internal fun buildSlashPalette(input: String, commands: List<SlashCommand>): SlashPalette? {
@@ -258,31 +270,59 @@ internal fun buildSlashPalette(input: String, commands: List<SlashCommand>): Sla
         )
     }
 
-    if (activeCommand == null || afterCommand.contains(" ")) return null
-    val filtered = activeCommand.subcommands.filter {
-        it.name.startsWith(afterCommand, ignoreCase = true)
+    if (activeCommand == null) return null
+    val nested = afterCommand.contains(" ")
+    if (!nested) {
+        val filtered = activeCommand.subcommands.filter {
+            it.name.startsWith(afterCommand, ignoreCase = true)
+        }
+        if (filtered.isEmpty()) return null
+        return SlashPalette(
+            header = "SUBCOMMANDS · ${activeCommand.name} · ${filtered.size}",
+            suggestions = filtered.map { sub ->
+                SlashSuggestion(
+                    label = sub.name,
+                    description = sub.description,
+                    applyText = if (sub.template != null) {
+                        "${activeCommand.name} ${sub.template}"
+                    } else {
+                        "${activeCommand.name} ${sub.name} "
+                    },
+                )
+            },
+        )
+    }
+    val parentName = afterCommand.substringBefore(" ")
+    val nestedRest = afterCommand.substringAfter(" ").trimStart()
+    if (nestedRest.contains(" ")) return null
+    val parent = activeCommand.subcommands.firstOrNull {
+        it.name.equals(parentName, ignoreCase = true)
+    } ?: return null
+    if (parent.subcommands.isEmpty()) return null
+    val filtered = parent.subcommands.filter {
+        it.name.startsWith(nestedRest, ignoreCase = true)
     }
     if (filtered.isEmpty()) return null
     return SlashPalette(
-        header = "SUBCOMMANDS · ${activeCommand.name} · ${filtered.size}",
+        header = "SUBCOMMANDS · ${activeCommand.name} ${parent.name} · ${filtered.size}",
         suggestions = filtered.map { sub ->
             SlashSuggestion(
                 label = sub.name,
                 description = sub.description,
                 applyText = if (sub.template != null) {
-                    "${activeCommand.name} ${sub.template}"
+                    "${activeCommand.name} ${parent.name} ${sub.template}"
                 } else {
-                    "${activeCommand.name} ${sub.name} "
+                    "${activeCommand.name} ${parent.name} ${sub.name} "
                 },
             )
         },
     )
 }
 
-/** Loads the host registry so tool commands and their subcommands autocomplete. */
+/** Loads the canonical host command catalog so commands, nested subcommands and tool commands autocomplete. */
 internal fun fetchToolCommands(baseUrl: String, token: String): List<SlashCommand> {
     return try {
-        val connection = URL("$baseUrl/api/v1/tools").openConnection() as HttpURLConnection
+        val connection = URL("$baseUrl/api/v1/commands").openConnection() as HttpURLConnection
         connection.requestMethod = "GET"
         connection.setRequestProperty("Authorization", "Bearer $token")
         connection.connectTimeout = 3000
@@ -292,31 +332,21 @@ internal fun fetchToolCommands(baseUrl: String, token: String): List<SlashComman
                 emptyList()
             } else {
                 val text = connection.inputStream.bufferedReader().use { it.readText() }
-                val array = JSONObject(text).optJSONArray("tools") ?: return emptyList()
+                val array = JSONObject(text).optJSONArray("commands") ?: return emptyList()
                 (0 until array.length()).mapNotNull { index ->
                     val item = array.optJSONObject(index) ?: return@mapNotNull null
                     val name = item.optString("name").takeIf { it.isNotBlank() }
                         ?: return@mapNotNull null
-                    val subs = item.optJSONArray("subcommands")
-                    val subcommands = if (subs == null) {
-                        emptyList()
-                    } else {
-                        (0 until subs.length()).mapNotNull { subIndex ->
-                            val sub = subs.optJSONObject(subIndex) ?: return@mapNotNull null
-                            val subName = sub.optString("name").takeIf { it.isNotBlank() }
-                                ?: return@mapNotNull null
-                            SlashSubcommand(
-                                name = subName,
-                                description = sub.optString("description"),
-                                template = if (sub.isNull("template")) null else sub.optString("template"),
-                            )
-                        }
-                    }
                     SlashCommand(
-                        name = "/$name",
+                        name = name,
                         description = item.optString("description"),
-                        template = "/$name ",
-                        subcommands = subcommands,
+                        template = if (!item.has("template") || item.isNull("template")) {
+                            null
+                        } else {
+                            item.optString("template")
+                        },
+                        subcommands = parseSlashSubcommands(item.optJSONArray("subcommands")),
+                        source = item.optString("source").ifBlank { "host" },
                     )
                 }
             }
@@ -325,6 +355,25 @@ internal fun fetchToolCommands(baseUrl: String, token: String): List<SlashComman
         }
     } catch (_: Exception) {
         emptyList()
+    }
+}
+
+private fun parseSlashSubcommands(array: org.json.JSONArray?): List<SlashSubcommand> {
+    if (array == null) return emptyList()
+    return (0 until array.length()).mapNotNull { index ->
+        val sub = array.optJSONObject(index) ?: return@mapNotNull null
+        val subName = sub.optString("name").takeIf { it.isNotBlank() }
+            ?: return@mapNotNull null
+        SlashSubcommand(
+            name = subName,
+            description = sub.optString("description"),
+            template = if (!sub.has("template") || sub.isNull("template")) {
+                null
+            } else {
+                sub.optString("template")
+            },
+            subcommands = parseSlashSubcommands(sub.optJSONArray("subcommands")),
+        )
     }
 }
 

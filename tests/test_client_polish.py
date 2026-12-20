@@ -346,6 +346,39 @@ class ClientPolishBrowserTests(unittest.TestCase):
         )
         self.assertEqual(self.errors, [])
 
+    def test_slash_autocomplete_uses_host_catalog_and_nested_subcommands(self):
+        page = self._open_page()
+        composer = page.locator(".composer-input")
+        composer.click()
+        composer.fill("/sche")
+        palette = page.locator(".slash-palette")
+        palette.wait_for(timeout=5000)
+        self.assertIn("/schedule", palette.inner_text())
+        composer.fill("/schedule ")
+        page.wait_for_function(
+            "() => document.querySelector('.slash-palette')?.innerText.includes('add')",
+            timeout=5000,
+        )
+        self.assertIn("add", palette.inner_text())
+        composer.fill("/life goal ")
+        page.wait_for_function(
+            "() => document.querySelector('.slash-palette')?.innerText.includes('done')",
+            timeout=5000,
+        )
+        text = palette.inner_text()
+        self.assertIn("add", text)
+        self.assertIn("done", text)
+        composer.fill("/ops ")
+        page.wait_for_function(
+            "() => document.querySelector('.slash-palette')?.innerText.includes('storage')",
+            timeout=5000,
+        )
+        self.assertIn("diagnostics", palette.inner_text())
+        composer.fill("/canvas")
+        palette.wait_for(timeout=5000)
+        self.assertIn("/canvas", palette.inner_text())
+        self.assertEqual(self.errors, [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -38,6 +38,7 @@ import {
 import {
   ApiError,
   cancelAgent,
+  getCommands,
   getHealth,
   getModel,
   getProvider,
@@ -57,7 +58,7 @@ import {
   webLogin,
   webLogout,
 } from "./api";
-import { helpText, buildSlashPalette } from "./commands";
+import { helpText, buildSlashPalette, mergeSlashCommands, SLASH_COMMANDS, WEB_CLIENT_COMMANDS, type SlashCommand } from "./commands";
 import { contextChipLabel, contextLevel } from "./context";
 import { useDictation } from "./dictation";
 import {
@@ -312,6 +313,9 @@ export default function App() {
   const [attachError, setAttachError] = useState("");
   const [dragActive, setDragActive] = useState(false);
   const [tools, setTools] = useState<ToolInfo[]>([]);
+  const [commands, setCommands] = useState<SlashCommand[]>(() =>
+    mergeSlashCommands(SLASH_COMMANDS, WEB_CLIENT_COMMANDS),
+  );
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string>("");
   const [session, dispatch] = useReducer(sessionReducer, undefined, emptySession);
@@ -401,16 +405,20 @@ export default function App() {
     try {
       const healthInfo = await getHealth();
       setHealth(healthInfo);
-      const [modelRes, providerRes, toolsRes, threadsRes, runsRes] = await Promise.all([
+      const [modelRes, providerRes, toolsRes, threadsRes, runsRes, commandsRes] = await Promise.all([
         getModel().catch(() => null),
         getProvider().catch(() => null),
         getTools().catch(() => null),
         getThreads().catch(() => null),
         getRuns(true).catch(() => null),
+        getCommands().catch(() => null),
       ]);
       if (modelRes) setModelInfo(modelRes);
       if (providerRes) setProviderInfo(providerRes);
       if (toolsRes) setTools(toolsRes.tools || []);
+      if (commandsRes?.commands?.length) {
+        setCommands(mergeSlashCommands(commandsRes.commands, WEB_CLIENT_COMMANDS));
+      }
       const threadList = threadsRes?.threads || [];
       setThreads(threadList);
       let nextId = readStoredThread() || newThreadId();
@@ -1114,7 +1122,7 @@ export default function App() {
   }
 
   async function submitRaw(raw: string) {
-    const text = raw.trim();
+    let text = raw.trim();
     const readyAttachments = attachments;
     if ((!text && !readyAttachments.length) || attachBusy > 0) return;
     if (
@@ -1159,35 +1167,44 @@ export default function App() {
         return;
       }
       if (name === "/help") {
-        dispatch({ type: "note", text: helpText(), tone: "system" });
+        dispatch({ type: "note", text: helpText(commands), tone: "system" });
         return;
       }
-      try {
-        const response = await runCommand(text);
-        dispatch({
-          type: "command",
-          text,
-          output: response.output || "(no output)",
-        });
-        if (name === "/voice") await speech.refreshHostVoice();
-        if (name === "/tools") await refreshTools();
-        if (voiceActiveRef.current && response.output) {
-          void speech.speak(response.output);
+      const catalogEntry = commands.find(
+        (item) => item.name.toLowerCase() === name,
+      );
+      if (catalogEntry?.source === "tool") {
+        // Tool-only slash commands run through the agent so normal approvals
+        // and the deferred tool catalog still apply.
+        text = text.slice(1).trimStart();
+      } else {
+        try {
+          const response = await runCommand(text);
+          dispatch({
+            type: "command",
+            text,
+            output: response.output || "(no output)",
+          });
+          if (name === "/voice") await speech.refreshHostVoice();
+          if (name === "/tools") await refreshTools();
+          if (voiceActiveRef.current && response.output) {
+            void speech.speak(response.output);
+          }
+          await refreshThreads();
+        } catch (exc) {
+          if (exc instanceof ApiError && exc.status === 401) {
+            setPhase("login");
+            return;
+          }
+          playCue("error");
+          dispatch({
+            type: "note",
+            text: exc instanceof Error ? exc.message : "Command failed.",
+            tone: "error",
+          });
         }
-        await refreshThreads();
-      } catch (exc) {
-        if (exc instanceof ApiError && exc.status === 401) {
-          setPhase("login");
-          return;
-        }
-        playCue("error");
-        dispatch({
-          type: "note",
-          text: exc instanceof Error ? exc.message : "Command failed.",
-          tone: "error",
-        });
+        return;
       }
-      return;
     }
 
     const displayText = text || defaultAttachmentPrompt(readyAttachments);
@@ -1337,8 +1354,8 @@ export default function App() {
   }
 
   const palette = useMemo(
-    () => (slashDismissed ? null : buildSlashPalette(input)),
-    [input, slashDismissed],
+    () => (slashDismissed ? null : buildSlashPalette(input, commands)),
+    [input, slashDismissed, commands],
   );
   const ghostSuggestion = useMemo(
     () =>

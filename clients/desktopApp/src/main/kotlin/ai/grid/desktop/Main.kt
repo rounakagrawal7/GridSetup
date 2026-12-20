@@ -271,6 +271,7 @@ private data class SlashSubcommand(
     val name: String,
     val description: String,
     val template: String? = null,
+    val subcommands: List<SlashSubcommand> = emptyList(),
 )
 
 private data class SlashCommand(
@@ -278,6 +279,7 @@ private data class SlashCommand(
     val description: String,
     val template: String? = null,
     val subcommands: List<SlashSubcommand> = emptyList(),
+    val source: String = "client",
 )
 
 private val SLASH_COMMANDS = listOf(
@@ -442,10 +444,134 @@ private val SLASH_COMMANDS = listOf(
 )
 
 private val SERVER_COMMANDS = setOf(
-    "/memory", "/security", "/subagents", "/browser", "/voice", "/life", "/plan", "/ref", "/jobs", "/persona", "/social",
-    "/pb", "/export", "/save", "/comms", "/ctf", "/game", "/gcal", "/gsheet",
-    "/pair",
+    "/help", "/memory", "/security", "/subagents", "/browser", "/voice", "/life",
+    "/schedule", "/gateway", "/rea", "/plan", "/compact", "/prompt", "/ref",
+    "/jobs", "/pb", "/persona", "/social", "/comms", "/ctf", "/game", "/video",
+    "/last30days", "/cli_harness", "/machines", "/catalog", "/ops", "/gcal",
+    "/gsheet", "/save", "/export", "/model", "/tools", "/pair",
 )
+
+private fun mergeSlashCommands(
+    app: List<SlashCommand>,
+    host: List<SlashCommand>,
+): List<SlashCommand> {
+    val merged = LinkedHashMap<String, SlashCommand>()
+    app.forEach { command -> merged[command.name.lowercase()] = command }
+    host.forEach { entry ->
+        val key = entry.name.lowercase()
+        val base = merged[key]
+        merged[key] = if (base == null) {
+            entry
+        } else {
+            base.copy(
+                template = base.template ?: entry.template,
+                subcommands = if (entry.subcommands.isNotEmpty()) {
+                    entry.subcommands
+                } else {
+                    base.subcommands
+                },
+                source = entry.source,
+            )
+        }
+    }
+    return merged.values.sortedBy { it.name }
+}
+
+private data class SlashPaletteData(
+    val header: String,
+    val entries: List<PaletteEntry>,
+)
+
+private fun slashSubEntry(
+    commandName: String,
+    parentParts: List<String>,
+    sub: SlashSubcommand,
+): PaletteEntry {
+    val base = (listOf(commandName) + parentParts + sub.name).joinToString(" ")
+    if (sub.subcommands.isNotEmpty()) {
+        return PaletteEntry(
+            label = sub.name,
+            description = sub.description,
+            applyText = "$base ",
+        )
+    }
+    if (sub.template != null) {
+        return PaletteEntry(
+            label = sub.name,
+            description = sub.description,
+            applyText = "$commandName ${sub.template}",
+        )
+    }
+    return PaletteEntry(
+        label = sub.name,
+        description = sub.description,
+        applyText = "$base ",
+        executeText = base,
+    )
+}
+
+private fun buildSlashSuggestions(
+    input: String,
+    commands: List<SlashCommand>,
+): SlashPaletteData? {
+    val text = input.trimStart()
+    if (!text.startsWith("/") || Regex("\\s{2,}").containsMatchIn(text)) return null
+    if (!text.contains(" ")) {
+        val prefix = text.lowercase()
+        val matches = commands.filter { it.name.lowercase().startsWith(prefix) }
+        if (matches.isEmpty()) return null
+        return SlashPaletteData(
+            header = "Commands · ${matches.size} of ${commands.size}",
+            entries = matches.map { command ->
+                PaletteEntry(
+                    label = command.name,
+                    description = command.description,
+                    applyText = if (command.subcommands.isNotEmpty()) {
+                        "${command.name} "
+                    } else {
+                        command.template ?: "${command.name} "
+                    },
+                    executeText = if (command.subcommands.isEmpty()) command.name else null,
+                )
+            },
+        )
+    }
+    val tokens = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (tokens.isEmpty()) return null
+    val command = commands.firstOrNull {
+        it.name.equals(tokens[0], ignoreCase = true)
+    } ?: return null
+    val subs = command.subcommands
+    if (subs.isEmpty()) return null
+    val trailingSpace = text.endsWith(" ")
+    if (tokens.size == 1 || (tokens.size == 2 && !trailingSpace)) {
+        val prefix = if (tokens.size == 2) tokens[1] else ""
+        val filtered = subs.filter { it.name.startsWith(prefix, ignoreCase = true) }
+        if (filtered.isEmpty()) return null
+        return SlashPaletteData(
+            header = "Subcommands · ${command.name} · ${filtered.size}",
+            entries = filtered.map { sub -> slashSubEntry(command.name, emptyList(), sub) },
+        )
+    }
+    if (tokens.size == 2 || (tokens.size == 3 && !trailingSpace)) {
+        val parent = subs.firstOrNull {
+            it.name.equals(tokens[1], ignoreCase = true)
+        } ?: return null
+        if (parent.subcommands.isEmpty()) return null
+        val prefix = if (tokens.size == 3) tokens[2] else ""
+        val filtered = parent.subcommands.filter {
+            it.name.startsWith(prefix, ignoreCase = true)
+        }
+        if (filtered.isEmpty()) return null
+        return SlashPaletteData(
+            header = "Subcommands · ${command.name} ${parent.name} · ${filtered.size}",
+            entries = filtered.map { sub ->
+                slashSubEntry(command.name, listOf(parent.name), sub)
+            },
+        )
+    }
+    return null
+}
 
 fun main(args: Array<String>) {
     application {
@@ -576,6 +702,7 @@ private fun App(
     }
     var threads by remember { mutableStateOf(emptyList<ThreadSummary>()) }
     var tools by remember { mutableStateOf(emptyList<ToolInfo>()) }
+    var hostCommands by remember { mutableStateOf(emptyList<SlashCommand>()) }
     var totalTokens by remember { mutableStateOf(0) }
     var lastLatency by remember { mutableStateOf(0L) }
     var lastTokens by remember { mutableStateOf(0) }
@@ -627,6 +754,8 @@ private fun App(
         }
         val toolList = withContext(Dispatchers.IO) { fetchTools(baseUrl, candidate) }
         if (toolList != null) tools = toolList
+        val commandList = withContext(Dispatchers.IO) { fetchCommands(baseUrl, candidate) }
+        if (commandList != null) hostCommands = commandList
         val threadList = withContext(Dispatchers.IO) { fetchThreads(baseUrl, candidate) }
         if (threadList != null) threads = threadList
     }
@@ -1044,16 +1173,18 @@ private fun App(
         val args = command.substringAfter(" ", "").trim()
         val toolName = name.removePrefix("/")
         when {
-            name == "/help" -> items.add(
-                GridItem.Note(
-                    "Slash commands:\n" +
-                        SLASH_COMMANDS.joinToString("\n") {
-                            "  ${it.name.padEnd(10)} = ${it.description}"
-                        } +
-                        "\n\nPlus ${tools.size} GRID tools (type /tools).\n" +
-                        "Type / to autocomplete; ↑↓ select, Tab complete."
+            name == "/help" -> {
+                val catalog = mergeSlashCommands(SLASH_COMMANDS, hostCommands)
+                items.add(
+                    GridItem.Note(
+                        "Slash commands (${catalog.size}):\n" +
+                            catalog.joinToString("\n") {
+                                "  ${it.name.padEnd(16)} = ${it.description}"
+                            } +
+                            "\n\nType / to autocomplete; arrows select, Tab complete."
+                    )
                 )
-            )
+            }
             name == "/new" -> {
                 threadId = GridAgentClient.newThreadId()
                 items.clear()
@@ -1640,7 +1771,7 @@ private fun App(
                 runActive = busy,
                 enabled = token.isNotBlank(),
                 focusRequester = inputFocus,
-                tools = tools,
+                hostCommands = hostCommands,
                 attachmentName = File(attachmentPath).name.takeIf { attachmentPath.isNotBlank() },
                 onInput = { input = it },
                 onCommand = { handleSlashCommand(it) },
@@ -5339,7 +5470,7 @@ private fun Composer(
     runActive: Boolean,
     enabled: Boolean,
     focusRequester: FocusRequester,
-    tools: List<ToolInfo>,
+    hostCommands: List<SlashCommand>,
     attachmentName: String?,
     onInput: (TextFieldValue) -> Unit,
     onCommand: (String) -> Boolean,
@@ -5349,89 +5480,14 @@ private fun Composer(
     onClearAttachment: () -> Unit,
 ) {
     val text = input.text
-    val toolCommands = tools.map {
-        SlashCommand(
-            "/${it.name}",
-            it.description,
-            template = "/${it.name} ",
-            subcommands = it.subcommands,
-        )
-    }
-    val allCommands = (SLASH_COMMANDS + toolCommands)
-        .groupBy { it.name.lowercase() }
-        .map { (_, group) ->
-            val app = group.first()
-            val withSubs = group.firstOrNull { it.subcommands.isNotEmpty() }
-            app.copy(
-                subcommands = if (app.subcommands.isNotEmpty()) {
-                    app.subcommands
-                } else {
-                    withSubs?.subcommands ?: emptyList()
-                }
-            )
-        }
-    val trimmed = text.trimStart()
-    val startsWithSlash = trimmed.startsWith("/")
-    val commandName = trimmed.substringBefore(" ")
-    val afterCommand = trimmed.substringAfter(" ", "").trimStart()
-    val activeCommand = allCommands.firstOrNull {
-        it.name.equals(commandName, ignoreCase = true)
-    }
-    val hasSpace = trimmed.contains(" ")
-    val showCommandMode = startsWithSlash && !hasSpace
-    val showSubMode = startsWithSlash &&
-        hasSpace &&
-        activeCommand != null &&
-        !afterCommand.contains(" ")
-    val filteredCommands = allCommands.filter {
-        it.name.removePrefix("/").startsWith(
-            commandName.removePrefix("/"),
-            ignoreCase = true,
-        )
-    }
-    val filteredSubcommands = if (showSubMode) {
-        activeCommand.subcommands.filter {
-            it.name.startsWith(afterCommand, ignoreCase = true)
-        }
-    } else {
-        emptyList()
-    }
+    val allCommands = mergeSlashCommands(SLASH_COMMANDS, hostCommands)
+    val paletteData = buildSlashSuggestions(text, allCommands)
     var dismissed by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(0) }
     var focused by remember { mutableStateOf(false) }
     val suggestionState = rememberLazyListState()
-    val suggestions: List<PaletteEntry> = when {
-        showCommandMode -> filteredCommands.map { command ->
-            PaletteEntry(
-                label = command.name,
-                description = command.description,
-                applyText = if (command.subcommands.isNotEmpty()) {
-                    "${command.name} "
-                } else {
-                    command.template ?: "${command.name} "
-                },
-                executeText = if (command.template == null && command.subcommands.isEmpty()) {
-                    command.name
-                } else {
-                    null
-                },
-            )
-        }
-        showSubMode -> filteredSubcommands.map { sub ->
-            val args = sub.template
-            PaletteEntry(
-                label = sub.name,
-                description = sub.description,
-                applyText = if (args != null) {
-                    "${commandName} $args"
-                } else {
-                    "$commandName ${sub.name} "
-                },
-                executeText = if (args == null) "$commandName ${sub.name}" else null,
-            )
-        }
-        else -> emptyList()
-    }
+    val suggestions: List<PaletteEntry> = paletteData?.entries ?: emptyList()
+    val paletteHeader = paletteData?.header ?: ""
     val showSuggestions = !dismissed && suggestions.isNotEmpty()
 
     LaunchedEffect(text) {
@@ -5467,11 +5523,7 @@ private fun Composer(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            if (showSubMode) {
-                                "Commands / $commandName (${suggestions.size})"
-                            } else {
-                                "Commands · ${suggestions.size} of ${allCommands.size}"
-                            },
+                            paletteHeader,
                             color = Muted,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -5633,10 +5685,7 @@ private fun Composer(
                                                 } else {
                                                     val entry = suggestions[selected]
                                                     val current = text.trim()
-                                                    if (showSubMode && entry.executeText != null) {
-                                                        onCommand(entry.executeText)
-                                                        onInput(TextFieldValue(""))
-                                                    } else if (
+                                                    if (
                                                         entry.executeText != null &&
                                                         current.equals(entry.executeText, ignoreCase = true)
                                                     ) {
@@ -6115,6 +6164,59 @@ private fun fetchTools(baseUrl: String, token: String): List<ToolInfo>? {
                         } ?: emptyList()
                         ToolInfo(name, description, inputDesc, subcommands)
                     }
+            }
+        } finally {
+            connection.disconnect()
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun parseSlashSubcommands(array: kotlinx.serialization.json.JsonArray?): List<SlashSubcommand> {
+    if (array == null) return emptyList()
+    return array.mapNotNull { element ->
+        val sub = element.jsonObject
+        val name = sub["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: return@mapNotNull null
+        SlashSubcommand(
+            name = name,
+            description = sub["description"]?.jsonPrimitive?.contentOrNull ?: "",
+            template = sub["template"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }
+                ?.jsonPrimitive?.contentOrNull,
+            subcommands = parseSlashSubcommands(sub["subcommands"]?.jsonArray),
+        )
+    }
+}
+
+private fun fetchCommands(baseUrl: String, token: String): List<SlashCommand>? {
+    return try {
+        val connection = URI.create("$baseUrl/api/v1/commands").toURL().openConnection() as HttpURLConnection
+        connection.requestMethod = "GET"
+        connection.setRequestProperty("Authorization", "Bearer $token")
+        connection.connectTimeout = 3000
+        connection.readTimeout = 5000
+        try {
+            if (connection.responseCode != 200) {
+                null
+            } else {
+                val root = Json
+                    .parseToJsonElement(connection.inputStream.bufferedReader().readText())
+                    .jsonObject
+                root["commands"]?.jsonArray?.mapNotNull { element ->
+                    val item = element.jsonObject
+                    val name = item["name"]?.jsonPrimitive?.contentOrNull
+                        ?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    SlashCommand(
+                        name = name,
+                        description = item["description"]?.jsonPrimitive?.contentOrNull ?: "",
+                        template = item["template"]?.takeIf {
+                            it !is kotlinx.serialization.json.JsonNull
+                        }?.jsonPrimitive?.contentOrNull,
+                        subcommands = parseSlashSubcommands(item["subcommands"]?.jsonArray),
+                        source = item["source"]?.jsonPrimitive?.contentOrNull ?: "host",
+                    )
+                }
             }
         } finally {
             connection.disconnect()

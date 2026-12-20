@@ -282,6 +282,14 @@ export function getTools(): Promise<{ ok: boolean; count: number; tools: ToolInf
   return request("/tools");
 }
 
+export function getCommands(): Promise<{
+  ok: boolean;
+  count: number;
+  commands: import("./commands").SlashCommand[];
+}> {
+  return request("/commands");
+}
+
 export function getThreads(): Promise<{ ok: boolean; threads: ThreadSummary[] }> {
   return request("/threads");
 }

@@ -150,6 +150,8 @@ TUI_COMMANDS = {
 HOST_ONLY_COMMANDS = {
     "/memory": "Layered memory",
     "/security": "Security preset and network rules",
+    "/schedule": "Scheduled prompts and delivery",
+    "/gateway": "Messaging channel status and test sends",
     "/subagents": "Isolated subagents: status, roles, history, run",
     "/browser": "Browser automation: open, text, click, fill, screenshot",
     "/voice": "Voice/TTS: status, voices, speak, save, stop, auto",
@@ -3310,6 +3312,25 @@ class GridTuiApp(App):
             or self.api_server is not None
         ):
             commands.update(HOST_ONLY_COMMANDS)
+        try:
+            from grid_subcommands import build_command_catalog
+
+            tool_entries = []
+            registry = (
+                getattr(self.tools, "registry", {})
+                if self.tools is not None
+                else {}
+            )
+            for name, info in registry.items():
+                tool_entries.append(
+                    {"name": name, "description": str(info.get("desc") or "")}
+                )
+            for row in build_command_catalog(tool_entries):
+                commands.setdefault(
+                    str(row.get("name") or ""), str(row.get("description") or "")
+                )
+        except Exception:
+            pass
         return commands
 
     def completion_subcommands(self) -> dict[str, list[tuple[str, str]]]:
@@ -3346,16 +3367,15 @@ class GridTuiApp(App):
 
                 for command, rows in SUBCOMMANDS.items():
                     key = f"/{command}"
-                    if key in subs:
-                        continue
-                    subs[key] = [
-                        (
-                            str(row.get("name") or ""),
-                            str(row.get("description") or ""),
-                        )
-                        for row in rows
-                        if row.get("name")
-                    ]
+                    existing = subs.setdefault(key, [])
+                    seen = {name for name, _ in existing}
+                    for row in rows:
+                        name = str(row.get("name") or "")
+                        if name and name not in seen:
+                            existing.append(
+                                (name, str(row.get("description") or ""))
+                            )
+                            seen.add(name)
             except Exception:
                 pass
         return subs
@@ -3383,16 +3403,17 @@ class GridTuiApp(App):
                 if name.startswith(prefix)
             ]
         if len(parts) >= 3:
-            deeper = {
-                ("/life", "goal"): [
-                    ("add", "Add a goal"),
-                    ("done", "Complete a goal"),
-                ],
-                ("/life", "commitment"): [
-                    ("add", "Add a commitment"),
-                    ("done", "Complete a commitment"),
-                ],
-            }.get((command, parts[1].lower()), [])
+            try:
+                from grid_subcommands import nested_subcommands_for
+
+                nested = nested_subcommands_for(command, parts[1])
+            except Exception:
+                nested = []
+            deeper = [
+                (str(row.get("name") or ""), str(row.get("description") or ""))
+                for row in nested
+                if row.get("name")
+            ]
             prefix = parts[2].lower()
             return [
                 (f"{command} {parts[1]} {name}", description)
@@ -5040,7 +5061,29 @@ class GridTuiApp(App):
         elif self.api_server is not None or self.dna_waker is not None:
             self._local_command_worker(command)
         else:
-            self.write_activity(f"[{M_WARN}]Unknown command:[/] {name}")
+            tool_entry = None
+            try:
+                from grid_subcommands import build_command_catalog
+
+                registry = (
+                    getattr(self.tools, "registry", {})
+                    if self.tools is not None
+                    else {}
+                )
+                entries = [
+                    {"name": key, "description": str(info.get("desc") or "")}
+                    for key, info in registry.items()
+                ]
+                for row in build_command_catalog(entries):
+                    if str(row.get("name") or "").lower() == name:
+                        tool_entry = row
+                        break
+            except Exception:
+                tool_entry = None
+            if tool_entry is not None and tool_entry.get("source") == "tool":
+                self.run_prompt(command.lstrip("/"))
+            else:
+                self.write_activity(f"[{M_WARN}]Unknown command:[/] {name}")
 
     def set_workspace(self, value: str) -> None:
         raw = str(value or "").strip().strip('"').strip("'")

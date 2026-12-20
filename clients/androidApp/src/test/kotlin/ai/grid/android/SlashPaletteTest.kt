@@ -157,4 +157,52 @@ class SlashPaletteTest {
         assertEquals("Authorized passive teardown: /rea authorized <url>", rea.description)
         assertEquals(6, rea.subcommands.size)
     }
+
+    @Test
+    fun hostSubcommandsOverrideStaleClientLists() {
+        val host = listOf(
+            SlashCommand(
+                name = "/memory",
+                description = "Host memory",
+                subcommands = listOf(
+                    SlashSubcommand("status", "Status"),
+                    SlashSubcommand("context", "Context breakdown"),
+                ),
+                source = "host",
+            )
+        )
+        val merged = mergeSlashCommands(APP_COMMANDS, host)
+        val memory = merged.first { it.name == "/memory" }
+        assertEquals(listOf("status", "context"), memory.subcommands.map { it.name })
+    }
+
+    @Test
+    fun nestedSubcommandsAutocomplete() {
+        val catalog = mergeSlashCommands(
+            APP_COMMANDS,
+            listOf(
+                SlashCommand(
+                    name = "/life",
+                    description = "Life",
+                    subcommands = listOf(
+                        SlashSubcommand(
+                            name = "goal",
+                            description = "Goal controls",
+                            subcommands = listOf(
+                                SlashSubcommand("add", "Add a goal", "add "),
+                                SlashSubcommand("done", "Complete a goal", "done "),
+                            ),
+                        )
+                    ),
+                    source = "host",
+                )
+            ),
+        )
+        val nested = assertNotNull(buildSlashPalette("/life goal ", catalog))
+        assertEquals(listOf("add", "done"), nested.suggestions.map { it.label })
+        assertEquals("/life goal add ", nested.suggestions.first().applyText)
+        val filtered = assertNotNull(buildSlashPalette("/life goal d", catalog))
+        assertEquals(listOf("done"), filtered.suggestions.map { it.label })
+        assertNull(buildSlashPalette("/life goal add task", catalog))
+    }
 }

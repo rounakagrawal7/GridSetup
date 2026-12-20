@@ -314,8 +314,171 @@ SUBCOMMANDS: Dict[str, List[Dict[str, Any]]] = {
         _cmd("diagnostics", "Create redacted diagnostics zip: [output path]", "diagnostics "),
         _cmd("help", "Show ops help"),
     ],
+    "schedule": [
+        _cmd("list", "List scheduled prompts"),
+        _cmd("add", "Schedule a prompt: add <when> | <prompt>", "add in 10m | "),
+        _cmd("edit", "Edit a schedule: edit <id> | <prompt>", "edit "),
+        _cmd("remove", "Remove a scheduled prompt: <id>", "remove "),
+        _cmd("pause", "Pause a schedule: <id>", "pause "),
+        _cmd("resume", "Resume a schedule: <id>", "resume "),
+        _cmd("run", "Run a schedule now: <id>", "run "),
+        _cmd("help", "Show schedule usage"),
+    ],
+    "gateway": [
+        _cmd("status", "Show messaging gateway channels"),
+        _cmd("send", "Send via channel: <channel> <text>", "send "),
+        _cmd("help", "Show gateway usage"),
+    ],
+    "export": [
+        _cmd("txt", "Export the conversation as text"),
+        _cmd("json", "Export the conversation as JSON"),
+        _cmd("html", "Export the conversation as HTML"),
+    ],
+    "subagents": [
+        _cmd("status", "Show limits and run counts"),
+        _cmd("roles", "List subagent roles and tools"),
+        _cmd("history", "Recent subagent runs"),
+        _cmd("run", "Run a subagent: <role> | <task>", "run "),
+        _cmd("start", "Start a background subagent: <role> | <task>", "start "),
+        _cmd("jobs", "List background subagent jobs"),
+        _cmd("steer", "Steer a background job: <id> | <text>", "steer "),
+        _cmd("cancel", "Cancel a background job: <id>", "cancel "),
+        _cmd("resume", "Resume a background job: <id>", "resume "),
+    ],
+    "ref": [
+        _cmd("search", "Search offloaded outputs: <query>", "search "),
+    ],
 }
+
+NESTED_SUBCOMMANDS: Dict[tuple, List[Dict[str, Any]]] = {
+    ("life", "goal"): [
+        _cmd("add", "Add a goal: <title>", "add "),
+        _cmd("done", "Complete a goal: <id>", "done "),
+    ],
+    ("life", "commitment"): [
+        _cmd("add", "Add a commitment: <text>", "add "),
+        _cmd("done", "Complete a commitment: <id>", "done "),
+    ],
+}
+
+# Top-level host-local commands served by POST /api/v1/command (plus UI commands).
+HOST_COMMANDS: List[Dict[str, str]] = [
+    {"name": "/help", "description": "Show available commands and host reference"},
+    {"name": "/memory", "description": "Recall, edit or forget layered memory"},
+    {"name": "/security", "description": "Network and sandbox policy preset"},
+    {"name": "/subagents", "description": "Isolated subagents and background jobs"},
+    {"name": "/browser", "description": "Headless browser automation"},
+    {"name": "/voice", "description": "Local voice/TTS and voice selection"},
+    {"name": "/life", "description": "GRID Life status, goals, diary and controls"},
+    {"name": "/schedule", "description": "Scheduled prompts and delivery"},
+    {"name": "/gateway", "description": "Messaging channel status and test sends"},
+    {"name": "/rea", "description": "Authorized reverse-engineering teardown"},
+    {"name": "/plan", "description": "Toggle planner mode", "template": "/plan "},
+    {"name": "/compact", "description": "Compact stored history into a checkpoint"},
+    {"name": "/prompt", "description": "Show prompt size and tool-surface stats"},
+    {"name": "/ref", "description": "Read or search offloaded tool outputs", "template": "/ref "},
+    {"name": "/jobs", "description": "Dynamic skill jobs"},
+    {"name": "/pb", "description": "PocketBase status/start/stop/sync"},
+    {"name": "/persona", "description": "View or set GRID persona"},
+    {"name": "/social", "description": "Moltbook social platform"},
+    {"name": "/comms", "description": "Communication tools reference"},
+    {"name": "/ctf", "description": "Local CTF sandbox"},
+    {"name": "/game", "description": "Game worlds and MiniGrid"},
+    {"name": "/video", "description": "Local video editor"},
+    {"name": "/last30days", "description": "Recent social/web research (last 30 days)"},
+    {"name": "/cli_harness", "description": "CLI-Anything app harness catalog and runner"},
+    {"name": "/machines", "description": "Run commands on named SSH/Docker machines"},
+    {"name": "/catalog", "description": "License-vetted plugin/skill catalog and importer"},
+    {"name": "/ops", "description": "Ops hygiene: audit, storage, prune, diagnostics"},
+    {"name": "/gcal", "description": "Google Calendar"},
+    {"name": "/gsheet", "description": "Google Sheets and Excel"},
+    {"name": "/save", "description": "Save conversation memory"},
+    {"name": "/export", "description": "Export chat history (txt/json/html)", "template": "/export "},
+    {"name": "/model", "description": "Show the active model and available models"},
+    {"name": "/tools", "description": "List every GRID tool"},
+    {"name": "/pair", "description": "Show host URL and pairing code"},
+]
 
 
 def subcommands_for(name: str) -> List[Dict[str, Any]]:
     return list(SUBCOMMANDS.get((name or "").lower()) or [])
+
+
+def nested_subcommands_for(name: str, subcommand: str) -> List[Dict[str, Any]]:
+    return list(
+        NESTED_SUBCOMMANDS.get(
+            (
+                (name or "").lstrip("/").lower(),
+                (subcommand or "").lower(),
+            )
+        )
+        or []
+    )
+
+
+def _catalog_subcommands(name: str) -> List[Dict[str, Any]]:
+    key = (name or "").lstrip("/").lower()
+    rows: List[Dict[str, Any]] = []
+    for sub in subcommands_for(key):
+        row = {
+            "name": str(sub.get("name") or ""),
+            "description": str(sub.get("description") or ""),
+            "template": sub.get("template"),
+        }
+        nested = nested_subcommands_for(key, row["name"])
+        if nested:
+            row["subcommands"] = [
+                {
+                    "name": str(item.get("name") or ""),
+                    "description": str(item.get("description") or ""),
+                    "template": item.get("template"),
+                }
+                for item in nested
+                if item.get("name")
+            ]
+        if row["name"]:
+            rows.append(row)
+    return rows
+
+
+def build_command_catalog(
+    tool_entries: Optional[List[Dict[str, str]]] = None,
+) -> List[Dict[str, Any]]:
+    """Return the unified slash-command catalog for every GRID client.
+
+    Host-local commands come first, then any additional registered tools
+    (all tools are callable as ``/toolname`` via the agent). Subcommands are
+    attached from this module's canonical metadata, including third-level
+    nested subcommands where defined.
+    """
+    rows: Dict[str, Dict[str, Any]] = {}
+    for command in HOST_COMMANDS:
+        name = str(command.get("name") or "").strip().lower()
+        if not name:
+            continue
+        rows[name] = {
+            "name": name,
+            "description": str(command.get("description") or ""),
+            "template": command.get("template"),
+            "source": "host",
+            "subcommands": _catalog_subcommands(name),
+        }
+    for tool in tool_entries or []:
+        raw_name = str(tool.get("name") or "").strip()
+        if not raw_name:
+            continue
+        name = "/" + raw_name.lstrip("/").lower()
+        if name in rows:
+            # Keep host-local source/metadata; fill subcommands if the host
+            # entry had none.
+            if not rows[name]["subcommands"]:
+                rows[name]["subcommands"] = _catalog_subcommands(name)
+            continue
+        rows[name] = {
+            "name": name,
+            "description": str(tool.get("description") or ""),
+            "template": f"{name} ",
+            "source": "tool",
+            "subcommands": _catalog_subcommands(name),
+        }
+    return [rows[key] for key in sorted(rows)]
