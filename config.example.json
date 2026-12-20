@@ -190,6 +190,8 @@
     "threads_file": "run/api_threads.json",
     "runs_dir": "run/main_runs",
     "approval_timeout_seconds": 300,
+    "side_chat_max_question_chars": 4000,
+    "side_chat_max_context_chars": 12000,
     "canvas_file": "run/canvas.json",
     "tls_cert": "",
     "tls_key": ""

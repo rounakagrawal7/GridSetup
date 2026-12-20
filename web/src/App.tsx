@@ -8,6 +8,8 @@ import {
 } from "react";
 import {
   Activity,
+  Bell,
+  BellRing,
   BrainCircuit,
   Database,
   FileText,
@@ -17,6 +19,7 @@ import {
   Layers,
   Maximize2,
   Menu,
+  MessageCircleQuestion,
   MessageSquare,
   Mic,
   Music,
@@ -27,6 +30,7 @@ import {
   RefreshCw,
   Send,
   Settings,
+  Sparkles,
   Square,
   Volume2,
   X,
@@ -63,6 +67,14 @@ import {
   sessionReducer,
   threadToItems,
 } from "./events";
+import {
+  loadNotificationsEnabled,
+  notificationsSupported,
+  notifyGridEvent,
+  requestNotificationsEnabled,
+  saveNotificationsEnabled,
+} from "./notifications";
+import { suggestNextPrompt } from "./suggestions";
 import { loadSoundEnabled, playSound, saveSoundEnabled, type SoundCue } from "./sounds";
 import { useSpeech } from "./speech";
 import {
@@ -100,6 +112,7 @@ import { OrbDeck } from "./components/OrbDeck";
 import { ProviderModal } from "./components/ProviderModal";
 import { RightRail } from "./components/RightRail";
 import { SettingsWorkspace } from "./components/SettingsWorkspace";
+import { SideChat } from "./components/SideChat";
 import { Sidebar } from "./components/Sidebar";
 import { SlashPalette } from "./components/SlashPalette";
 import { ToolDock } from "./components/ToolDock";
@@ -307,6 +320,11 @@ export default function App() {
   const [slashSelected, setSlashSelected] = useState(0);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sideChatOpen, setSideChatOpen] = useState(false);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(
+    loadNotificationsEnabled,
+  );
+  const notifySupported = useMemo(() => notificationsSupported(), []);
   const [coreFocus, setCoreFocus] = useState(false);
   const [workspace, setWorkspace] = useState<Workspace>(readStoredWorkspace);
   const [previewState, setPreviewState] = useState<OrbState | null>(null);
@@ -558,6 +576,35 @@ export default function App() {
       if (next) playSound("toggle", true);
       return next;
     });
+  }
+
+  async function toggleNotifications() {
+    if (!notifySupported) return;
+    if (notificationsEnabled) {
+      saveNotificationsEnabled(false);
+      setNotificationsEnabled(false);
+      playCue("toggle");
+      return;
+    }
+    const enabled = await requestNotificationsEnabled();
+    setNotificationsEnabled(enabled);
+    if (enabled) {
+      playCue("toggle");
+    } else {
+      dispatch({
+        type: "note",
+        text: "Browser notifications were not enabled (permission denied or unavailable).",
+        tone: "error",
+      });
+    }
+  }
+
+  function acceptGhostSuggestion() {
+    if (!ghostSuggestion) return;
+    setInput(ghostSuggestion);
+    setSlashDismissed(false);
+    setSlashSelected(0);
+    textareaRef.current?.focus();
   }
 
   function openCinematic() {
@@ -951,6 +998,7 @@ export default function App() {
     let lastSeq = 0;
     let completed = false;
     let attempts = 0;
+    let finalText = "";
     const onEvent = (event: GridEvent) => {
       const seq = Number(event.seq || 0);
       if (seq > lastSeq) {
@@ -961,9 +1009,13 @@ export default function App() {
       }
       setReconnectState((current) => (current ? null : current));
       dispatch({ type: "event", event });
+      if (event.type === "TEXT_MESSAGE_CONTENT") {
+        finalText += String(event.delta || "");
+      }
       if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
         completed = true;
       }
+      notifyGridEvent(event, { finalText });
     };
     try {
       while (!completed && !controller.signal.aborted) {
@@ -1177,6 +1229,7 @@ export default function App() {
       if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
         completed = true;
       }
+      notifyGridEvent(event, { finalText });
     };
     try {
       while (!completed && !controller.signal.aborted) {
@@ -1287,6 +1340,17 @@ export default function App() {
     () => (slashDismissed ? null : buildSlashPalette(input)),
     [input, slashDismissed],
   );
+  const ghostSuggestion = useMemo(
+    () =>
+      suggestNextPrompt(
+        session.items,
+        input,
+        session.running,
+        attachments.length > 0,
+        palette !== null,
+      ),
+    [session.items, input, session.running, attachments.length, palette],
+  );
   const liveOrbState = deriveOrbState(session, speech.speaking);
   const orbState = previewState ?? liveOrbState;
 
@@ -1332,6 +1396,16 @@ export default function App() {
     ) {
       event.preventDefault();
       void submitRaw(input);
+      return;
+    }
+    if (
+      event.key === "Tab" &&
+      !event.shiftKey &&
+      ghostSuggestion &&
+      !input.trim()
+    ) {
+      event.preventDefault();
+      acceptGhostSuggestion();
       return;
     }
     if (palette && palette.entries.length) {
@@ -1558,6 +1632,28 @@ export default function App() {
               </button>
             </nav>
             <div className="topbar-right">
+              {notifySupported ? (
+                <button
+                  type="button"
+                  className={`icon-btn topbar-toggle notify-toggle ${
+                    notificationsEnabled ? "active" : ""
+                  }`}
+                  onClick={() => void toggleNotifications()}
+                  title={
+                    notificationsEnabled
+                      ? "Browser notifications are on for approvals and finished runs"
+                      : "Enable browser notifications for approvals and finished runs"
+                  }
+                  aria-label={
+                    notificationsEnabled
+                      ? "Disable browser notifications"
+                      : "Enable browser notifications"
+                  }
+                  aria-pressed={notificationsEnabled}
+                >
+                  {notificationsEnabled ? <BellRing size={16} /> : <Bell size={16} />}
+                </button>
+              ) : null}
               {workspace === "chat" ? (
                 <>
                   <span
@@ -1587,6 +1683,18 @@ export default function App() {
               </button>
               {workspace === "chat" ? (
                 <>
+                  <button
+                    type="button"
+                    className={`ghost-btn side-chat-launch ${
+                      sideChatOpen ? "active" : ""
+                    }`}
+                    onClick={() => setSideChatOpen((value) => !value)}
+                    title="Ask about this thread without interrupting it"
+                    aria-pressed={sideChatOpen}
+                  >
+                    <MessageCircleQuestion size={13} />
+                    <span>Side chat</span>
+                  </button>
                   <button
                     type="button"
                     className="ghost-btn cinematic-launch-btn"
@@ -1829,6 +1937,21 @@ export default function App() {
                   />
                 ) : null}
                 {!coreFocus ? renderVoiceBar() : null}
+                {ghostSuggestion ? (
+                  <div className="ghost-suggestion" role="status">
+                    <Sparkles size={12} />
+                    <span>Next prompt:</span>
+                    <button
+                      type="button"
+                      className="ghost-suggestion-btn"
+                      onClick={acceptGhostSuggestion}
+                      title="Insert suggestion (Tab)"
+                    >
+                      {ghostSuggestion}
+                    </button>
+                    <kbd>Tab</kbd>
+                  </div>
+                ) : null}
                 <div className="composer-shell">
                   <button
                     type="button"
@@ -1970,6 +2093,16 @@ export default function App() {
               onAuthLost={handleAuthLost}
             />
           )}
+          {workspace === "chat" ? (
+            <SideChat
+              open={sideChatOpen}
+              items={session.items}
+              threadTitle={activeThreadTitle}
+              running={session.running}
+              onClose={() => setSideChatOpen(false)}
+              onAuthLost={handleAuthLost}
+            />
+          ) : null}
         </main>
 
         {workspace === "chat" ? (

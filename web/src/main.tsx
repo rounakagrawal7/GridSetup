@@ -16,6 +16,15 @@ import "./provider.css";
 import "./settings-memory.css";
 import "./canvas-media.css";
 import "./polish.css";
+import "./client-polish.css";
+
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {
+      // Offline shell is optional; the app still works online.
+    });
+  });
+}
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

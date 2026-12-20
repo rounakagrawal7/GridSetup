@@ -1,0 +1,21 @@
+{
+  "name": "GRID Command Deck",
+  "short_name": "GRID",
+  "description": "Local-first AI agent command deck: chat, tools, memory, Life, DNA and approvals.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#050b09",
+  "theme_color": "#050b09",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/grid-mark.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

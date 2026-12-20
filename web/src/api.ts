@@ -451,6 +451,26 @@ async function consumeSseResponse(
   if (buffer.trim()) emitBlock(buffer);
 }
 
+export interface SideChatResponse {
+  ok: boolean;
+  answer: string;
+  question?: string;
+  context_chars?: number;
+}
+
+export function askSideChat(payload: {
+  question: string;
+  context:
+    | string
+    | Array<{ role?: string; kind?: string; text?: string; content?: string; result?: string }>;
+  threadId?: string;
+}): Promise<SideChatResponse> {
+  return request<SideChatResponse>("/agent/side", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function getRuns(
   activeOnly = false,
   threadId = "",

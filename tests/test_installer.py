@@ -70,6 +70,8 @@ class InstallerBuilderTests(unittest.TestCase):
             self.assertTrue((stage / "grid_core" / "execution" / "serverless.py").is_file())
             self.assertTrue((stage / "grid_core" / "tokenizer.py").is_file())
             self.assertTrue((stage / "grid_core" / "ops.py").is_file())
+            self.assertTrue((stage / "web" / "dist" / "manifest.webmanifest").is_file())
+            self.assertTrue((stage / "web" / "dist" / "sw.js").is_file())
             self.assertTrue((stage / "docs" / "RESILIENCE_AND_OPS.md").is_file())
             self.assertTrue(
                 (stage / "third_party" / "ffmpeg_skill" / "scripts" / "probe.py").is_file()

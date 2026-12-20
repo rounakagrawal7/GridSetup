@@ -109,7 +109,7 @@ Android explicitly does **not** get:
 - **Voice mode + wake word:** continuous conversation toggle with live transcript/waveform, auto-send + auto-speak, configurable wake phrase (`Hey GRID`), browser SpeechRecognition or host-STT chunk fallback, microphone/speaking avatar energy reactions
 - **Game-like polish:** optional WebAudio sound cues, smooth transitions, richer fullscreen Core energy scene, speaking reactions, cinematic demo mode (`C`/`Esc`)
 - **Updates + Messaging gateway + Scheduled delivery:** Settings cards for GitHub Releases update check/download/install, all eleven messaging channels including Home Assistant, iMessage bridge and Google Chat (write-only secrets, allowlists, test send), scheduled prompts with channel/recipient and run/pause/resume/remove; `/schedule` and `/gateway` slash commands
-- Web next scope: advanced canvas interactions (connectors/grouping/export), native multimodal understanding, and continued cinematic/voice polish
+- **Client polish:** installable PWA (manifest + offline app-shell service worker, never caching `/api/`), opt-in browser notifications for approvals and finished runs while the tab is hidden, ephemeral **Side chat** drawer (`POST /api/v1/agent/side`) to ask about the active thread without interrupting it or touching tools/memory, inline diff rendering for fenced diffs and tool output, and deterministic next-prompt ghost suggestions in the composer (`Tab` to accept).
 
 ## Delivery order
 
@@ -131,7 +131,8 @@ Android explicitly does **not** get:
 16. Done: channel adapter SDK + Home Assistant, iMessage bridge and Google Chat adapters
 17. Done: execution-backend SDK (host/docker/ssh/serverless contract) + serverless HTTP sandbox backend
 18. Done: Prompt Phase 3 (cache hints, structured/LLM checkpoints, tokenizer calibration, committed snapshots, native arg coercion, parallel safe reads) + MCP deferred-catalog unification
-19. Next: client polish (iOS/PWA, push, Side Chat, diffs/ghost suggestions, Compose Desktop shell) and final installer/package publishing (last; needs explicit go-ahead)
+19. Done: client polish — installable PWA/offline shell, browser notifications, Side chat, inline diffs and next-prompt ghost suggestions
+20. Next: final installer/packages publication (tag release, verify EXE/SHA-256, PyPI/uv/Docker, code signing) — parked last and needs explicit go-ahead
 
 ## Definition of done
 

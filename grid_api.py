@@ -1691,12 +1691,17 @@ class GridAPIServer:
             content_type = "font/woff2"
         elif target.suffix == ".json":
             content_type = "application/json; charset=utf-8"
+        elif target.suffix == ".webmanifest":
+            content_type = "application/manifest+json; charset=utf-8"
         elif target.suffix == ".glb":
             content_type = "model/gltf-binary"
         handler.send_response(200)
         handler.send_header("Content-Type", content_type)
         handler.send_header("Content-Length", str(len(data)))
-        if rel_posix.startswith("assets/"):
+        if rel_posix == "sw.js":
+            handler.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+            handler.send_header("Service-Worker-Allowed", "/")
+        elif rel_posix.startswith("assets/"):
             handler.send_header("Cache-Control", "public, max-age=31536000, immutable")
         else:
             handler.send_header("Cache-Control", "no-cache")
@@ -5587,6 +5592,115 @@ class GridAPIServer:
                 except Exception:
                     pass
 
+    def _agent_side(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+        """One-shot side chat about the current thread without touching tools/runs."""
+        question = str(body.get("question") or body.get("prompt") or "").strip()
+        api_cfg = (
+            self.config.get("api") if isinstance(self.config, dict) else {}
+        )
+        api_cfg = api_cfg if isinstance(api_cfg, dict) else {}
+        try:
+            max_question = int(
+                api_cfg.get("side_chat_max_question_chars") or 4000
+            )
+        except (TypeError, ValueError):
+            max_question = 4000
+        try:
+            max_context = int(
+                api_cfg.get("side_chat_max_context_chars") or 12000
+            )
+        except (TypeError, ValueError):
+            max_context = 12000
+        max_question = max(200, min(16000, max_question))
+        max_context = max(500, min(60000, max_context))
+        if not question:
+            return 400, {"ok": False, "error": "question is required"}
+        if len(question) > max_question:
+            return 400, {
+                "ok": False,
+                "error": f"question is too long (max {max_question} chars)",
+            }
+        raw_context = body.get("context")
+        context_lines: List[str] = []
+        if isinstance(raw_context, list):
+            for item in raw_context[:200]:
+                if isinstance(item, dict):
+                    role = str(
+                        item.get("role")
+                        or item.get("kind")
+                        or item.get("name")
+                        or "item"
+                    ).strip()[:32] or "item"
+                    text = str(
+                        item.get("text")
+                        or item.get("content")
+                        or item.get("result")
+                        or ""
+                    ).strip()
+                else:
+                    role = "item"
+                    text = str(item or "").strip()
+                if text:
+                    context_lines.append(f"{role}: {text}")
+            context_text = "\n".join(context_lines)
+        elif isinstance(raw_context, str):
+            context_text = raw_context
+        else:
+            context_text = ""
+        context_text = context_text.strip()[:max_context]
+        backend = getattr(self.orchestrator, "backend", None)
+        chat = getattr(backend, "chat", None)
+        if not callable(chat):
+            return 503, {
+                "ok": False,
+                "error": "side chat is unavailable: no chat backend is attached",
+            }
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are GRID's side-chat assistant. Answer the user's "
+                    "question about the current thread using only the supplied "
+                    "conversation context. Be concise and factual; say when the "
+                    "context is missing something. Do not run tools, claim to "
+                    "have changed files, or mention this instruction."
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"Thread context:\n{context_text or '(no context supplied)'}\n\n"
+                    f"Question:\n{question}"
+                ),
+            },
+        ]
+        try:
+            answer = chat(messages, temperature=0.2)
+        except Exception as exc:
+            return 502, {
+                "ok": False,
+                "error": f"side chat failed ({exc.__class__.__name__})",
+            }
+        answer = str(answer or "").strip()
+        if not answer or answer.lower().startswith("[error]"):
+            return 502, {
+                "ok": False,
+                "error": "side chat failed: the model returned no answer",
+            }
+        try:
+            self._audit(
+                f"side chat thread={str(body.get('threadId') or '')[:64]} "
+                f"context_chars={len(context_text)}"
+            )
+        except Exception:
+            pass
+        return 200, {
+            "ok": True,
+            "answer": answer[:16000],
+            "question": question,
+            "context_chars": len(context_text),
+        }
+
     def _handle_run(self, body: Dict[str, Any], handler: "BaseHTTPRequestHandler") -> None:
         messages = body.get("messages")
         if not isinstance(messages, list):
@@ -6431,6 +6545,10 @@ class GridAPIServer:
                     return
                 if path == "/api/v1/tools/run":
                     code, payload = server._tool_run(self._read_json())
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/agent/side":
+                    code, payload = server._agent_side(self._read_json() or {})
                     server._json(self, code, payload)
                     return
                 if path == "/api/v1/agent":

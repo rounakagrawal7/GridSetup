@@ -124,6 +124,12 @@ Example config:
   `RUN_STARTED` if the replay starts mid-run). Web/TUI/Desktop/Android
   automatically reconnect with replay; Web also shows a reconnect banner and
   an **Attach** banner for an active run on the host.
+- **Ephemeral Side chat:** `POST /api/v1/agent/side` answers a one-shot question
+  about the supplied thread context through the active backend (`chat` only, no
+  tools, no run/thread state or memory writes; context/question caps via
+  `api.side_chat_max_context_chars` / `api.side_chat_max_question_chars`). The
+  Web Command Deck's **Side chat** drawer uses it while a run is active and
+  never interrupts that run.
 - **Durable approvals:** approval requests are stored with the run and every
   connected client sees `grid.approval_required` / `grid.approval_resolved`.
   An approval can be resolved from another client or after a host restart;

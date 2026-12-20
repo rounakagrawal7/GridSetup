@@ -35,6 +35,7 @@ import type {
   UiItem,
   UserItem,
 } from "../types";
+import { DiffView, looksLikeUnifiedDiff } from "./DiffView";
 import { Markdown } from "./Markdown";
 import { UiSurface } from "./UiSurface";
 
@@ -222,7 +223,11 @@ function ToolCard({ item }: { item: ToolItem }) {
             {item.result ? (
               <details open={!item.uiRoot && (item.result.length < 900 || item.result.startsWith("Error"))}>
                 <summary>Output · {item.result.length.toLocaleString()} chars</summary>
-                <pre>{item.result}</pre>
+                {looksLikeUnifiedDiff(item.result) ? (
+                  <DiffView text={item.result} />
+                ) : (
+                  <pre>{item.result}</pre>
+                )}
               </details>
             ) : running ? (
               <div className="tool-scanline" />

@@ -9,7 +9,7 @@
 [![CI](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml/badge.svg)](https://github.com/rounakagrawal7/GridSetup/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE.md)
-[![Tests](https://img.shields.io/badge/Tests-792%20passing-brightgreen.svg)](#validation)
+[![Tests](https://img.shields.io/badge/Tests-795%20passing-brightgreen.svg)](#validation)
 [![Clients](https://img.shields.io/badge/Clients-TUI%20%7C%20Desktop%20%7C%20Android%20%7C%20Web-7F52FF.svg)](#clients)
 [![AG-UI 1.0](https://img.shields.io/badge/AG--UI-1.0-00b894.svg)](docs/ADR-0002-kmp-agent-ui.md)
 [![Local-first](https://img.shields.io/badge/Local--First-No%20account%20required-green.svg)](#security-and-privacy)
@@ -93,6 +93,7 @@ One Python host owns the runtime, the database and the tool policy. Every client
 - **Launch-on-demand by default** — GRID adds no Windows Startup shortcuts and no tray icon during setup; it starts only when you open Desktop, TUI or Web. Closing Desktop stops the local host if Desktop started it, and the optional background Life resident + tray are opt-in via `install_autostart.ps1` (undo with `uninstall_autostart.ps1`).
 - **Standalone Windows installer + auto-update** ? `tools/build_installer.py` builds a self-extracting `GRID-Setup-<version>.exe` (bundled private Python runtime, Compose Desktop `GRID.exe`, web Command Deck, skills, uninstaller, per-user install to `%LOCALAPPDATA%\GRID\app`). Optional tray/Life autostart checkboxes are unchecked by default. `.github/workflows/release.yml` builds and publishes the installer on `v*` tags; Settings ? **GRID updates** checks GitHub Releases, downloads with SHA-256 digest verification and starts the installer; CLI: `--check-update`, `--update`, `--version`.
 - **Messaging gateway + scheduled delivery** ? optional Telegram long polling, Slack, Discord, Webhook, WhatsApp, Signal, Teams, Matrix, Home Assistant, iMessage bridge (BlueBubbles-compatible) and Google Chat adapters with fail-closed callback auth and sender/channel allowlists. Scheduled prompts run on host timers with friendly times (`in 10m`, `daily 09:00`, `weekly monday 09:00`, `every 2h`) and deliver replies through a configured channel or stay local; manage from Settings or `/schedule ...` / `/gateway ...`.
+- **Client polish** ? installable PWA shell with offline app-shell caching, opt-in browser notifications for approvals and finished runs, ephemeral **Side chat** to ask about the active thread without interrupting it, inline diff rendering for assistant/tool output, and Tab-to-accept next-prompt ghost suggestions in the composer.
 - **Voice mode + wake word** ? optional continuous conversation in the Web Command Deck (and its Desktop embedded panel): live transcript, waveform and avatar energy, auto-send, auto-speak, configurable wake phrase (`Hey GRID`), browser speech recognition with a local host-STT chunk fallback. Voice mode is off by default.
 - **Game-like polish + cinematic demo mode** ? optional WebAudio sound cues (send/reply/wake/cinematic, muteable), smooth transitions, a richer fullscreen Core scene (reactor rings, energy particles, light beams, drifting camera), speaking/lip-sync energy reactions and a cinematic overlay (`Cinematic` button or `C` in chat, `Esc` to exit).
 - **Persistent Life loop** — start with an optional focus, pause/resume, stop; live activity feed, status, goals and diary.
@@ -108,7 +109,7 @@ One Python host owns the runtime, the database and the tool policy. Every client
 - **Subagents, browser automation, local TTS, Agent Skills, MCP client/server, OpenCode bridge.**
 - **Bundled ecosystem tools & skills** — offline local video editing (`video`, 42 FFmpeg tools), last-30-days social/web research (`last30days`), CLI-Anything harness catalog/runner for 100+ apps and CLIs (`cli_harness`), plus curated Claude-BugHunter and Superpowers Agent Skills — MIT/Apache/CC BY with notices pinned to upstream commits; see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md).
 - **Resilience, remote execution, learning loop & ops** — durable resumable/steerable main-chat runs (persisted event log, reconnect/replay, persistent approvals, mid-turn steering and queued follow-ups); eleven messaging channels behind a channel adapter SDK (Home Assistant, iMessage bridge and Google Chat added with local voice-note transcription); pluggable execution-backend SDK with a serverless HTTP sandbox backend alongside local/Docker/SSH; retry-once schedules with job announcements and in-flight protection; per-role model/limit subagents with background checkpointed runs, steering and resume; named SSH/Docker `machines` with approval; usage-tracked skills, auto-drafted (human-approved) DNA proposals and a license-vetted `catalog`; `ops` security audit/fix, storage retention and redacted diagnostics — see [docs/RESILIENCE_AND_OPS.md](docs/RESILIENCE_AND_OPS.md).
-- **Extensive verification** - 792 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
+- **Extensive verification** - 795 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
 - **Runs offline** — web bundle is prebuilt in `web/dist`; no Node.js needed to use the Web Command Deck.
 
 ---
@@ -937,7 +938,7 @@ Default bind: `127.0.0.1:8771`. Every authenticated request uses `Authorization:
 |---|---|
 | **Health / models / providers** | `GET /api/v1/health`, `GET/POST /api/v1/model`, `GET/POST /api/v1/provider`, `POST /api/v1/provider/models` |
 | **Chat** | `POST /api/v1/agent` (`RunAgentInput` → SSE stream), `POST /api/v1/approvals/<id>`, `POST /api/v1/command` |
-| **Durable runs** | `POST /api/v1/agent/resume` (SSE replay + live follow), `POST /api/v1/agent/steer`, `POST /api/v1/agent/cancel`, `GET /api/v1/agent/runs` (`active=1`, `threadId`), `GET /api/v1/agent/runs/<id>` |
+| **Durable runs** | `POST /api/v1/agent/resume` (SSE replay + live follow), `POST /api/v1/agent/steer`, `POST /api/v1/agent/cancel`, `GET /api/v1/agent/runs` (`active=1`, `threadId`), `GET /api/v1/agent/runs/<id>`, `POST /api/v1/agent/side` (one-shot side chat about a thread; no tools/run state) |
 | **Threads** | `GET /api/v1/threads`, `GET /api/v1/threads/<id>`, `POST /api/v1/threads/clear` |
 | **Tools & UI** | `GET /api/v1/tools`, `POST /api/v1/tools/run`, `GET /api/v1/ui/catalog`, `POST /api/v1/ui/action` |
 | **Subagents / browser / voice** | `GET /api/v1/subagents`, `GET /api/v1/browser`, `GET /api/v1/voice`, `GET /api/v1/stt/status`, `POST /api/v1/stt/transcribe` |
@@ -995,7 +996,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **792 tests** (including 16 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **13 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
+Current suite: **795 tests** (including 16 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **19 Android tests**, **13 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart.
 
 CI runs on every push and pull request: a Windows job (web build, syntax checks, secret scan, Python tests, routing evals, wheel with bundled web/skills, portable bundle) and an Ubuntu job (shared Kotlin tests, desktop compile, Android unit tests and debug APK).
 

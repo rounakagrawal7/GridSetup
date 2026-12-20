@@ -1,0 +1,247 @@
+/* Client polish: diffs, ghost suggestions, side chat and browser notifications. */
+
+/* ── In-chat diffs ─────────────────────────────────────────────────────── */
+.diff-view {
+  margin: 8px 0;
+  border: 1px solid rgba(72, 255, 165, 0.16);
+  border-radius: 10px;
+  background: rgba(4, 12, 9, 0.82);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-x: auto;
+  max-width: 100%;
+}
+.diff-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 1px 10px;
+  white-space: pre;
+}
+.diff-gutter {
+  flex: 0 0 14px;
+  text-align: center;
+  opacity: 0.72;
+  user-select: none;
+}
+.diff-line code {
+  font-family: inherit;
+  color: inherit;
+  background: transparent;
+  padding: 0;
+}
+.diff-add {
+  background: rgba(72, 255, 165, 0.11);
+  color: #a8ffd2;
+}
+.diff-del {
+  background: rgba(255, 98, 123, 0.12);
+  color: #ffb3c0;
+}
+.diff-hunk {
+  background: rgba(72, 180, 255, 0.09);
+  color: #8fd4ff;
+}
+.diff-meta {
+  color: var(--muted);
+  font-style: italic;
+}
+.diff-context {
+  color: var(--text);
+}
+.tool-body .diff-view {
+  margin: 8px 0 2px;
+}
+
+/* ── Next-prompt ghost suggestion ─────────────────────────────────────── */
+.ghost-suggestion {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 2px 8px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  border: 1px dashed rgba(72, 255, 165, 0.24);
+  background: rgba(8, 24, 18, 0.45);
+  color: var(--muted);
+  font-size: 11px;
+}
+.ghost-suggestion > svg {
+  color: var(--green-bright);
+  flex: 0 0 auto;
+}
+.ghost-suggestion-btn {
+  border: none;
+  background: transparent;
+  color: var(--green-bright);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  padding: 0;
+  opacity: 0.88;
+}
+.ghost-suggestion-btn:hover {
+  opacity: 1;
+  text-decoration: underline;
+}
+.ghost-suggestion kbd {
+  margin-left: auto;
+}
+
+/* ── Side chat drawer ─────────────────────────────────────────────────── */
+.side-chat-panel {
+  position: fixed;
+  top: 82px;
+  right: 18px;
+  bottom: 18px;
+  width: min(390px, calc(100vw - 28px));
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(72, 255, 165, 0.28);
+  background: linear-gradient(180deg, rgba(8, 23, 17, 0.98), rgba(4, 12, 9, 0.98));
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(16px);
+}
+.side-chat-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.side-chat-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.side-chat-head .eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.side-chat-head strong {
+  font-size: 13px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-chat-note {
+  margin: 0;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--dim);
+}
+.side-chat-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 3px;
+}
+.side-chat-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 160px;
+  text-align: center;
+  color: var(--dim);
+  font-size: 11px;
+  padding: 18px;
+}
+.side-chat-message {
+  border-radius: 11px;
+  padding: 8px 10px;
+  border: 1px solid rgba(72, 255, 165, 0.12);
+  background: rgba(8, 22, 16, 0.7);
+}
+.side-chat-message.user {
+  border-color: rgba(72, 255, 165, 0.24);
+  background: rgba(72, 255, 165, 0.06);
+}
+.side-chat-message.pending {
+  opacity: 0.72;
+}
+.side-chat-role {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: var(--green-bright);
+  margin-bottom: 4px;
+}
+.side-chat-message p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.side-chat-error {
+  border-radius: 9px;
+  border: 1px solid rgba(255, 98, 123, 0.35);
+  background: rgba(255, 98, 123, 0.08);
+  color: var(--red);
+  font-size: 11px;
+  padding: 7px 9px;
+}
+.side-chat-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 13px;
+  padding: 7px 8px 7px 10px;
+  background: rgba(4, 12, 9, 0.78);
+}
+.side-chat-input {
+  flex: 1;
+  resize: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  min-height: 22px;
+  max-height: 110px;
+}
+.side-chat-composer .send-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+.topbar-toggle.notify-toggle {
+  position: relative;
+}
+.topbar-toggle.notify-toggle.active {
+  color: var(--green-bright);
+  border-color: rgba(72, 255, 165, 0.42);
+}
+.ghost-btn.side-chat-launch.active {
+  color: var(--green-bright);
+  border-color: rgba(72, 255, 165, 0.42);
+}
+@media (max-width: 760px) {
+  .side-chat-panel {
+    top: 64px;
+    right: 8px;
+    bottom: 8px;
+    width: calc(100vw - 16px);
+  }
+  .ghost-suggestion {
+    flex-wrap: wrap;
+  }
+}
