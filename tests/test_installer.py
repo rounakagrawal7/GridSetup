@@ -66,6 +66,8 @@ class InstallerBuilderTests(unittest.TestCase):
             self.assertTrue((stage / "grid_core" / "skill_usage.py").is_file())
             self.assertTrue((stage / "grid_core" / "plugin_catalog.py").is_file())
             self.assertTrue((stage / "grid_core" / "plugin_catalog_data.py").is_file())
+            self.assertTrue((stage / "grid_core" / "channels" / "base.py").is_file())
+            self.assertTrue((stage / "grid_core" / "execution" / "serverless.py").is_file())
             self.assertTrue((stage / "grid_core" / "ops.py").is_file())
             self.assertTrue((stage / "docs" / "RESILIENCE_AND_OPS.md").is_file())
             self.assertTrue(

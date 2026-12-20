@@ -49,7 +49,7 @@ PROTECTED_RUN = {
     "updates",
 }
 REDACT_KEY_RE = re.compile(
-    r"(?i)(token|secret|password|passwd|api[_-]?key|webhook_url|authorization|^url$)"
+    r"(?i)(token|secret|password|passwd|api[_-]?key|webhook_url|authorization|url$|^endpoint$)"
 )
 
 
@@ -507,17 +507,86 @@ def security_audit(
                         }
                     )
     machines = security.get("machines") if isinstance(security.get("machines"), dict) else {}
-    if machines:
+    if machines or isinstance(security.get("sandbox"), dict):
         try:
             from grid_core.sandbox import parse_machines
+            from grid_core.security import egress_allowed
 
-            for name, machine in parse_machines(cfg).items():
+            parsed_machines = parse_machines(cfg)
+            for name, machine in parsed_machines.items():
                 if machine.get("enabled") and not machine.get("valid"):
                     findings.append(
                         {
                             "code": "machine_invalid",
                             "severity": "medium",
                             "message": f"Machine '{name}' is invalid: " + "; ".join(machine.get("errors") or []),
+                            "fixable": False,
+                        }
+                    )
+                elif (
+                    machine.get("enabled")
+                    and machine.get("valid")
+                    and machine.get("backend") == "serverless"
+                ):
+                    allowed, reason = egress_allowed(
+                        str(machine.get("url") or ""), cfg
+                    )
+                    if not allowed:
+                        findings.append(
+                            {
+                                "code": "serverless_host_not_allowed",
+                                "severity": "medium",
+                                "message": (
+                                    f"Serverless machine '{name}' endpoint is "
+                                    f"blocked by security.network: {reason}"
+                                ),
+                                "fixable": False,
+                            }
+                        )
+            sandbox_cfg = (
+                security.get("sandbox")
+                if isinstance(security.get("sandbox"), dict)
+                else {}
+            )
+            sandbox_mode = str(sandbox_cfg.get("mode") or "").strip().lower()
+            sandbox_backend = (
+                str(sandbox_cfg.get("backend") or "").strip().lower()
+            )
+            if (
+                sandbox_mode == "serverless"
+                or sandbox_backend == "serverless"
+                or sandbox_backend.startswith("serverless:")
+            ):
+                target = str(sandbox_cfg.get("machine") or "").strip()
+                if not target and ":" in sandbox_backend:
+                    target = sandbox_backend.split(":", 1)[1].strip()
+                entry = parsed_machines.get(target) if target else None
+                if not target:
+                    findings.append(
+                        {
+                            "code": "serverless_machine_missing",
+                            "severity": "medium",
+                            "message": (
+                                "security.sandbox selects the serverless backend "
+                                "without a configured target machine."
+                            ),
+                            "fixable": False,
+                        }
+                    )
+                elif (
+                    entry is None
+                    or not entry.get("enabled")
+                    or not entry.get("valid")
+                    or entry.get("backend") != "serverless"
+                ):
+                    findings.append(
+                        {
+                            "code": "serverless_machine_unusable",
+                            "severity": "medium",
+                            "message": (
+                                f"security.sandbox targets '{target}', which is "
+                                "not an enabled, valid serverless machine."
+                            ),
                             "fixable": False,
                         }
                     )

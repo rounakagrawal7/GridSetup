@@ -129,7 +129,8 @@ Android explicitly does **not** get:
 14. Done: standalone Windows installer + auto-update
 15. Done: Telegram/Slack/Discord/webhook gateway + scheduled delivery, voice mode + wake word, cinematic mode
 16. Done: channel adapter SDK + Home Assistant, iMessage bridge and Google Chat adapters
-17. Next: execution-backend interface + first cloud/serverless backend, Prompt Phase 3 + MCP unification, and continued GRID core/client polish (installer/package publishing last)
+17. Done: execution-backend SDK (host/docker/ssh/serverless contract) + serverless HTTP sandbox backend
+18. Next: Prompt Phase 3 + MCP unification and continued GRID core/client polish (installer/package publishing last)
 
 ## Definition of done
 

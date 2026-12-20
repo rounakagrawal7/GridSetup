@@ -181,13 +181,19 @@ default in `security.sandbox.machine` (or `backend: "machine:<name>"`).
 
 ```json
 "security": {
+  "network": { "mode": "allowlist", "allow": ["localhost", "sandbox.example"] },
   "sandbox": { "mode": "auto", "backend": "docker", "machine": "" },
   "machines": {
     "home-server": { "backend": "ssh", "host": "192.168.1.50", "user": "me",
                      "port": 22, "identity_file": "~/.ssh/id_ed25519",
                      "workspace": "/home/me/project", "description": "Home lab" },
     "docker-profile": { "backend": "docker", "image": "python:3.12-slim",
-                        "network": "none", "memory": "256m" }
+                        "network": "none", "memory": "256m" },
+    "cloud-sandbox": { "backend": "serverless",
+                       "url": "https://sandbox.example/run",
+                       "token": "…", "workspace": "my-project",
+                       "timeout_seconds": 120, "max_wait_seconds": 180,
+                       "cleanup_url": "https://sandbox.example/cleanup" }
   }
 }
 ```
@@ -203,6 +209,44 @@ default in `security.sandbox.machine` (or `backend: "machine:<name>"`).
 - `run_sandboxed()` routes to the named SSH machine when configured; docker
   profiles merge image/network/memory/cpus/pids/user/pull into the existing
   Docker sandbox (fail-closed default stays intact).
+
+### Execution-backend SDK + serverless HTTP sandbox
+
+`grid_core/execution/` defines the common backend contract:
+`ExecutionBackend.run(job)` (plus an optional cancel token),
+`stream(job)` (ordered `started`/`status`/`completed|error` events),
+`cancel(job_id)`, `job_status(job_id)`, secret-free `status()` and `cleanup()`.
+`ExecutionJob` carries command/workspace/timeout/kind/job id and
+`ExecutionResult` carries `ok`/`exit_code`/`stdout`/`stderr`/timeout/cancel
+flags. Built-in backends are registered in-process via `register_execution_backend`
+/ discovered through `get_execution_backend`/`execution_backend_names`:
+`host` (explicit host mode), `docker`, `ssh` and `serverless`. The schema is
+exposed as `execution_backends` on `GET /api/v1/security`.
+
+The **serverless backend** is an optional HTTP sandbox endpoint (deploy the
+small JSON protocol yourself on AWS Lambda Function URL, Google Cloud Run,
+Modal, Fly Machines or any container; GRID never provisions, bundles or
+auto-deploys it). Select it with `security.sandbox.mode: "serverless"` and
+`security.sandbox.machine: "cloud-sandbox"` (or `backend: "serverless:cloud-sandbox"`).
+The endpoint must be `https://` (plain `http://` is allowed only on loopback),
+requires a write-only `token` for non-loopback hosts (optional `auth_header`,
+default `Authorization`, and `auth_scheme`, default `Bearer`; `api_key` is an
+alias for `token`), and its host must be listed in `security.network.allow` —
+outbound calls go through `safe_request`, so allowlist, DNS pinning and
+metadata-address blocking still apply before dispatch, and the normal
+permission/approval gate still runs first (including `machines run`).
+
+Protocol (POST JSON): `{"action":"run","job_id":"…","command":"…",
+"workspace":"…","timeout_seconds":30,"kind":"shell"}`. A synchronous reply is
+`{"ok":true,"exit_code":0,"stdout":"…","stderr":"…"}`. An async reply (HTTP 202
+or `accepted`/`queued`/`running`) returns `job_id`, optional `status_url` and
+`cancel_url`; GRID polls with `{"action":"status","job_id":"…"}` (respecting
+`poll_interval_seconds`, `max_wait_seconds`, cancel tokens and tool timeouts),
+sends `{"action":"cancel","job_id":"…"}` on cancellation/timeout, and optionally
+posts `{"action":"cleanup","workspace":"…"}` to `cleanup_url` from
+`cleanup()`. Tokens, URL paths/queries and response errors are redacted from
+status, events and errors. `ops audit` flags missing/unusable serverless
+targets and endpoints blocked by `security.network`.
 
 ## 4. Learning loop + plugin catalog (human approval preserved)
 

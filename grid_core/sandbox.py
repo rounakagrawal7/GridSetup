@@ -15,13 +15,20 @@ import shlex
 import shutil
 import subprocess
 import time
+import urllib.parse
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from grid_core.execution import ExecutionJob, get_execution_backend
 from grid_core.security import sandbox_policy
 
 MACHINE_NAME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,31}$")
-MACHINE_BACKENDS = ("ssh", "docker")
+MACHINE_BACKENDS = ("ssh", "docker", "serverless")
 DEFAULT_MACHINE_TIMEOUT = 120
+LOOPBACK_SERVERLESS_HOSTS = ("localhost", "127.0.0.1", "::1")
+AUTH_HEADER_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+AUTH_SCHEME_RE = re.compile(r"^[A-Za-z0-9._~+/-]*$")
+SERVERLESS_DEFAULT_POLL = 1.0
+SERVERLESS_DEFAULT_MAX_OUTPUT = 200_000
 SSH_OPTIONS = [
     "-o", "BatchMode=yes",
     "-o", "ConnectTimeout=10",
@@ -58,7 +65,7 @@ def host_fallback_required(policy: Optional[Dict[str, Any]] = None) -> bool:
     backend = str(policy.get("backend") or "docker").strip().lower()
     if str(policy.get("machine") or "").strip():
         return False
-    if backend == "ssh" or backend.startswith(("ssh:", "machine:")):
+    if backend.startswith(("ssh", "serverless", "machine:")):
         return False
     return not docker_available()
 
@@ -77,13 +84,34 @@ def _security_block(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return {}
 
 
-def parse_machines(config: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
-    """Normalize named remote/sandbox machines from config.
+def _is_loopback_host(host: str) -> bool:
+    return str(host or "").strip().lower().strip(".") in LOOPBACK_SERVERLESS_HOSTS
 
-    Entries live under ``security.machines`` (top-level ``machines`` is also
-    accepted). Secrets/private-key contents are never stored here — only the
-    optional path to an SSH identity file.
-    """
+
+def _parse_remote_url(value: Any) -> Tuple[str, str, Any, str]:
+    """Validate a serverless/proxy URL without echoing credentials."""
+    text = str(value or "").strip()
+    if not text:
+        return "", "", None, "url is required"
+    if any(ch.isspace() or ord(ch) < 32 for ch in text):
+        return "", "", None, "url contains whitespace or control characters"
+    try:
+        parsed = urllib.parse.urlparse(text)
+    except Exception:
+        return "", "", None, "url is invalid"
+    if parsed.scheme not in ("http", "https"):
+        return "", "", None, "url must use http or https"
+    host = (parsed.hostname or "").lower().strip(".")
+    if not host:
+        return "", "", None, "url host is required"
+    if parsed.username or parsed.password:
+        return "", "", None, "url must not contain embedded credentials"
+    if parsed.scheme == "http" and not _is_loopback_host(host):
+        return "", "", None, "https is required for non-loopback serverless endpoints"
+    return text, host, parsed, ""
+
+
+def _parse_machines(config: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
     security = _security_block(config)
     raw = security.get("machines")
     if not isinstance(raw, dict):
@@ -103,6 +131,24 @@ def parse_machines(config: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]
             timeout = int(value.get("timeout_seconds") or DEFAULT_MACHINE_TIMEOUT)
         except (TypeError, ValueError):
             timeout = DEFAULT_MACHINE_TIMEOUT
+        try:
+            poll_interval = float(
+                value.get("poll_interval_seconds")
+                if value.get("poll_interval_seconds") is not None
+                else SERVERLESS_DEFAULT_POLL
+            )
+        except (TypeError, ValueError):
+            poll_interval = SERVERLESS_DEFAULT_POLL
+        try:
+            max_wait = int(value.get("max_wait_seconds") or 0)
+        except (TypeError, ValueError):
+            max_wait = 0
+        try:
+            max_output = int(
+                value.get("max_output_chars") or SERVERLESS_DEFAULT_MAX_OUTPUT
+            )
+        except (TypeError, ValueError):
+            max_output = SERVERLESS_DEFAULT_MAX_OUTPUT
         entry: Dict[str, Any] = {
             "name": clean_name,
             "enabled": bool(value.get("enabled", True)),
@@ -121,10 +167,26 @@ def parse_machines(config: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]
             "pids_limit": value.get("pids_limit"),
             "user_in_container": str(value.get("user_in_container") or value.get("container_user") or "").strip(),
             "pull": bool(value.get("pull", False)),
+            "url": str(value.get("url") or value.get("endpoint") or "").strip(),
+            "token": str(value.get("token") or value.get("api_key") or "").strip(),
+            "auth_header": str(value.get("auth_header") or "Authorization").strip(),
+            "auth_scheme": (
+                "Bearer"
+                if value.get("auth_scheme") is None
+                else str(value.get("auth_scheme")).strip()
+            ),
+            "status_url": str(value.get("status_url") or "").strip(),
+            "cancel_url": str(value.get("cancel_url") or "").strip(),
+            "cleanup_url": str(value.get("cleanup_url") or "").strip(),
+            "poll_interval_seconds": max(0.01, min(60.0, poll_interval)),
+            "max_wait_seconds": max(0, min(3600, max_wait)),
+            "max_output_chars": max(1000, min(2_000_000, max_output)),
         }
         errors: List[str] = []
         if backend not in MACHINE_BACKENDS:
-            errors.append(f"unsupported backend '{backend}' (use ssh or docker)")
+            errors.append(
+                f"unsupported backend '{backend}' (use ssh, docker or serverless)"
+            )
         elif backend == "ssh":
             if not entry["host"]:
                 errors.append("host is required for ssh machines")
@@ -136,9 +198,44 @@ def parse_machines(config: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]
             if entry["workspace"] and not os.path.isdir(os.path.expanduser(entry["workspace"])):
                 # The mount path may be created by the user later; keep config valid.
                 pass
+        elif backend == "serverless":
+            url_text, host, parsed, url_error = _parse_remote_url(entry["url"])
+            if url_error:
+                errors.append(url_error)
+            else:
+                entry["url"] = url_text
+                if not entry["token"] and not _is_loopback_host(host):
+                    errors.append(
+                        "token is required for non-loopback serverless endpoints"
+                    )
+                if entry["token"] and any(
+                    ch in entry["token"] for ch in "\r\n\x00"
+                ):
+                    errors.append("token contains invalid control characters")
+                if not AUTH_HEADER_RE.match(entry["auth_header"]):
+                    errors.append("auth_header is invalid")
+                if not AUTH_SCHEME_RE.match(entry["auth_scheme"]):
+                    errors.append("auth_scheme is invalid")
+                for key in ("status_url", "cancel_url", "cleanup_url"):
+                    if not entry[key]:
+                        continue
+                    _, _, _, extra_error = _parse_remote_url(entry[key])
+                    if extra_error:
+                        errors.append(f"{key} is invalid: {extra_error}")
         entry["errors"] = errors
         entry["valid"] = not errors
         result[clean_name] = entry
+    return result
+
+
+def parse_machines(config: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """Normalize named remote/sandbox machines from config.
+
+    Entries live under ``security.machines`` (top-level ``machines`` is also
+    accepted). Secrets are never echoed in status/info helpers; the bearer
+    token stays inside the backend instance.
+    """
+    result = _parse_machines(config)
     return result
 
 
@@ -305,6 +402,21 @@ def run_machine_command(
     )
 
 
+def _serverless_display(entry: Dict[str, Any]) -> str:
+    """Show only scheme/host/port for a serverless URL (never path/query/token)."""
+    try:
+        parsed = urllib.parse.urlparse(str(entry.get("url") or ""))
+        host = parsed.hostname or ""
+        port = parsed.port
+    except Exception:
+        return "(invalid url)"
+    if not parsed.scheme or not host:
+        return "(no url)"
+    if port:
+        host = f"{host}:{port}"
+    return f"{parsed.scheme}://{host}"
+
+
 def machines_text(config: Optional[Dict[str, Any]]) -> str:
     machines = parse_machines(config)
     if not machines:
@@ -312,15 +424,19 @@ def machines_text(config: Optional[Dict[str, Any]]) -> str:
             "No named machines configured.\n"
             "Add entries under security.machines, for example:\n"
             '  "home-server": {"backend": "ssh", "host": "192.168.1.50", '
-            '"user": "me", "workspace": "/home/me/project"}'
+            '"user": "me", "workspace": "/home/me/project"}\n'
+            '  "cloud-sandbox": {"backend": "serverless", '
+            '"url": "https://sandbox.example/run", "token": "…", '
+            '"workspace": "project"}'
         )
     lines = [f"Named machines ({len(machines)}):"]
     for name, machine in machines.items():
-        target = (
-            f"{machine['user'] + '@' if machine['user'] else ''}{machine['host']}:{machine['port']}"
-            if machine["backend"] == "ssh"
-            else (machine["image"] or "docker")
-        )
+        if machine["backend"] == "ssh":
+            target = f"{machine['user'] + '@' if machine['user'] else ''}{machine['host']}:{machine['port']}"
+        elif machine["backend"] == "serverless":
+            target = _serverless_display(machine)
+        else:
+            target = machine["image"] or "docker"
         state = "enabled" if machine["enabled"] else "disabled"
         valid = "ok" if machine["valid"] else "INVALID: " + "; ".join(machine["errors"])
         desc = f" - {machine['description']}" if machine["description"] else ""
@@ -354,6 +470,26 @@ def machine_info_text(config: Optional[Dict[str, Any]], name: str) -> str:
             lines.append(f"  identity_file: {machine['identity_file']}")
         if machine["workspace"]:
             lines.append(f"  remote_dir: {machine['workspace']}")
+    elif machine["backend"] == "serverless":
+        lines.append(f"  endpoint: {_serverless_display(machine)}")
+        lines.append(
+            f"  token: {'configured' if machine.get('token') else 'not set'}"
+        )
+        lines.append(f"  auth_header: {machine.get('auth_header') or 'Authorization'}")
+        if machine.get("auth_scheme"):
+            lines.append(f"  auth_scheme: {machine.get('auth_scheme')}")
+        if machine["workspace"]:
+            lines.append(f"  workspace: {machine['workspace']}")
+        for key in ("status_url", "cancel_url", "cleanup_url"):
+            lines.append(
+                f"  {key}: {'configured' if machine.get(key) else '(same endpoint)'}"
+            )
+        lines.append(
+            f"  poll_interval_seconds: {machine.get('poll_interval_seconds')}"
+        )
+        lines.append(
+            f"  max_wait_seconds: {machine.get('max_wait_seconds') or '(timeout+30)'}"
+        )
     else:
         lines.append(f"  image: {machine['image'] or '(sandbox default)'}")
         for key in ("network", "memory", "cpus", "workspace"):
@@ -385,6 +521,20 @@ def machines_doctor_text(config: Optional[Dict[str, Any]], name: str = "") -> st
             lines.append(
                 f"  {item}: ssh {'ready' if ssh_available() else 'missing ssh client'} "
                 f"-> {machine['user'] + '@' if machine['user'] else ''}{machine['host']}:{machine['port']}"
+            )
+        elif machine["backend"] == "serverless":
+            allowed = True
+            reason = ""
+            try:
+                from grid_core.security import egress_allowed
+
+                allowed, reason = egress_allowed(str(machine.get("url") or ""), config)
+            except Exception:
+                allowed, reason = False, "could not check security.network"
+            state = "ready" if allowed else "egress blocked"
+            suffix = "" if allowed else f" ({reason})"
+            lines.append(
+                f"  {item}: serverless {state} -> {_serverless_display(machine)}{suffix}"
             )
         else:
             lines.append(
@@ -439,21 +589,31 @@ def run_sandboxed(
     cancel_token=None,
     config: Optional[Dict[str, Any]] = None,
     machine: str = "",
+    transport: Any = None,
 ) -> str:
     policy = policy or sandbox_policy(config)
     backend = str(policy.get("backend") or "docker").strip().lower()
+    mode = str(policy.get("mode") or "").strip().lower()
     target_machine = str(machine or policy.get("machine") or "").strip()
     if backend.startswith("machine:"):
         target_machine = target_machine or backend.split(":", 1)[1].strip()
     elif backend.startswith("ssh:"):
         target_machine = target_machine or backend.split(":", 1)[1].strip()
+    elif backend.startswith("serverless:"):
+        target_machine = target_machine or backend.split(":", 1)[1].strip()
     elif backend == "ssh":
         pass
-    if target_machine or backend == "ssh":
+    if (
+        target_machine
+        or backend in ("ssh", "serverless")
+        or mode == "serverless"
+    ):
         if not target_machine:
             return (
                 "Error: remote sandbox backend requires a configured machine "
-                "(set security.sandbox.machine or use machines run <name> | <command>)."
+                "(set security.sandbox.machine, "
+                "security.sandbox.backend=serverless:<name>, or use "
+                "machines run <name> | <command>)."
             )
         if config is None:
             config = {"security": {"sandbox": policy}}
@@ -469,57 +629,47 @@ def run_sandboxed(
                 cancel_token=cancel_token,
                 workspace=workspace,
             )
+        if entry["backend"] == "serverless":
+            serverless = get_execution_backend(
+                "serverless",
+                config=config,
+                machine=entry,
+                policy=policy,
+                transport=transport,
+            )
+            if serverless is None:
+                return "Error: serverless execution backend is not registered."
+            effective_timeout = min(
+                max(1, int(timeout)),
+                max(1, int(entry.get("timeout_seconds") or timeout)),
+            )
+            result = serverless.run(
+                ExecutionJob(
+                    command=str(command or ""),
+                    workspace=str(workspace or ""),
+                    timeout=effective_timeout,
+                    kind="shell",
+                ),
+                cancel_token=cancel_token,
+            )
+            return result.text()
         policy = docker_machine_policy(entry, policy)
         if policy.get("mode") in ("host", "none", "disabled"):
             policy["mode"] = "docker"
-    if not docker_available():
-        if policy.get("mode") == "auto":
-            return (
-                "Error: shell sandbox is auto but Docker is not available. "
-                "Install Docker, or approve this single command to run on "
-                "the host once."
-            )
-        return (
-            "Error: security.sandbox.mode=docker but Docker is not available. "
-            "Install Docker, or approve this single command to run on the "
-            "host once."
-        )
-    args = docker_command(command, workspace, policy)
-    process = None
-    try:
-        process = subprocess.Popen(
-            args,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        deadline = time.time() + max(1, int(timeout))
-        while True:
-            if cancel_token is not None and cancel_token.is_set():
-                process.kill()
-                return "Command cancelled by user."
-            try:
-                out, err = process.communicate(timeout=0.2)
-                break
-            except subprocess.TimeoutExpired:
-                if time.time() >= deadline:
-                    process.kill()
-                    return f"Command timed out ({timeout}s) in sandbox."
-        if process.returncode == 0:
-            out = (out or "").strip()
-            return out if out else "(no output)"
-        detail = (err or out or "").strip()
-        return f"Sandbox exit code {process.returncode}:\n{detail}"
-    except FileNotFoundError:
-        return (
-            "Error: Docker CLI not found. Install Docker Desktop or set "
-            "security.sandbox.mode=host."
-        )
-    except Exception as exc:
-        return f"Sandbox error: {exc}"
-    finally:
-        if process is not None and process.poll() is None:
-            try:
-                process.kill()
-            except Exception:
-                pass
+    docker = get_execution_backend(
+        "docker",
+        config=config if isinstance(config, dict) else {},
+        policy=policy,
+    )
+    if docker is None:
+        return "Error: Docker execution backend is not registered."
+    result = docker.run(
+        ExecutionJob(
+            command=str(command or ""),
+            workspace=str(workspace or ""),
+            timeout=max(1, min(3600, int(timeout))),
+            kind="shell",
+        ),
+        cancel_token=cancel_token,
+    )
+    return result.text()

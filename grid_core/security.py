@@ -579,6 +579,13 @@ def security_status(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         docker = bool(docker_available())
     except Exception:
         docker = False
+    execution_backends = {}
+    try:
+        from grid_core.execution import execution_backend_schema
+
+        execution_backends = execution_backend_schema()
+    except Exception:
+        pass
     effective_sandbox = sandbox["mode"]
     if sandbox["mode"] == "auto":
         effective_sandbox = "docker" if docker else "blocked"
@@ -587,6 +594,7 @@ def security_status(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         "sandbox": sandbox,
         "docker_available": docker,
         "effective_sandbox": effective_sandbox,
+        "execution_backends": execution_backends,
         "trusted_local": (
             network["mode"] == "open" and sandbox["mode"] == "host"
         ),

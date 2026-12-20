@@ -491,7 +491,7 @@ class Tools:
     def _run_command(command: str) -> str:
         config = load_config()
         policy = sandbox_policy(config)
-        if policy.get("mode") in ("docker", "auto"):
+        if policy.get("mode") in ("docker", "auto", "serverless"):
             result = run_sandboxed(
                 command,
                 str(Tools.workspace),
@@ -2635,7 +2635,7 @@ Comment Data:
     def _run_code(code: str) -> str:
         config = load_config()
         policy = sandbox_policy(config)
-        if policy.get("mode") in ("docker", "auto"):
+        if policy.get("mode") in ("docker", "auto", "serverless"):
             result = run_sandboxed(
                 f"python -c {shlex.quote(code)}",
                 str(Tools.workspace),

@@ -25,12 +25,12 @@ from grid_core.sandbox import (
     sandbox_policy,
 )
 
-HELP_TEXT = """GRID named machines (SSH / Docker profiles)
+HELP_TEXT = """GRID named machines (SSH / Docker / serverless HTTP profiles)
 
 Usage:
   machines list                     List configured machines (security.machines)
   machines info <name>              Show one machine's settings/status
-  machines doctor [name]            Check ssh/docker availability and config
+  machines doctor [name]            Check ssh/docker/serverless availability and config
   machines run <name> | <command>   Run a command on a named machine (approval required)
   machines sandbox                  Show the default sandbox backend/machine
   machines help                     Show this help
@@ -52,6 +52,13 @@ Config example (config.json):
         "image": "python:3.12-slim",
         "network": "none",
         "workspace": "C:\\\\work"
+      },
+      "cloud-sandbox": {
+        "backend": "serverless",
+        "url": "https://sandbox.example/run",
+        "token": "...",
+        "workspace": "project",
+        "timeout_seconds": 120
       }
     },
     "sandbox": {"mode": "auto", "backend": "docker", "machine": ""}
@@ -61,6 +68,9 @@ Notes:
   - Only machines named in security.machines can be targeted; arbitrary hosts
     cannot be passed to this tool.
   - SSH uses BatchMode=yes, ConnectTimeout=10 and StrictHostKeyChecking=accept-new.
+  - Serverless endpoints require https (or http on loopback), a bearer token for
+    non-loopback hosts, and must be allowed by security.network; GRID never
+    provisions or auto-deploys the remote function.
   - Run commands through GRID's approval gate; outputs are returned locally.
 """
 
@@ -116,8 +126,12 @@ def machines_main(input_str: str = "") -> str:
         if entry["backend"] == "ssh":
             return run_machine_command(config, name, remote_command)
         machine_policy = dict(sandbox_policy(config))
-        machine_policy["mode"] = "docker"
-        machine_policy["backend"] = "docker"
+        machine_policy["mode"] = (
+            "serverless" if entry["backend"] == "serverless" else "docker"
+        )
+        machine_policy["backend"] = (
+            "serverless" if entry["backend"] == "serverless" else "docker"
+        )
         return run_sandboxed(
             remote_command,
             _workspace() or str(Path.cwd()),
