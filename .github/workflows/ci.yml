@@ -73,7 +73,17 @@ jobs:
         run: python -c "import grid_agent; print('tools', len(grid_agent.Tools.registry)); assert len(grid_agent.Tools.registry) >= 70"
 
       - name: Unit tests
-        run: python -m unittest discover -s tests -v
+        shell: pwsh
+        run: |
+          $lines = & python -m unittest discover -s tests -v 2>&1
+          $code = $LASTEXITCODE
+          $lines | Tee-Object -FilePath unittest.log
+          if ($code -ne 0) {
+            $tail = (($lines | Select-Object -Last 120) -join "`n")
+            $message = $tail.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')
+            Write-Output "::error title=Unit tests failed::$message"
+            exit 1
+          }
 
       - name: Prompt snapshot check
         run: python tools/check_prompt_snapshot.py
