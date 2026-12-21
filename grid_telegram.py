@@ -32,6 +32,8 @@ class TelegramBot:
         allowed_chat_ids: Optional[Iterable[str]] = None,
         api_base: str = "https://api.telegram.org",
         transport: Optional[Callable[[str, Dict[str, Any]], Dict[str, Any]]] = None,
+        offset: int = 0,
+        on_offset: Optional[Callable[[int], None]] = None,
     ):
         self.token = str(token or "").strip()
         if not self.token:
@@ -43,7 +45,8 @@ class TelegramBot:
         self.transport = transport or self._http_transport
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
-        self._offset = 0
+        self._offset = max(0, int(offset or 0))
+        self._on_offset = on_offset
 
     # -- transport -------------------------------------------------------
     def _http_transport(self, method: str, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -100,8 +103,14 @@ class TelegramBot:
             allowed_updates=["message"],
         )
         updates = data.get("result") or []
+        previous = self._offset
         for update in updates:
             self._offset = max(self._offset, int(update.get("update_id", 0)) + 1)
+        if self._offset != previous and callable(self._on_offset):
+            try:
+                self._on_offset(self._offset)
+            except Exception:
+                pass
         return updates
 
     def download_file(self, file_id: str, dest_dir: str | Path) -> Path:

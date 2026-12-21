@@ -37,9 +37,12 @@ from grid_core.channels import (
     channel_adapter_classes,
     channel_schema,
 )
+from grid_core.errors import note_swallowed
 
 MAX_MESSAGE = 3800
 MAX_VOICE_BYTES = 25 * 1024 * 1024
+MAX_PROCESSED_INBOUND = 2000
+PROCESSED_INBOUND_TTL = 7 * 24 * 3600
 
 DEFAULT_CHANNEL_NAMES = (
     "telegram",
@@ -53,6 +56,10 @@ DEFAULT_CHANNEL_NAMES = (
     "homeassistant",
     "imessage",
     "googlechat",
+    "feishu",
+    "line",
+    "sms",
+    "irc",
 )
 
 
@@ -114,6 +121,12 @@ def _http_request_json(
     for key, value in (headers or {}).items():
         if value:
             request_headers[str(key)] = str(value)
+    if data is not None and "application/x-www-form-urlencoded" in str(
+        request_headers.get("Content-Type") or ""
+    ).lower():
+        data = urllib.parse.urlencode(
+            payload or {}, doseq=True
+        ).encode("utf-8")
     request = urllib.request.Request(
         url,
         data=data,
@@ -390,8 +403,50 @@ class GatewayHub:
             ]
         ] = None,
         audio_dir: str = "",
+        state_file: Optional[str] = None,
     ):
         self.config = config if isinstance(config, dict) else {}
+        gateway_cfg = (
+            self.config.get("gateway")
+            if isinstance(self.config.get("gateway"), dict)
+            else {}
+        )
+        configured_state = str(gateway_cfg.get("state_file") or "").strip()
+        selected_state = str(state_file or configured_state or "").strip()
+        self._state_file: Optional[Path] = (
+            Path(selected_state).expanduser() if selected_state else None
+        )
+        self._state_lock = threading.RLock()
+        self._lock = threading.Lock()
+        self._state = self._load_state()
+        loaded_versions = self._state.get("conversation_versions")
+        self._conversation_versions: Dict[Tuple[str, str], int] = {}
+        if isinstance(loaded_versions, dict):
+            for channel_name, senders in loaded_versions.items():
+                if not isinstance(senders, dict):
+                    continue
+                for sender_id, version in senders.items():
+                    try:
+                        self._conversation_versions[
+                            (str(channel_name), str(sender_id))
+                        ] = int(version)
+                    except (TypeError, ValueError):
+                        continue
+        try:
+            self._telegram_offset = max(
+                0, int(self._state.get("telegram_offset") or 0)
+            )
+        except (TypeError, ValueError):
+            self._telegram_offset = 0
+        self._matrix_since = str(self._state.get("matrix_since") or "")
+        loaded_processed = self._state.get("processed_inbound")
+        self._processed_inbound: Dict[str, float] = {}
+        if isinstance(loaded_processed, dict):
+            for key, timestamp in loaded_processed.items():
+                try:
+                    self._processed_inbound[str(key)] = float(timestamp)
+                except (TypeError, ValueError):
+                    continue
         self.channels = parse_channels(self.config)
         self._adapters: Dict[str, ChannelAdapter] = {}
         self._build_adapters()
@@ -409,15 +464,246 @@ class GatewayHub:
             / "gateway"
             / "voice"
         )
-        self._conversation_versions: Dict[Tuple[str, str], int] = {}
-        self._lock = threading.Lock()
         self._telegram_bot: Optional[TelegramBot] = None
         self._telegram_thread: Optional[threading.Thread] = None
         self._matrix_thread: Optional[threading.Thread] = None
-        self._matrix_since: str = ""
         self._matrix_lock = threading.Lock()
         self._matrix_last_error = ""
+        self._started = False
         self._stop = threading.Event()
+
+    # -- durable state -----------------------------------------------------
+    def _load_state(self) -> Dict[str, Any]:
+        if self._state_file is None:
+            return {}
+        try:
+            raw = self._state_file.read_text(encoding="utf-8")
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def _state_snapshot_locked(self) -> Dict[str, Any]:
+        versions: Dict[str, Dict[str, int]] = {}
+        for (channel_name, sender_id), version in self._conversation_versions.items():
+            versions.setdefault(channel_name, {})[sender_id] = int(version)
+        return {
+            "version": 1,
+            "conversation_versions": versions,
+            "telegram_offset": int(self._telegram_offset),
+            "matrix_since": str(self._matrix_since or ""),
+            "processed_inbound": {
+                key: round(float(value), 3)
+                for key, value in self._processed_inbound.items()
+            },
+        }
+
+    def _save_state_locked(self) -> None:
+        if self._state_file is None:
+            return
+        try:
+            self._state_file.parent.mkdir(parents=True, exist_ok=True)
+            temp = self._state_file.with_suffix(self._state_file.suffix + ".tmp")
+            temp.write_text(
+                json.dumps(
+                    self._state_snapshot_locked(),
+                    indent=2,
+                    sort_keys=True,
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            temp.replace(self._state_file)
+            self._state = self._state_snapshot_locked()
+        except OSError as exc:
+            note_swallowed(exc)
+
+    def _set_telegram_offset(self, offset: int) -> None:
+        value = max(0, int(offset or 0))
+        with self._state_lock:
+            if value > self._telegram_offset:
+                self._telegram_offset = value
+                self._save_state_locked()
+
+    def _set_matrix_since(self, next_batch: str) -> None:
+        clean = str(next_batch or "").strip()
+        if not clean:
+            return
+        with self._state_lock:
+            if clean != self._matrix_since:
+                self._matrix_since = clean
+                self._save_state_locked()
+
+    def _prune_processed_locked(self, now: float) -> None:
+        cutoff = now - PROCESSED_INBOUND_TTL
+        stale = [
+            key for key, timestamp in self._processed_inbound.items()
+            if timestamp < cutoff
+        ]
+        for key in stale:
+            self._processed_inbound.pop(key, None)
+        if len(self._processed_inbound) > MAX_PROCESSED_INBOUND:
+            ordered = sorted(
+                self._processed_inbound.items(), key=lambda item: item[1]
+            )
+            drop_count = len(self._processed_inbound) - MAX_PROCESSED_INBOUND
+            for key, _timestamp in ordered[:drop_count]:
+                self._processed_inbound.pop(key, None)
+
+    def inbound_message_id(self, channel: str, payload: Dict[str, Any]) -> str:
+        """Extract a provider message id for durable inbound deduplication."""
+        name = str(channel or "").strip().lower()
+        data = payload if isinstance(payload, dict) else {}
+
+        def text(value: Any) -> str:
+            return str(value or "").strip()
+
+        if name == "slack":
+            event = data.get("event") if isinstance(data.get("event"), dict) else {}
+            return text(
+                event.get("client_msg_id")
+                or event.get("ts")
+                or data.get("event_id")
+            )
+        if name == "discord":
+            message = data.get("message") if isinstance(data.get("message"), dict) else {}
+            return text(
+                data.get("id")
+                or data.get("message_id")
+                or message.get("id")
+            )
+        if name == "whatsapp":
+            entries = data.get("entry")
+            if isinstance(entries, list) and entries and isinstance(entries[0], dict):
+                changes = entries[0].get("changes")
+                if isinstance(changes, list) and changes and isinstance(changes[0], dict):
+                    value = changes[0].get("value")
+                    if isinstance(value, dict):
+                        messages = value.get("messages")
+                        if (
+                            isinstance(messages, list)
+                            and messages
+                            and isinstance(messages[0], dict)
+                        ):
+                            return text(messages[0].get("id"))
+            return text(data.get("message_id") or data.get("id"))
+        if name == "signal":
+            envelope = data.get("envelope") if isinstance(data.get("envelope"), dict) else {}
+            timestamp = text(envelope.get("timestamp"))
+            source = text(envelope.get("source") or envelope.get("sourceNumber"))
+            if timestamp:
+                return f"{source}:{timestamp}"
+            return text(data.get("message_id") or data.get("id"))
+        if name == "teams":
+            return text(data.get("id") or data.get("activity_id") or data.get("message_id"))
+        if name == "matrix":
+            content = data.get("content") if isinstance(data.get("content"), dict) else {}
+            return text(
+                data.get("event_id")
+                or data.get("eventId")
+                or data.get("id")
+                or content.get("event_id")
+            )
+        if name == "feishu":
+            header = data.get("header") if isinstance(data.get("header"), dict) else {}
+            event = data.get("event") if isinstance(data.get("event"), dict) else {}
+            message = event.get("message") if isinstance(event.get("message"), dict) else {}
+            return text(
+                header.get("event_id")
+                or message.get("message_id")
+                or data.get("event_id")
+                or data.get("message_id")
+            )
+        if name == "line":
+            events = data.get("events")
+            if isinstance(events, list):
+                for event in events:
+                    if not isinstance(event, dict):
+                        continue
+                    message = event.get("message") if isinstance(event.get("message"), dict) else {}
+                    event_id = text(
+                        event.get("webhookEventId")
+                        or message.get("id")
+                        or event.get("eventId")
+                    )
+                    if event_id:
+                        return event_id
+                return ""
+            message = data.get("message") if isinstance(data.get("message"), dict) else {}
+            return text(
+                data.get("webhookEventId")
+                or message.get("id")
+                or data.get("eventId")
+                or data.get("message_id")
+            )
+        if name == "sms":
+            return text(
+                data.get("MessageSid")
+                or data.get("SmsMessageSid")
+                or data.get("message_id")
+                or data.get("sid")
+            )
+        if name == "irc":
+            return text(
+                data.get("msgid")
+                or data.get("message_id")
+                or data.get("id")
+            )
+        if name == "googlechat":
+            message = data.get("message") if isinstance(data.get("message"), dict) else {}
+            return text(
+                message.get("name")
+                or message.get("messageId")
+                or data.get("eventId")
+                or data.get("event_id")
+            )
+        if name == "homeassistant":
+            context = data.get("context") if isinstance(data.get("context"), dict) else {}
+            return text(
+                context.get("id")
+                or data.get("event_id")
+                or data.get("message_id")
+            )
+        if name == "imessage":
+            nested = data.get("data") if isinstance(data.get("data"), dict) else {}
+            return text(
+                nested.get("guid")
+                or data.get("guid")
+                or data.get("message_id")
+            )
+        nested = data.get("data") if isinstance(data.get("data"), dict) else {}
+        return text(
+            data.get("message_id")
+            or data.get("messageId")
+            or data.get("event_id")
+            or data.get("eventId")
+            or data.get("id")
+            or nested.get("guid")
+        )
+
+    def claim_inbound(self, channel: str, message_id: str) -> bool:
+        """Return True when this channel/message id was already processed."""
+        clean = str(message_id or "").strip()
+        if not clean:
+            return False
+        key = f"{str(channel or '').strip().lower()}:{clean}"
+        now = time.time()
+        with self._state_lock:
+            self._prune_processed_locked(now)
+            if key in self._processed_inbound:
+                return True
+            self._processed_inbound[key] = now
+            self._save_state_locked()
+        return False
+
+    def _processed_count(self) -> int:
+        with self._state_lock:
+            self._prune_processed_locked(time.time())
+            return len(self._processed_inbound)
+
+    def _dedupe_inbound(self, channel: str, payload: Dict[str, Any]) -> bool:
+        message_id = self.inbound_message_id(channel, payload)
+        return bool(message_id and self.claim_inbound(channel, message_id))
 
     def _build_adapters(self) -> None:
         self._adapters = {}
@@ -435,17 +721,16 @@ class GatewayHub:
     def reload(self, config: Dict[str, Any]) -> None:
         """Apply updated channel config; restarts polling loops if running."""
         was_running = bool(
-            self._telegram_thread is not None and self._telegram_thread.is_alive()
+            self._started
+            or (self._telegram_thread is not None and self._telegram_thread.is_alive())
+            or (self._matrix_thread is not None and self._matrix_thread.is_alive())
         )
-        matrix_running = bool(
-            self._matrix_thread is not None and self._matrix_thread.is_alive()
-        )
-        if was_running or matrix_running:
+        if was_running:
             self.stop()
         self.config = config if isinstance(config, dict) else {}
         self.channels = parse_channels(self.config)
         self._build_adapters()
-        if was_running or matrix_running:
+        if was_running:
             self.start()
 
     # -- status / lifecycle ------------------------------------------------
@@ -686,15 +971,22 @@ class GatewayHub:
                 name for name, info in result.items() if info["can_receive"]
             ],
             "channel_schema": self.adapter_schema(),
+            "durability": {
+                "persistent": self._state_file is not None,
+                "processed_inbound": self._processed_count(),
+                "matrix_resume_token": bool(self._matrix_since),
+                "telegram_offset": int(self._telegram_offset),
+            },
         }
 
     def start(self) -> None:
         self._stop.clear()
+        self._started = True
         for adapter in self._adapters.values():
             try:
                 adapter.start()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         self._start_telegram()
         self._start_matrix()
 
@@ -712,6 +1004,8 @@ class GatewayHub:
                 telegram.get("allowed_chat_ids"),
                 api_base=str(telegram.get("api_base") or "https://api.telegram.org"),
                 transport=self._telegram_transport,
+                offset=self._telegram_offset,
+                on_offset=self._set_telegram_offset,
             )
         except TelegramError:
             return
@@ -749,12 +1043,13 @@ class GatewayHub:
         self._matrix_thread.start()
 
     def stop(self) -> None:
+        self._started = False
         self._stop.set()
         for adapter in self._adapters.values():
             try:
                 adapter.stop()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc)
         bot = self._telegram_bot
         if bot is not None:
             try:
@@ -903,7 +1198,7 @@ class GatewayHub:
             raise GatewayError("matrix is not configured")
         homeserver = str(cfg["homeserver"]).rstrip("/")
         params: Dict[str, str] = {"timeout": str(max(0, int(timeout)) * 1000)}
-        with self._matrix_lock:
+        with self._state_lock:
             since = self._matrix_since
         if since:
             params["since"] = since
@@ -916,8 +1211,7 @@ class GatewayHub:
             return 0
         next_batch = str(data.get("next_batch") or "").strip()
         if next_batch:
-            with self._matrix_lock:
-                self._matrix_since = next_batch
+            self._set_matrix_since(next_batch)
         allowed_rooms = cfg.get("allowed_room_ids") or []
         allowed_users = cfg.get("allowed_user_ids") or []
         bot_user = str(cfg.get("user_id") or "")
@@ -943,6 +1237,9 @@ class GatewayHub:
                 msgtype = str(content.get("msgtype") or "")
                 text = str(content.get("body") or "").strip()
                 if not text:
+                    continue
+                event_id = self.inbound_message_id("matrix", event)
+                if event_id and self.claim_inbound("matrix", event_id):
                     continue
                 if msgtype == "m.audio":
                     path = content.get("url") or content.get("file_path") or ""
@@ -986,6 +1283,8 @@ class GatewayHub:
             telegram.get("allowed_chat_ids"),
             api_base=str(telegram.get("api_base") or "https://api.telegram.org"),
             transport=self._telegram_transport,
+            offset=self._telegram_offset,
+            on_offset=self._set_telegram_offset,
         )
         self._telegram_bot = bot
         return bot.poll_once(
@@ -1207,7 +1506,7 @@ class GatewayHub:
     # -- inbound handling --------------------------------------------------
     def _conversation_key(self, channel: str, sender: str) -> str:
         key = (channel, sender)
-        with self._lock:
+        with self._state_lock:
             version = self._conversation_versions.get(key, 0)
         return f"gw-{channel}-{sender}-{version}"
 
@@ -1239,10 +1538,11 @@ class GatewayHub:
             return "GRID host is online."
         if lowered == "/new":
             key = (channel, sender)
-            with self._lock:
+            with self._state_lock:
                 self._conversation_versions[key] = (
                     self._conversation_versions.get(key, 0) + 1
                 )
+                self._save_state_locked()
             return "Started a new conversation."
         if command.lower() == "/schedule":
             if callable(self._schedule_command):
@@ -1535,6 +1835,8 @@ class GatewayHub:
                     return 415, {"ok": False, "error": str(exc)}
             if not text:
                 return 200, {"ok": True, "ignored": True}
+            if self._dedupe_inbound(name, payload):
+                return 200, {"ok": True, "duplicate": True, "ignored": True}
             reply = self.handle_text(name, sender or channel_id, text)
             delivered = False
             if reply and cfg.get("webhook_url"):
@@ -1586,6 +1888,8 @@ class GatewayHub:
                     return 415, {"ok": False, "error": str(exc)}
             if not text:
                 return 400, {"ok": False, "error": "text is required"}
+            if self._dedupe_inbound(name, payload):
+                return 200, {"ok": True, "duplicate": True, "ignored": True}
             reply = self.handle_text(name, sender or channel_id, text)
             delivered = False
             if reply and cfg.get("webhook_url"):
@@ -1648,6 +1952,8 @@ class GatewayHub:
                 return 415, {"ok": False, "error": str(exc)}
             if not text:
                 return 400, {"ok": False, "error": "text is required"}
+            if self._dedupe_inbound(name, payload):
+                return 200, {"ok": True, "duplicate": True, "ignored": True}
             reply = self.handle_text(name, sender, text)
             delivered, delivery_error = self._deliver_inbound_reply(
                 name, cfg, reply, sender
@@ -1696,6 +2002,8 @@ class GatewayHub:
                 return 415, {"ok": False, "error": str(exc)}
             if not text:
                 return 400, {"ok": False, "error": "text is required"}
+            if self._dedupe_inbound(name, payload):
+                return 200, {"ok": True, "duplicate": True, "ignored": True}
             reply = self.handle_text(name, sender, text)
             delivered, delivery_error = self._deliver_inbound_reply(
                 name, cfg, reply, sender
@@ -1748,6 +2056,8 @@ class GatewayHub:
                 return 415, {"ok": False, "error": str(exc)}
             if not text:
                 return 400, {"ok": False, "error": "text is required"}
+            if self._dedupe_inbound(name, payload):
+                return 200, {"ok": True, "duplicate": True, "ignored": True}
             reply = self.handle_text(name, sender or conversation_id, text)
             delivered, delivery_error = self._deliver_inbound_reply(
                 name, cfg, reply, conversation_id
@@ -1780,6 +2090,8 @@ class GatewayHub:
                 return 415, {"ok": False, "error": str(exc)}
             if not text:
                 return 400, {"ok": False, "error": "text is required"}
+            if self._dedupe_inbound(name, payload):
+                return 200, {"ok": True, "duplicate": True, "ignored": True}
             reply = self.handle_text(name, sender or room_id, text)
             delivered, delivery_error = self._deliver_inbound_reply(
                 name, cfg, reply, room_id
@@ -1808,6 +2120,8 @@ class GatewayHub:
             return 415, {"ok": False, "error": str(exc)}
         if not text:
             return 400, {"ok": False, "error": "text is required"}
+        if self._dedupe_inbound(name, payload):
+            return 200, {"ok": True, "duplicate": True, "ignored": True}
         reply = self.handle_text(name, sender, text)
         result = {"ok": True, "reply": reply}
         if voice:

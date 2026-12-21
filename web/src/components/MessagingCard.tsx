@@ -37,7 +37,11 @@ type ChannelName =
   | "matrix"
   | "homeassistant"
   | "imessage"
-  | "googlechat";
+  | "googlechat"
+  | "feishu"
+  | "line"
+  | "sms"
+  | "irc";
 
 interface ChannelField {
   key: string;
@@ -60,6 +64,10 @@ const CHANNEL_LABELS: Record<ChannelName, string> = {
   homeassistant: "Home Assistant",
   imessage: "iMessage",
   googlechat: "Google Chat",
+  feishu: "Feishu / Lark",
+  line: "LINE",
+  sms: "SMS",
+  irc: "IRC",
 };
 
 const CHANNEL_FIELDS: Record<ChannelName, ChannelField[]> = {
@@ -547,6 +555,217 @@ const CHANNEL_FIELDS: Record<ChannelName, ChannelField[]> = {
       placeholder: "",
     },
   ],
+  feishu: [
+    {
+      key: "webhook_url",
+      label: "Custom bot webhook URL",
+      secret: true,
+      placeholder: "https://open.feishu.cn/open-apis/bot/v2/hook/...",
+    },
+    {
+      key: "app_id",
+      label: "App ID",
+      placeholder: "cli_... (optional app API mode)",
+    },
+    {
+      key: "app_secret",
+      label: "App secret",
+      secret: true,
+      placeholder: "Feishu/Lark app secret",
+    },
+    {
+      key: "verification_token",
+      label: "Event verification token",
+      secret: true,
+      placeholder: "Feishu event subscription token",
+    },
+    {
+      key: "allowed_user_ids",
+      label: "Allowed sender open/user IDs",
+      list: true,
+      placeholder: "ou_xxx, alice@example.com",
+    },
+    {
+      key: "allowed_chat_ids",
+      label: "Allowed chat IDs",
+      list: true,
+      placeholder: "oc_xxx",
+    },
+    {
+      key: "default_chat_id",
+      label: "Default chat ID",
+      placeholder: "oc_xxx",
+    },
+    {
+      key: "inbound_secret",
+      label: "Inbound shared secret",
+      secret: true,
+      placeholder: "Sent as X-Grid-Gateway-Secret header",
+    },
+    {
+      key: "signing_secret",
+      label: "Feishu/Lark signing secret",
+      secret: true,
+      placeholder: "Verifies X-Lark-Signature callbacks",
+    },
+    {
+      key: "require_signature",
+      label: "Require signed callbacks",
+      boolean: true,
+      placeholder: "",
+    },
+  ],
+  line: [
+    {
+      key: "channel_access_token",
+      label: "Channel access token",
+      secret: true,
+      placeholder: "LINE Messaging API token",
+    },
+    {
+      key: "channel_secret",
+      label: "Channel secret",
+      secret: true,
+      placeholder: "Signs X-Line-Signature callbacks",
+    },
+    {
+      key: "allowed_user_ids",
+      label: "Allowed LINE user IDs",
+      list: true,
+      placeholder: "Uxxxxxxxxxxxxxxxx",
+    },
+    {
+      key: "default_recipient",
+      label: "Default recipient user/group ID",
+      placeholder: "Uxxxxxxxxxxxxxxxx",
+    },
+    {
+      key: "inbound_secret",
+      label: "Inbound shared secret",
+      secret: true,
+      placeholder: "Sent as X-Grid-Gateway-Secret header",
+    },
+    {
+      key: "signing_secret",
+      label: "Callback signing secret (HMAC)",
+      secret: true,
+      placeholder: "Checks timestamp + X-Grid-Gateway-Signature",
+    },
+    {
+      key: "require_signature",
+      label: "Require signed callbacks",
+      boolean: true,
+      placeholder: "",
+    },
+  ],
+  sms: [
+    {
+      key: "account_sid",
+      label: "Twilio account SID",
+      placeholder: "AC...",
+    },
+    {
+      key: "auth_token",
+      label: "Twilio auth token",
+      secret: true,
+      placeholder: "Twilio auth token",
+    },
+    {
+      key: "from_number",
+      label: "From number",
+      placeholder: "+15550000000",
+    },
+    {
+      key: "messaging_service_sid",
+      label: "Messaging service SID",
+      placeholder: "MG... (optional)",
+    },
+    {
+      key: "public_url",
+      label: "Public webhook URL",
+      placeholder: "https://grid.example/api/v1/gateway/inbound/sms",
+    },
+    {
+      key: "allowed_user_ids",
+      label: "Allowed sender numbers",
+      list: true,
+      placeholder: "+15551112222",
+    },
+    {
+      key: "default_recipient",
+      label: "Default recipient number",
+      placeholder: "+15551112222",
+    },
+    {
+      key: "inbound_secret",
+      label: "Inbound shared secret",
+      secret: true,
+      placeholder: "Sent as X-Grid-Gateway-Secret header",
+    },
+    {
+      key: "signing_secret",
+      label: "Callback signing secret (HMAC)",
+      secret: true,
+      placeholder: "Checks timestamp + X-Grid-Gateway-Signature",
+    },
+    {
+      key: "require_signature",
+      label: "Require signed callbacks",
+      boolean: true,
+      placeholder: "",
+    },
+  ],
+  irc: [
+    {
+      key: "host",
+      label: "IRC server",
+      placeholder: "irc.libera.chat",
+    },
+    {
+      key: "port",
+      label: "Port",
+      placeholder: "6697",
+    },
+    {
+      key: "tls",
+      label: "Use TLS",
+      boolean: true,
+      placeholder: "",
+    },
+    {
+      key: "nick",
+      label: "Nickname",
+      placeholder: "grid",
+    },
+    {
+      key: "username",
+      label: "Username",
+      placeholder: "grid",
+    },
+    {
+      key: "password",
+      label: "Server password",
+      secret: true,
+      placeholder: "Optional PASS",
+    },
+    {
+      key: "channels",
+      label: "Channels to join",
+      list: true,
+      placeholder: "#grid, #ops",
+    },
+    {
+      key: "allowed_user_ids",
+      label: "Allowed nicknames",
+      list: true,
+      placeholder: "alice, bob",
+    },
+    {
+      key: "default_channel",
+      label: "Default channel",
+      placeholder: "#grid",
+    },
+  ],
 };
 
 function formatNext(job: ScheduledJob): string {
@@ -807,7 +1026,8 @@ export function MessagingCard({ onAuthLost }: { onAuthLost: () => void }) {
         </header>
         <p className="settings-help">
           Connect Telegram, Slack, Discord, WhatsApp, Signal, Microsoft Teams,
-          Matrix, Home Assistant, iMessage, Google Chat or a generic webhook.
+          Matrix, Home Assistant, iMessage, Google Chat, Feishu/Lark, LINE, SMS
+          or IRC (plus a generic webhook).
           Secrets are write-only from this screen and never shown back. Inbound
           callbacks post to{" "}
           <code>/api/v1/gateway/inbound/&lt;channel&gt;</code>. Configure the

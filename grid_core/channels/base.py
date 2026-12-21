@@ -301,3 +301,12 @@ class ChannelAdapter:
             if isinstance(value, str) and value.strip():
                 return value.strip()
         return ""
+
+    def is_duplicate_inbound(self, payload: Dict[str, Any]) -> bool:
+        """Return True when this provider message id was already processed."""
+        message_id = self.hub.inbound_message_id(self.name, payload)
+        return bool(message_id and self.hub.claim_inbound(self.name, message_id))
+
+    @staticmethod
+    def duplicate_response() -> Tuple[int, Dict[str, Any]]:
+        return 200, {"ok": True, "duplicate": True, "ignored": True}

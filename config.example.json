@@ -316,6 +316,7 @@
     "announce_jobs": true
   },
   "gateway": {
+    "state_file": "refs/gateway/state.json",
     "channels": {
       "telegram": {
         "enabled": false,
@@ -433,6 +434,57 @@
         "inbound_secret": "",
         "signing_secret": "",
         "require_signature": true
+      },
+      "feishu": {
+        "enabled": false,
+        "webhook_url": "",
+        "app_id": "",
+        "app_secret": "",
+        "api_base": "https://open.feishu.cn",
+        "verification_token": "",
+        "allowed_user_ids": [],
+        "allowed_chat_ids": [],
+        "default_chat_id": "",
+        "inbound_secret": "",
+        "signing_secret": "",
+        "require_signature": true
+      },
+      "line": {
+        "enabled": false,
+        "channel_access_token": "",
+        "channel_secret": "",
+        "api_base": "https://api.line.me",
+        "allowed_user_ids": [],
+        "default_recipient": "",
+        "inbound_secret": "",
+        "signing_secret": "",
+        "require_signature": true
+      },
+      "sms": {
+        "enabled": false,
+        "account_sid": "",
+        "auth_token": "",
+        "from_number": "",
+        "messaging_service_sid": "",
+        "api_base": "https://api.twilio.com",
+        "public_url": "",
+        "allowed_user_ids": [],
+        "default_recipient": "",
+        "inbound_secret": "",
+        "signing_secret": "",
+        "require_signature": true
+      },
+      "irc": {
+        "enabled": false,
+        "host": "irc.libera.chat",
+        "port": 6697,
+        "tls": true,
+        "nick": "grid",
+        "username": "grid",
+        "password": "",
+        "channels": [],
+        "allowed_user_ids": [],
+        "default_channel": ""
       }
     }
   },

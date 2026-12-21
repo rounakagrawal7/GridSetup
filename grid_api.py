@@ -471,12 +471,22 @@ class GridAPIServer(
             retry_delay=max(1.0, min(3600.0, retry_delay)),
             max_retries=max(0, min(3, max_retries)),
         )
+        gateway_cfg = (
+            self.config.get("gateway")
+            if isinstance(self.config, dict) and isinstance(self.config.get("gateway"), dict)
+            else {}
+        )
+        gateway_state_file = _path(
+            gateway_cfg.get("state_file"),
+            self.refs_dir / "gateway" / "state.json",
+        )
         self.gateway = GatewayHub(
             self.config,
             handler=self._gateway_reply,
             status_provider=self._gateway_status_text,
             schedule_command=self._gateway_schedule_command,
             audio_dir=str(self.refs_dir / "gateway" / "voice"),
+            state_file=str(gateway_state_file),
         )
         self.shutdown_event = threading.Event()
 
@@ -2558,8 +2568,24 @@ class GridAPIServer(
                 try:
                     raw = self.rfile.read(length) or b"{}"
                     self._last_raw_body = raw
-                    payload = json.loads(raw)
-                except (ValueError, json.JSONDecodeError):
+                    try:
+                        payload = json.loads(raw)
+                    except (ValueError, json.JSONDecodeError):
+                        content_type = str(
+                            self.headers.get("Content-Type") or ""
+                        ).lower()
+                        if "application/x-www-form-urlencoded" in content_type:
+                            form = parse_qs(
+                                raw.decode("utf-8", "replace"),
+                                keep_blank_values=True,
+                            )
+                            payload = {
+                                key: (values[-1] if values else "")
+                                for key, values in form.items()
+                            }
+                        else:
+                            return {}
+                except ValueError:
                     return {}
                 return payload if isinstance(payload, dict) else {}
 

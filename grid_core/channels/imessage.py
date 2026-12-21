@@ -240,6 +240,8 @@ class IMessageAdapter(ChannelAdapter):
         )
         if not text:
             return 400, {"ok": False, "error": "text is required"}
+        if self.is_duplicate_inbound(payload):
+            return self.duplicate_response()
         reply = self.hub.handle_text(self.name, sender or chat_guid, text)
         delivered = False
         delivery_error = ""

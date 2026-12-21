@@ -253,6 +253,8 @@ class GoogleChatAdapter(ChannelAdapter):
                 "ok": False,
                 "error": "space is not in googlechat allowed_space_ids",
             }
+        if self.is_duplicate_inbound(payload):
+            return self.duplicate_response()
         reply = self.hub.handle_text(self.name, sender or space_id, text)
         delivered = False
         delivery_error = ""

@@ -50,6 +50,35 @@ WEEKDAYS = {
 MAX_PROMPT_CHARS = 4000
 MAX_RESULT_CHARS = 1200
 MAX_JOBS = 500
+BUILTIN_CHANNELS = {
+    "telegram",
+    "slack",
+    "discord",
+    "webhook",
+    "whatsapp",
+    "signal",
+    "teams",
+    "matrix",
+    "homeassistant",
+    "imessage",
+    "googlechat",
+    "feishu",
+    "line",
+    "sms",
+    "irc",
+    "local",
+}
+
+
+def _schedule_channel_names() -> set:
+    names = set(BUILTIN_CHANNELS)
+    try:
+        from grid_core.channels import channel_adapter_names
+
+        names.update(channel_adapter_names())
+    except Exception:
+        pass
+    return names
 
 
 class ScheduleError(ValueError):
@@ -755,16 +784,9 @@ def schedule_slash_command(
             if " | " in prompt:
                 maybe_prompt, maybe_target = prompt.rsplit(" | ", 1)
                 target_bits = maybe_target.strip().split(None, 1)
-                if target_bits and target_bits[0].lower() in (
-                    "telegram",
-                    "slack",
-                    "discord",
-                    "webhook",
-                    "whatsapp",
-                    "signal",
-                    "teams",
-                    "matrix",
-                    "local",
+                if (
+                    target_bits
+                    and target_bits[0].lower() in _schedule_channel_names()
                 ):
                     prompt = maybe_prompt.strip()
                     target_channel = target_bits[0].lower()

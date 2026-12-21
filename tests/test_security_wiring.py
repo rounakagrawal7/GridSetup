@@ -963,7 +963,9 @@ class GatewaySignatureTests(unittest.TestCase):
         data = json.loads(path.read_text(encoding="utf-8"))
         channels = parse_channels(data)
         for name, cfg in channels.items():
-            if name == "telegram":
+            if name in ("telegram", "irc"):
+                # Telegram polls the Bot API and IRC uses a live socket; neither
+                # accepts inbound HTTP callbacks with signing secrets.
                 continue
             self.assertTrue(cfg.get("require_signature"), name)
 

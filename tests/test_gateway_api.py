@@ -348,6 +348,82 @@ class GatewayAPITests(unittest.TestCase):
             sent[-1][1], {"text": "echo: hello chat"}
         )
 
+    def test_new_channels_form_encoded_sms_inbound_and_durable_state(self):
+        status = requests.get(
+            f"{self.base}/gateway", headers=self.headers, timeout=5
+        ).json()
+        for name in ("feishu", "line", "sms", "irc"):
+            self.assertIn(name, status["channel_schema"])
+            self.assertIn(name, status["channels"])
+        self.assertTrue(status["durability"]["persistent"])
+
+        saved = requests.post(
+            f"{self.base}/gateway/channel",
+            json={
+                "channel": "sms",
+                "enabled": True,
+                "account_sid": "AC-test",
+                "auth_token": "twilio-secret",
+                "from_number": "+15550000000",
+                "default_recipient": "+15551112222",
+                "allowed_user_ids": ["+15551112222"],
+                "inbound_secret": "sms-inbound-secret",
+                "require_signature": False,
+            },
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(saved.status_code, 200, saved.text)
+        payload = saved.json()
+        self.assertTrue(payload["channels"]["sms"]["can_send"])
+        self.assertTrue(payload["channels"]["sms"]["can_receive"])
+        for secret in ("AC-test", "twilio-secret", "sms-inbound-secret"):
+            self.assertNotIn(secret, saved.text)
+        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            config["gateway"]["channels"]["sms"]["from_number"], "+15550000000"
+        )
+
+        calls = []
+
+        def fake_request(method, url, headers, payload, timeout):
+            calls.append((method, url, headers, payload))
+            return {"ok": True}
+
+        self.server.gateway._request = fake_request
+        form = {
+            "From": "+15551112222",
+            "Body": "hello from form sms",
+            "MessageSid": "SM-form-1",
+        }
+        inbound = requests.post(
+            f"{self.base}/gateway/inbound/sms",
+            data=form,
+            headers={"X-Grid-Gateway-Secret": "sms-inbound-secret"},
+            timeout=5,
+        )
+        self.assertEqual(inbound.status_code, 200, inbound.text)
+        body = inbound.json()
+        self.assertEqual(body["reply"], "echo: hello from form sms")
+        self.assertTrue(body["delivered"])
+        self.assertIn("/2010-04-01/Accounts/AC-test/Messages.json", calls[-1][1])
+        self.assertEqual(calls[-1][3]["Body"], "echo: hello from form sms")
+
+        duplicate = requests.post(
+            f"{self.base}/gateway/inbound/sms",
+            data=form,
+            headers={"X-Grid-Gateway-Secret": "sms-inbound-secret"},
+            timeout=5,
+        )
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertTrue(duplicate.json().get("duplicate"))
+        self.assertEqual(len(calls), 1)
+
+        state_file = self.root / "rea" / "gateway" / "state.json"
+        self.assertTrue(state_file.is_file())
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        self.assertIn("sms:SM-form-1", state["processed_inbound"])
+
     def test_gateway_send_and_validation(self):
         sent = []
 

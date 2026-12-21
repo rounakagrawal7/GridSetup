@@ -23,9 +23,13 @@ from grid_core.channels.registry import (
 )
 
 # Importing the built-in adapter modules registers the new channels.
+from grid_core.channels import feishu as _feishu  # noqa: F401,E402
 from grid_core.channels import google_chat as _google_chat  # noqa: F401,E402
 from grid_core.channels import home_assistant as _home_assistant  # noqa: F401,E402
 from grid_core.channels import imessage as _imessage  # noqa: F401,E402
+from grid_core.channels import irc as _irc  # noqa: F401,E402
+from grid_core.channels import line as _line  # noqa: F401,E402
+from grid_core.channels import sms as _sms  # noqa: F401,E402
 
 __all__ = [
     "ChannelAdapter",

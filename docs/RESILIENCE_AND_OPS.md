@@ -5,14 +5,25 @@ is local-first and guarded by GRID's existing permission/approval system.
 
 ## 1. Channels + voice notes
 
-`gateway.channels` now supports **eleven channels**: Telegram, Slack, Discord,
+`gateway.channels` now supports **fifteen channels**: Telegram, Slack, Discord,
 generic Webhook, **WhatsApp Cloud API**, **Signal (signal-cli REST)**, **Microsoft
 Teams (workflow webhook)**, **Matrix**, **Home Assistant**, **iMessage
-(BlueBubbles-compatible bridge)** and **Google Chat**. Configure them in
-Settings → Messaging (Web/Desktop) or in `config.json`; secrets are write-only
-in the UI and never shown in status output. New channels ship disabled in
-`config.example.json` and require explicit local/remote bridge endpoints — GRID
-never bundles, installs or auto-starts a bridge.
+(BlueBubbles-compatible bridge)**, **Google Chat**, **Feishu/Lark**, **LINE**,
+**SMS (Twilio-compatible)** and **IRC**. Configure them in Settings → Messaging
+(Web/Desktop) or in `config.json`; secrets are write-only in the UI and never
+shown in status output. New channels ship disabled in `config.example.json` and
+require explicit local/remote bridge endpoints — GRID never bundles, installs or
+auto-starts a bridge.
+
+**Gateway durability:** `GatewayHub` persists conversation versions, the
+Telegram `getUpdates` offset, the Matrix `/sync` resume token and a bounded
+inbound message-id dedupe ledger (7-day TTL, max 2000 entries) to
+`gateway.state_file` (config default `refs/gateway/state.json`; API default
+`refs/rea/gateway/state.json`). State writes are atomic; duplicate webhook or
+polling deliveries return `{ok: true, duplicate: true, ignored: true}` without
+re-running the handler, and restarts resume polling where they left off.
+`GET /api/v1/gateway` includes a `durability` summary (persistence on/off,
+processed count, resume token present, Telegram offset).
 
 **Channel adapter SDK:** `grid_core/channels/` defines `ChannelAdapter`,
 `ChannelField` and a registry (`register_channel`, `get_channel_adapter`,
@@ -33,19 +44,26 @@ Settings card keeps explicit field lists matching the bundled adapters.
 | Home Assistant | REST `POST {base_url}/api/services/{domain}/{service}` (`access_token`, `notify_service`, optional `default_title`; JSON `message`/`title`) | webhook `POST /api/v1/gateway/inbound/homeassistant` with timestamped HMAC (`signing_secret`) or legacy `X-Grid-Gateway-Secret` when `require_signature: false`; sender/entity must match `allowed_user_ids` / `allowed_entity_ids` |
 | iMessage | BlueBubbles-compatible bridge `POST {api_url}/api/v1/message/text?password=…` (`chatGuid` from `default_recipient`/handle; recipient must be allowed) | webhook `POST /api/v1/gateway/inbound/imessage` with timestamped HMAC or legacy secret; ignores `isFromMe`; requires `allowed_user_ids` (handle or chat GUID) |
 | Google Chat | space incoming webhook `POST webhook_url` with JSON `{text}` | webhook `POST /api/v1/gateway/inbound/googlechat`; when configured, `signing_secret` + timestamped HMAC take precedence, otherwise `verification_token` (Bearer header or payload `token`) is accepted only with `require_signature: false`; requires `allowed_user_ids` and/or `allowed_space_ids` |
+| Feishu / Lark | custom-bot webhook `POST webhook_url` with `{msg_type: "text", content: {text}}`, or app API (`app_id`/`app_secret` → tenant token → `POST /open-apis/im/v1/messages`) | webhook `POST /api/v1/gateway/inbound/feishu` with `X-Lark-Signature` (`sha256(timestamp + nonce + signing_secret + raw_body)`) or legacy secret; requires `allowed_user_ids` and/or `allowed_chat_ids` |
+| LINE | Messaging API `POST {api_base}/v2/bot/message/push` (`channel_access_token`) | webhook `POST /api/v1/gateway/inbound/line` with `X-Line-Signature` (base64 HMAC-SHA256 of raw body using `channel_secret`) or legacy secret; requires `allowed_user_ids` |
+| SMS | Twilio-compatible `POST {api_base}/2010-04-01/Accounts/{account_sid}/Messages.json` (Basic auth, form-encoded `To`/`From`/`Body`; `messaging_service_sid` supported) | webhook `POST /api/v1/gateway/inbound/sms` accepts JSON or form-encoded callbacks; verifies `X-Twilio-Signature` when `public_url` is configured, otherwise generic HMAC/legacy secret; requires `allowed_user_ids` |
+| IRC | live TCP/TLS connection: `NICK`/`USER`/`JOIN` then `PRIVMSG` chunks per target | live socket listener; replies only to `allowed_user_ids` nicks in configured `channels` (DMs allowed for allowlisted nicks), dedupes IRCv3 `msgid` tags; `tls` defaults true |
 
 Inbound allowlists are fail-closed for all callback channels: WhatsApp/Signal/
-iMessage require `allowed_user_ids`; Teams requires `allowed_user_ids` and/or
-`allowed_conversation_ids`; Matrix requires `allowed_room_ids` and/or
+LINE/SMS/iMessage require `allowed_user_ids`; Teams requires `allowed_user_ids`
+and/or `allowed_conversation_ids`; Matrix requires `allowed_room_ids` and/or
 `allowed_user_ids`; Home Assistant requires `allowed_user_ids` and/or
 `allowed_entity_ids`; Google Chat requires `allowed_user_ids` and/or
-`allowed_space_ids`. Secrets stay in `config.json` only.
+`allowed_space_ids`; Feishu/Lark requires `allowed_user_ids` and/or
+`allowed_chat_ids`; IRC requires `allowed_user_ids` and configured `channels`.
+Secrets stay in `config.json` only.
 
 **Signed callbacks (recommended default for public endpoints):** configure
 provider-native verification — Slack `signing_secret` (timestamp + HMAC over the
 raw body), Discord `public_key` (Ed25519), WhatsApp `app_secret`
-(`X-Hub-Signature-256`) — or generic `signing_secret` with
-`X-Grid-Gateway-Timestamp` + `X-Grid-Gateway-Signature` for Signal, Matrix,
+(`X-Hub-Signature-256`), Feishu/Lark `X-Lark-Signature`, LINE `X-Line-Signature`
+or Twilio `X-Twilio-Signature` (with `public_url`) — or generic `signing_secret`
+with `X-Grid-Gateway-Timestamp` + `X-Grid-Gateway-Signature` for Signal, Matrix,
 Teams and generic Webhook (`hmac-sha256(secret, timestamp + "." + raw_body)`).
 `config.example.json` enables `require_signature: true` on all of those channels,
 and the Messaging UI defaults new channels to requiring signed callbacks. With
@@ -95,7 +113,18 @@ Example config:
   "googlechat": { "enabled": true, "webhook_url": "https://chat.googleapis.com/v1/spaces/…/messages?key=…",
                 "verification_token": "…", "allowed_user_ids": ["users/123456"],
                 "allowed_space_ids": ["spaces/AAAA…"],
-                "signing_secret": "…", "require_signature": true }
+                "signing_secret": "…", "require_signature": true },
+  "feishu":   { "enabled": true, "webhook_url": "https://open.feishu.cn/open-apis/bot/v2/hook/…",
+                "verification_token": "…", "allowed_user_ids": ["ou_…"],
+                "allowed_chat_ids": ["oc_…"], "signing_secret": "…", "require_signature": true },
+  "line":     { "enabled": true, "channel_access_token": "…", "channel_secret": "…",
+                "allowed_user_ids": ["U…"], "default_recipient": "U…", "require_signature": true },
+  "sms":      { "enabled": true, "account_sid": "AC…", "auth_token": "…",
+                "from_number": "+15550000000", "public_url": "https://grid.example/api/v1/gateway/inbound/sms",
+                "allowed_user_ids": ["+15551112222"], "require_signature": true },
+  "irc":      { "enabled": true, "host": "irc.libera.chat", "port": 6697, "tls": true,
+                "nick": "grid", "channels": ["#grid"], "allowed_user_ids": ["yournick"],
+                "default_channel": "#grid" }
 } }
 ```
 

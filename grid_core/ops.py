@@ -506,6 +506,46 @@ def security_audit(
                             "fixable": False,
                         }
                     )
+            elif name == "feishu":
+                if not (chan.get("allowed_user_ids") or chan.get("allowed_chat_ids")):
+                    findings.append(
+                        {
+                            "code": "feishu_no_allowlist",
+                            "severity": "medium",
+                            "message": "Feishu/Lark is enabled without user/chat allowlists.",
+                            "fixable": False,
+                        }
+                    )
+            elif name == "line":
+                if not chan.get("allowed_user_ids"):
+                    findings.append(
+                        {
+                            "code": "line_no_allowlist",
+                            "severity": "medium",
+                            "message": "LINE is enabled without allowed_user_ids.",
+                            "fixable": False,
+                        }
+                    )
+            elif name == "sms":
+                if not chan.get("allowed_user_ids"):
+                    findings.append(
+                        {
+                            "code": "sms_no_allowlist",
+                            "severity": "medium",
+                            "message": "SMS is enabled without allowed_user_ids.",
+                            "fixable": False,
+                        }
+                    )
+            elif name == "irc":
+                if not chan.get("allowed_user_ids"):
+                    findings.append(
+                        {
+                            "code": "irc_no_allowlist",
+                            "severity": "medium",
+                            "message": "IRC is enabled without allowed nicknames.",
+                            "fixable": False,
+                        }
+                    )
     machines = security.get("machines") if isinstance(security.get("machines"), dict) else {}
     if machines or isinstance(security.get("sandbox"), dict):
         try:

@@ -606,6 +606,12 @@ export interface GatewayStatus {
   send_channels: string[];
   receive_channels: string[];
   channel_schema?: Record<string, unknown>;
+  durability?: {
+    persistent: boolean;
+    processed_inbound: number;
+    matrix_resume_token: boolean;
+    telegram_offset: number;
+  };
   channel?: string;
   message?: string;
 }

@@ -111,7 +111,7 @@ class ChannelAdapterSDKTests(unittest.TestCase):
         status = hub.status()
         self.assertEqual(
             set(status["channel_schema"]),
-            {"homeassistant", "imessage", "googlechat"},
+            {"homeassistant", "imessage", "googlechat", "feishu", "line", "sms", "irc"},
         )
         schema = status["channel_schema"]["homeassistant"]
         self.assertIn("base_url", [f["key"] for f in schema["fields"]])
