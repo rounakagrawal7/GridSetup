@@ -73,6 +73,8 @@ that changes the meaning of the underlying numbers.
      formal publication packaging);
    - the checks you ran and any limitation or warning.
    For review-only requests, use `figures-review` instead of rewriting files.
+   For LaTeX/paper bundles with multi-variant drafts, selection, proofreading
+   and vector installation into a paper, use `paper-figures` after this pack.
 
 ## Output format
 
