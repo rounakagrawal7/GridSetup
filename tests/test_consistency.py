@@ -1,3 +1,4 @@
+import re
 import unittest
 from pathlib import Path
 
@@ -58,12 +59,34 @@ class ConsistencyTests(unittest.TestCase):
         except ImportError:
             self.skipTest("python-docx not installed")
         doc = docx.Document(ROOT / "GRID_Tools_Test_Guide.docx")
-        text = "\n".join(p.text for p in doc.paragraphs)
+        parts = [p.text for p in doc.paragraphs]
+        for table in doc.tables:
+            for row in table.rows:
+                parts.extend(cell.text for cell in row.cells)
+        text = "\n".join(parts)
         self.assertIn("GRID v3 Addendum", text)
-        self.assertIn("All 82 tools documented", text)
+        self.assertIn("GRID v3.2 Workflows (Dec 2026)", text)
+        self.assertIn("Complete Tool Reference — 94 Tools", text)
+        self.assertIn("All 94 tools documented", text)
+        self.assertNotIn("All 82 tools documented", text)
         self.assertNotIn("All 81 tools documented", text)
-        for token in ("/life", "MCP", "skill_search", "document_read", "OpenCode"):
-            self.assertIn(token, text)
+        for token in (
+            "/life", "MCP", "skill_search", "document_read", "OpenCode",
+            "/meeting import", "grid_design_review.py", "grid_pilot.py",
+            "grid_pilot_mcp.py", "grid_fleet.py", "grid_rea_evidence.py",
+            "DESIGN.md", "paper-figures", "motion-video", "ops doctor",
+            "untrusted_tool_output", "verified_outcomes.py",
+        ):
+            self.assertIn(token, text, token)
+        missing = [
+            name
+            for name in grid_agent.Tools.registry
+            if not re.search(
+                rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", text
+            )
+        ]
+        self.assertEqual(missing, [])
+        self.assertEqual(len(doc.tables[-1].rows), 1 + len(grid_agent.Tools.registry))
 
 
 if __name__ == "__main__":
