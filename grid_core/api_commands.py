@@ -18,6 +18,61 @@ from grid_core.scheduler import schedule_slash_command
 
 
 class CommandHandlersMixin:
+    def _cmd_plugins(self, args: str) -> str:
+        from grid_core.plugins import PluginError
+
+        manager = self._plugin_manager()
+        body = str(args or "").strip()
+        if not body or body.lower() == "list":
+            rows = manager.list_plugins()
+            if not rows:
+                return "No plugins installed. Use /plugins install <local-folder>."
+            lines = ["Installed plugins:"]
+            for row in rows:
+                state = "enabled" if row.get("enabled") else "disabled"
+                integrity = "ok" if row.get("integrity_ok") else "TAMPERED"
+                lines.append(
+                    f"  {row['id']}  {row.get('name', '')} v{row.get('version', '')} "
+                    f"[{row.get('kind', 'content')}] {state} ({integrity})"
+                )
+            return "\n".join(lines)
+        sub, _, rest = body.partition(" ")
+        sub = sub.lower()
+        rest = rest.strip()
+        if sub == "help":
+            return (
+                "Plugins:\n"
+                "  /plugins list\n"
+                "  /plugins install <local-folder>\n"
+                "  /plugins enable|disable|remove <id>\n"
+                "  /plugins run <id> | <input>"
+            )
+        try:
+            if sub == "install":
+                if not rest:
+                    return "Usage: /plugins install <local-folder>"
+                row = manager.install(rest)
+                return f"Installed {row['id']} v{row['version']} (disabled; use /plugins enable {row['id']})."
+            if sub in ("enable", "disable"):
+                if not rest:
+                    return f"Usage: /plugins {sub} <id>"
+                row = manager.set_enabled(rest, sub == "enable")
+                return f"{row['id']} is now {sub}d."
+            if sub == "remove":
+                if not rest:
+                    return "Usage: /plugins remove <id>"
+                manager.remove(rest)
+                return f"Removed plugin {rest}."
+            if sub == "run":
+                plugin_id, _, tool_input = rest.partition("|")
+                plugin_id = plugin_id.strip()
+                if not plugin_id:
+                    return "Usage: /plugins run <id> | <input>"
+                return manager.run_tool(plugin_id, tool_input.strip())
+        except PluginError as exc:
+            return f"Plugin error: {exc}"
+        return "Usage: /plugins list|install|enable|disable|remove|run|help"
+
     def _cmd_memory(self, args: str) -> str:
         tools = getattr(self.runtime, "Tools", None)
         recaller = getattr(tools, "recaller", None) if tools is not None else None
@@ -728,6 +783,7 @@ class CommandHandlersMixin:
         name, _, args = command.partition(" ")
         name = name.lower()
         handlers = {
+            "/plugins": self._cmd_plugins,
             "/help": self._cmd_help,
             "/memory": self._cmd_memory,
             "/security": self._cmd_security,

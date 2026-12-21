@@ -296,6 +296,36 @@ class PluginAPITests(unittest.TestCase):
             0,
         )
 
+    def test_plugin_slash_command_surface(self):
+        tool = ToolPluginTests()._make_tool(
+            self.root,
+            "cli-tool",
+            "def run(input):\n    return 'cli:' + input\n",
+        )
+        commands = requests.get(
+            f"{self.base}/commands", headers=self.headers, timeout=5
+        ).json()
+        catalog = {row["name"]: row for row in commands["commands"]}
+        self.assertIn("/plugins", catalog)
+        self.assertIn("run", [sub["name"] for sub in catalog["/plugins"]["subcommands"]])
+
+        def run_command(command):
+            response = requests.post(
+                f"{self.base}/command",
+                headers=self.headers,
+                json={"command": command},
+                timeout=5,
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()["output"]
+
+        self.assertIn("Installed", run_command(f"/plugins install {tool}"))
+        self.assertIn("now enabled", run_command("/plugins enable cli-tool"))
+        self.assertEqual(run_command("/plugins run cli-tool | hi"), "cli:hi")
+        self.assertIn("cli-tool", run_command("/plugins list"))
+        self.assertIn("now disabled", run_command("/plugins disable cli-tool"))
+        self.assertIn("Removed", run_command("/plugins remove cli-tool"))
+
     def test_plugin_tool_run_endpoint(self):
         tool = ToolPluginTests()._make_tool(
             self.root,

@@ -348,6 +348,15 @@ SUBCOMMANDS: Dict[str, List[Dict[str, Any]]] = {
     "ref": [
         _cmd("search", "Search offloaded outputs: <query>", "search "),
     ],
+    "plugins": [
+        _cmd("list", "List installed plugins"),
+        _cmd("install", "Install a local plugin folder: install <path>", "install "),
+        _cmd("enable", "Enable a plugin: <id>", "enable "),
+        _cmd("disable", "Disable a plugin: <id>", "disable "),
+        _cmd("remove", "Remove a plugin: <id>", "remove "),
+        _cmd("run", "Run an enabled tool plugin: <id> | <input>", "run "),
+        _cmd("help", "Show plugins usage"),
+    ],
 }
 
 NESTED_SUBCOMMANDS: Dict[tuple, List[Dict[str, Any]]] = {
@@ -397,6 +406,7 @@ HOST_COMMANDS: List[Dict[str, str]] = [
     {"name": "/model", "description": "Show the active model and available models"},
     {"name": "/tools", "description": "List every GRID tool"},
     {"name": "/pair", "description": "Show host URL and pairing code"},
+    {"name": "/plugins", "description": "List, install, enable or remove local plugins", "template": "/plugins "},
 ]
 
 
