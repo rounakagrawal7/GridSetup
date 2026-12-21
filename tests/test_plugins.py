@@ -345,7 +345,7 @@ class ToolPluginTests(unittest.TestCase):
             source = repo / "examples" / "plugins" / "text-stats"
             shutil.copytree(ROOT / "examples" / "plugins" / "text-stats", source)
             cache = source / "__pycache__"
-            cache.mkdir()
+            cache.mkdir(exist_ok=True)
             (cache / "plugin.cpython-312.pyc").write_bytes(b"\x00")
             manager = PluginManager(repo / "installed-plugins")
             result = import_catalog_entry(
