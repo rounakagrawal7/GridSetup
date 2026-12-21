@@ -290,6 +290,62 @@ export function getCommands(): Promise<{
   return request("/commands");
 }
 
+export interface PluginRecord {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  license: string;
+  kind: string;
+  entry?: string;
+  tool_name?: string;
+  permissions: string[];
+  files?: string[];
+  enabled: boolean;
+  integrity_ok: boolean;
+  installed_at?: string;
+}
+
+export interface PluginsResponse {
+  ok: boolean;
+  count: number;
+  plugins: PluginRecord[];
+  active_content: Array<{ id: string; name: string; files: Record<string, string> }>;
+  active_tools: Array<{ id: string; tool_name: string; description: string }>;
+}
+
+export function getPlugins(): Promise<PluginsResponse> {
+  return request("/plugins");
+}
+
+export function installPlugin(path: string): Promise<{ ok: boolean; plugin: PluginRecord }> {
+  return request("/plugins/install", {
+    method: "POST",
+    body: JSON.stringify({ path }),
+  });
+}
+
+export function pluginAction(
+  id: string,
+  action: "enable" | "disable" | "remove",
+): Promise<{ ok: boolean; plugin?: PluginRecord; removed?: boolean }> {
+  return request("/plugins/action", {
+    method: "POST",
+    body: JSON.stringify({ id, action }),
+  });
+}
+
+export function runPluginTool(
+  id: string,
+  input: string,
+): Promise<{ ok: boolean; id: string; result: string }> {
+  return request("/plugins/tool/run", {
+    method: "POST",
+    body: JSON.stringify({ id, input }),
+  });
+}
+
 export function getThreads(): Promise<{ ok: boolean; threads: ThreadSummary[] }> {
   return request("/threads");
 }

@@ -26,6 +26,7 @@ class PluginEndpointsMixin:
             "count": len(plugins),
             "plugins": plugins,
             "active_content": manager.active_content(),
+            "active_tools": manager.active_tools(),
         }
 
     def _plugin_install(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
@@ -39,6 +40,24 @@ class PluginEndpointsMixin:
             return 400, {"ok": False, "error": str(exc)}
         self._audit(f"plugin installed id={row.get('id')} version={row.get('version')}")
         return 200, {"ok": True, "plugin": row}
+
+    def _plugin_tool_run(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+        plugin_id = str(body.get("id") or "").strip()
+        if not plugin_id:
+            return 400, {"ok": False, "error": "id is required"}
+        try:
+            result = self._plugin_manager().run_tool(
+                plugin_id,
+                str(body.get("input") or ""),
+                timeout=float(body.get("timeout") or 10),
+            )
+        except PluginError as exc:
+            self._audit(f"plugin tool run failed id={plugin_id}: {exc}")
+            return 400, {"ok": False, "error": str(exc)}
+        except (TypeError, ValueError) as exc:
+            return 400, {"ok": False, "error": f"invalid timeout: {exc}"}
+        self._audit(f"plugin tool run id={plugin_id}")
+        return 200, {"ok": True, "id": plugin_id, "result": result}
 
     def _plugin_action(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
         plugin_id = str(body.get("id") or "").strip()

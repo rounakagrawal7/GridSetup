@@ -36,6 +36,7 @@ import type {
   SttStatus,
 } from "../types";
 import { MessagingCard } from "./MessagingCard";
+import { PluginsCard } from "./PluginsCard";
 import { UpdatesCard } from "./UpdatesCard";
 
 function providerLabel(providerId: string): string {
@@ -811,6 +812,7 @@ export function SettingsWorkspace({
 
       <UpdatesCard onAuthLost={onAuthLost} />
       <MessagingCard onAuthLost={onAuthLost} />
+      <PluginsCard onAuthLost={onAuthLost} />
 
       <section className="settings-card settings-info-card">
         <header className="settings-card-head">

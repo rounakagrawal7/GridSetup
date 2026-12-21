@@ -10,6 +10,8 @@ import hashlib
 import json
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -22,11 +24,63 @@ ALLOWED_LICENSES = {
     "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC",
     "MPL-2.0", "CC-BY-4.0", "CC0-1.0",
 }
-ALLOWED_PERMISSIONS = {"prompts", "skills"}
+ALLOWED_PERMISSIONS = {"prompts", "skills", "tool"}
 ALLOWED_SUFFIXES = {".md", ".txt", ".json", ".yaml", ".yml"}
 MAX_FILES = 100
 MAX_FILE_BYTES = 1_000_000
+MAX_TOOL_BYTES = 256_000
 MAX_TOTAL_BYTES = 5_000_000
+DEFAULT_TOOL_TIMEOUT_SECONDS = 10.0
+MAX_TOOL_OUTPUT_BYTES = 64_000
+
+# The worker compiles the plugin before installing an audit hook that blocks
+# filesystem, network, subprocess and ctypes escape hatches. Tool plugins in
+# this runtime slice are pure-computation plugins with declared permission "tool".
+_TOOL_RUNNER = r'''
+import json
+import sys
+import types
+
+plugin_file = sys.argv[1]
+payload = json.loads(sys.stdin.read() or "{}")
+plugin_source = open(plugin_file, "r", encoding="utf-8").read()
+code = compile(plugin_source, plugin_file, "exec")
+
+BLOCKED_IMPORTS = {
+    "ctypes", "_ctypes", "cffi", "subprocess", "multiprocessing", "socket",
+    "http", "urllib", "requests", "ftplib", "smtplib", "telnetlib",
+    "webbrowser", "pty", "fcntl", "signal", "shutil", "tempfile",
+}
+BLOCKED_EVENTS = {
+    "open", "os.remove", "os.rename", "os.mkdir", "os.rmdir", "os.chmod",
+    "os.chown", "os.system", "os.spawn", "os.exec", "os.fork", "os.posix_spawn",
+    "subprocess.Popen", "socket.connect", "socket.bind", "socket.getaddrinfo",
+    "socket.gethostbyname", "http.client.connect", "urllib.Request",
+}
+
+def _hook(event, args):
+    if event in BLOCKED_EVENTS or event.startswith("socket."):
+        raise PermissionError("plugin permission denied: " + event)
+    if event == "import" and args and str(args[0]).split(".")[0] in BLOCKED_IMPORTS:
+        raise PermissionError("plugin import denied: " + str(args[0]))
+
+real_stdout = sys.stdout
+sys.stdout = sys.stderr
+try:
+    sys.addaudithook(_hook)
+    module = types.ModuleType("grid_plugin")
+    module.__file__ = plugin_file
+    exec(code, module.__dict__)
+    run = getattr(module, "run", None)
+    if not callable(run):
+        raise RuntimeError("plugin must define run(input: str) -> str")
+    result = run(str(payload.get("input") or ""))
+    if not isinstance(result, str):
+        result = json.dumps(result, ensure_ascii=False, default=str)
+    real_stdout.write(json.dumps({"ok": True, "result": result[:200000]}, ensure_ascii=False))
+finally:
+    sys.stdout = real_stdout
+'''
 
 
 class PluginError(ValueError):
@@ -72,15 +126,34 @@ def validate_manifest(folder: Path) -> Dict[str, Any]:
     if license_name not in ALLOWED_LICENSES:
         raise PluginError(f"license not allowed: {license_name or '(missing)'}")
     kind = str(manifest.get("kind") or "content").strip().lower()
-    if kind != "content":
-        raise PluginError("code/tool plugins are not supported by this runtime")
-    permissions = manifest.get("permissions") or ["prompts"]
-    if not isinstance(permissions, list) or any(
+    if kind not in ("content", "tool"):
+        raise PluginError(f"unsupported plugin kind: {kind}")
+    permissions = manifest.get("permissions") or (["prompts"] if kind == "content" else ["tool"])
+    if not isinstance(permissions, list) or not permissions or any(
         str(item) not in ALLOWED_PERMISSIONS for item in permissions
     ):
         raise PluginError("unsupported plugin permission")
-    if not permissions:
-        raise PluginError("at least one plugin permission is required")
+    if kind == "tool" and "tool" not in permissions:
+        raise PluginError("tool plugins require the 'tool' permission")
+    if kind == "content" and "tool" in permissions:
+        raise PluginError("content plugins may not request the 'tool' permission")
+    entry = ""
+    if kind == "tool":
+        if set(permissions) - {"tool"}:
+            raise PluginError("tool plugins may only declare the 'tool' permission")
+        raw_entry = str(manifest.get("entry") or "").strip()
+        if not raw_entry:
+            raise PluginError("tool plugins require an entry script")
+        entry_path = (folder / raw_entry).resolve()
+        try:
+            entry_rel = entry_path.relative_to(folder.resolve()).as_posix()
+        except ValueError as exc:
+            raise PluginError("entry must stay inside the plugin folder") from exc
+        if not entry_rel.endswith(".py"):
+            raise PluginError("tool plugin entry must be a .py file")
+        if not entry_path.is_file() or entry_path.is_symlink():
+            raise PluginError("tool plugin entry file is missing")
+        entry = entry_rel
     files = []
     total = 0
     for path in sorted(folder.rglob("*")):
@@ -89,21 +162,27 @@ def validate_manifest(folder: Path) -> Dict[str, Any]:
         if path.is_dir():
             continue
         rel = path.relative_to(folder)
-        if rel.as_posix() == "grid-plugin.json":
+        rel_posix = rel.as_posix()
+        if rel_posix == "grid-plugin.json":
             continue
-        if path.suffix.lower() not in ALLOWED_SUFFIXES:
-            raise PluginError(f"file type not allowed in content plugin: {rel.as_posix()}")
-        size = path.stat().st_size
-        if size > MAX_FILE_BYTES:
-            raise PluginError(f"plugin file too large: {rel.as_posix()}")
-        total += size
+        is_entry = bool(entry and rel_posix == entry)
+        if is_entry:
+            if path.stat().st_size > MAX_TOOL_BYTES:
+                raise PluginError(f"plugin entry too large: {rel_posix}")
+        elif rel.suffix.lower() not in ALLOWED_SUFFIXES or path.suffix.lower() == ".py":
+            raise PluginError(f"file type not allowed in plugin: {rel_posix}")
+        if path.stat().st_size > MAX_FILE_BYTES and not is_entry:
+            raise PluginError(f"plugin file too large: {rel_posix}")
+        total += path.stat().st_size
         if total > MAX_TOTAL_BYTES:
             raise PluginError("plugin exceeds total size limit")
-        files.append(rel.as_posix())
+        files.append(rel_posix)
         if len(files) > MAX_FILES:
             raise PluginError("plugin has too many files")
     if not files:
         raise PluginError("plugin contains no content files")
+    if kind == "tool" and entry not in files:
+        raise PluginError("tool plugin entry not found")
     return {
         "id": plugin_id,
         "name": str(manifest["name"]).strip(),
@@ -112,7 +191,9 @@ def validate_manifest(folder: Path) -> Dict[str, Any]:
         "author": str(manifest["author"]).strip(),
         "license": license_name,
         "api_version": API_VERSION,
-        "kind": "content",
+        "kind": kind,
+        "entry": entry,
+        "tool_name": f"plugin_{plugin_id.replace('-', '_')}" if kind == "tool" else "",
         "permissions": list(dict.fromkeys(str(item) for item in permissions)),
         "files": files,
     }
@@ -217,6 +298,80 @@ class PluginManager:
         self._state["plugins"].pop(plugin_id, None)
         self._save()
         return True
+
+    def active_tools(self) -> List[Dict[str, Any]]:
+        rows = []
+        for row in self.list_plugins():
+            if not row.get("enabled") or row.get("kind") != "tool":
+                continue
+            rows.append({
+                "id": row["id"],
+                "name": row["name"],
+                "tool_name": row.get("tool_name") or f"plugin_{str(row['id']).replace('-', '_')}",
+                "description": row.get("description", ""),
+                "permissions": row.get("permissions", []),
+            })
+        return rows
+
+    def run_tool(
+        self,
+        plugin_id: str,
+        input_text: str = "",
+        timeout: float = DEFAULT_TOOL_TIMEOUT_SECONDS,
+    ) -> str:
+        info = self.info(plugin_id)
+        if info is None:
+            raise PluginError("plugin not found")
+        if info.get("kind") != "tool":
+            raise PluginError("plugin is not a tool plugin")
+        if not info.get("integrity_ok"):
+            raise PluginError("plugin integrity check failed; reinstall required")
+        if not info.get("enabled"):
+            raise PluginError("plugin is disabled")
+        entry_rel = str(info.get("entry") or "")
+        folder = self._dir(plugin_id)
+        entry_path = (folder / entry_rel).resolve()
+        try:
+            entry_path.relative_to(folder.resolve())
+        except ValueError as exc:
+            raise PluginError("plugin entry escaped its folder") from exc
+        if not entry_path.is_file():
+            raise PluginError("plugin entry file is missing")
+        timeout = max(0.2, min(float(timeout or DEFAULT_TOOL_TIMEOUT_SECONDS), 30.0))
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-I", "-c", _TOOL_RUNNER, str(entry_path)],
+                input=json.dumps({"input": str(input_text or "")}),
+                text=True,
+                capture_output=True,
+                timeout=timeout,
+                cwd=str(folder),
+                env={
+                    "PYTHONIOENCODING": "utf-8",
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                },
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise PluginError(f"plugin timed out after {timeout:g}s") from exc
+        except OSError as exc:
+            raise PluginError(f"plugin worker failed to start: {exc}") from exc
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+            message = detail[-1][:300] if detail else f"exit {proc.returncode}"
+            raise PluginError(f"plugin failed: {message}")
+        raw = (proc.stdout or "").strip()
+        if len(raw.encode("utf-8", errors="replace")) > MAX_TOOL_OUTPUT_BYTES:
+            raise PluginError("plugin output exceeds size limit")
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise PluginError("plugin returned invalid output") from exc
+        if not isinstance(payload, dict) or not payload.get("ok"):
+            raise PluginError(str(payload.get("error") or "plugin failed") if isinstance(payload, dict) else "plugin failed")
+        result = str(payload.get("result") or "")
+        if len(result.encode("utf-8", errors="replace")) > MAX_TOOL_OUTPUT_BYTES:
+            raise PluginError("plugin output exceeds size limit")
+        return result
 
     def active_content(self) -> List[Dict[str, Any]]:
         rows = []

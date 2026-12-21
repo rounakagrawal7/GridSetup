@@ -92,6 +92,115 @@ class PluginRuntimeTests(unittest.TestCase):
                 manager.remove("demo-pack")
 
 
+class ToolPluginTests(unittest.TestCase):
+    def _make_tool(self, root: Path, plugin_id: str, source: str, *, extra: dict | None = None) -> Path:
+        folder = root / f"src-{plugin_id}"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "plugin.py").write_text(source, encoding="utf-8")
+        manifest = {
+            "id": plugin_id,
+            "name": "Demo Tool",
+            "version": "1.0.0",
+            "description": "Demo computation tool",
+            "author": "GRID tests",
+            "license": "MIT",
+            "api_version": "1",
+            "kind": "tool",
+            "entry": "plugin.py",
+            "permissions": ["tool"],
+        }
+        if extra:
+            manifest.update(extra)
+        (folder / "grid-plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return folder
+
+    def test_tool_plugin_runs_only_when_enabled_and_tamper_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manager = PluginManager(root / "plugins")
+            source = self._make_tool(
+                root,
+                "echo-tool",
+                "def run(input):\n    return 'echo:' + input.upper()\n",
+            )
+            row = manager.install(source)
+            self.assertEqual(row["kind"], "tool")
+            self.assertEqual(row["tool_name"], "plugin_echo_tool")
+            self.assertFalse(row["enabled"])
+            with self.assertRaises(PluginError):
+                manager.run_tool("echo-tool", "hello")
+            manager.set_enabled("echo-tool", True)
+            self.assertEqual(manager.run_tool("echo-tool", "hello"), "echo:HELLO")
+            self.assertEqual(manager.active_tools()[0]["tool_name"], "plugin_echo_tool")
+
+            target = root / "plugins" / "installed" / "echo-tool" / "plugin.py"
+            target.write_text("def run(input):\n    return 'tampered'\n", encoding="utf-8")
+            with self.assertRaises(PluginError):
+                manager.run_tool("echo-tool", "hello")
+
+    def test_tool_plugin_manifest_rejects_dangerous_requests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad_perm = self._make_tool(
+                root, "net-tool", "def run(input):\n    return input\n",
+                extra={"permissions": ["tool", "network"]},
+            )
+            with self.assertRaises(PluginError):
+                validate_manifest(bad_perm)
+            traversal = self._make_tool(
+                root, "escape-tool", "def run(input):\n    return input\n",
+                extra={"entry": "../escape.py"},
+            )
+            with self.assertRaises(PluginError):
+                validate_manifest(traversal)
+            helper = self._make_tool(root, "helper-tool", "def run(input):\n    return input\n")
+            (helper / "helper.py").write_text("x = 1\n", encoding="utf-8")
+            with self.assertRaises(PluginError):
+                validate_manifest(helper)
+
+    def test_tool_plugin_worker_blocks_io_network_and_enforces_timeout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manager = PluginManager(root / "plugins")
+            io_tool = self._make_tool(
+                root,
+                "io-tool",
+                "def run(input):\n"
+                "    try:\n"
+                "        open('secret.txt').read()\n"
+                "        return 'LEAKED'\n"
+                "    except PermissionError:\n"
+                "        return 'blocked-open'\n",
+            )
+            manager.install(io_tool)
+            manager.set_enabled("io-tool", True)
+            self.assertEqual(manager.run_tool("io-tool", ""), "blocked-open")
+
+            net_tool = self._make_tool(
+                root,
+                "net-tool",
+                "def run(input):\n"
+                "    try:\n"
+                "        import socket\n"
+                "        return 'LEAKED'\n"
+                "    except PermissionError:\n"
+                "        return 'blocked-socket'\n",
+            )
+            manager.install(net_tool)
+            manager.set_enabled("net-tool", True)
+            self.assertEqual(manager.run_tool("net-tool", ""), "blocked-socket")
+
+            slow = self._make_tool(
+                root,
+                "slow-tool",
+                "def run(input):\n    while True:\n        pass\n",
+            )
+            manager.install(slow)
+            manager.set_enabled("slow-tool", True)
+            with self.assertRaises(PluginError):
+                manager.run_tool("slow-tool", "", timeout=0.3)
+
+
 class FakeBackend:
     type = "ollama"
     model = "fake-model"
@@ -186,6 +295,41 @@ class PluginAPITests(unittest.TestCase):
             requests.get(f"{self.base}/plugins", headers=self.headers, timeout=5).json()["count"],
             0,
         )
+
+    def test_plugin_tool_run_endpoint(self):
+        tool = ToolPluginTests()._make_tool(
+            self.root,
+            "api-tool",
+            "def run(input):\n    return 'tool:' + input\n",
+        )
+        installed = requests.post(
+            f"{self.base}/plugins/install",
+            headers=self.headers,
+            json={"path": str(tool)},
+            timeout=5,
+        )
+        self.assertEqual(installed.status_code, 200)
+        disabled = requests.post(
+            f"{self.base}/plugins/tool/run",
+            headers=self.headers,
+            json={"id": "api-tool", "input": "hi"},
+            timeout=5,
+        )
+        self.assertEqual(disabled.status_code, 400)
+        requests.post(
+            f"{self.base}/plugins/action",
+            headers=self.headers,
+            json={"id": "api-tool", "action": "enable"},
+            timeout=5,
+        )
+        result = requests.post(
+            f"{self.base}/plugins/tool/run",
+            headers=self.headers,
+            json={"id": "api-tool", "input": "hi"},
+            timeout=5,
+        )
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()["result"], "tool:hi")
 
 
 if __name__ == "__main__":

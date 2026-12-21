@@ -63,6 +63,7 @@ def start_server(
 ) -> GridAPIServer:
     config = {
         "permissions": {"mode": "read_only"},
+        "plugins": {"dir": str(root / "plugins")},
         "api": {
             "canvas_file": str(root / "canvas.json"),
             "side_chat_max_context_chars": max_context,
@@ -377,6 +378,16 @@ class ClientPolishBrowserTests(unittest.TestCase):
         composer.fill("/canvas")
         palette.wait_for(timeout=5000)
         self.assertIn("/canvas", palette.inner_text())
+        self.assertEqual(self.errors, [])
+
+    def test_settings_shows_plugins_card(self):
+        page = self._open_page()
+        page.locator(".workspace-tab", has_text="Settings").click()
+        card = page.locator(".plugins-card")
+        card.wait_for(timeout=5000)
+        text = card.inner_text()
+        self.assertIn("Plugins", text)
+        self.assertIn("No plugins installed yet", text)
         self.assertEqual(self.errors, [])
 
 

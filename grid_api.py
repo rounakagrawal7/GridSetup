@@ -3107,6 +3107,10 @@ class GridAPIServer(
                     code, payload = server._plugin_action(self._read_json() or {})
                     server._json(self, code, payload)
                     return
+                if path == "/api/v1/plugins/tool/run":
+                    code, payload = server._plugin_tool_run(self._read_json() or {})
+                    server._json(self, code, payload)
+                    return
                 if path == "/api/v1/threads/clear":
                     self._read_json()
                     server._json(self, 200, server._clear_threads())
