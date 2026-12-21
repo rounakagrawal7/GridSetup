@@ -79,7 +79,8 @@ jobs:
           $code = $LASTEXITCODE
           $lines | Tee-Object -FilePath unittest.log
           if ($code -ne 0) {
-            $tail = (($lines | Select-Object -Last 120) -join "`n")
+            $tail = (($lines | Select-Object -Last 40) -join "`n")
+            if ($tail.Length -gt 3800) { $tail = $tail.Substring($tail.Length - 3800) }
             $message = $tail.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')
             Write-Output "::error title=Unit tests failed::$message"
             exit 1
