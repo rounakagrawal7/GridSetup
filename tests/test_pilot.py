@@ -87,7 +87,7 @@ class PilotEngineTests(unittest.TestCase):
         self.assertNotIn("hunter2", masked)
         self.assertNotIn("abc.def.ghi", masked)
         bad_actions = [
-            [{"kind": "type_text", "params": {"text": "sk-abcdef1234567890abcdef"}}],
+            [{"kind": "type_text", "params": {"text": "sk-" + "abcdef1234567890"}}],
             [{"kind": "type_text", "params": {"text": "123-45-6789"}}],
             [{"kind": "type_text", "params": {"text": "4111111111111111"}}],
             [{"kind": "type_text", "params": {"text": "hello", "field": "password"}}],
