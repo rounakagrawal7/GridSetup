@@ -2966,6 +2966,25 @@ def main(argv=None):
                         console.print()
                         continue
 
+                    if cmd == "/meeting" or cmd.startswith("/meeting "):
+                        parts = cmd.split(maxsplit=1)
+                        sub = parts[1].strip() if len(parts) > 1 else "help"
+                        from grid_meetings import meetings_main
+
+                        console.print(
+                            Text(
+                                "  "
+                                + meetings_main(
+                                    sub,
+                                    config=load_config() or {},
+                                    life=getattr(Tools, "life", None),
+                                ),
+                                style=M,
+                            )
+                        )
+                        console.print()
+                        continue
+
                     if cmd == "/jobs" or cmd.startswith("/jobs "):
                         parts = cmd.split(maxsplit=1)
                         sub = parts[1].strip() if len(parts) > 1 else ""

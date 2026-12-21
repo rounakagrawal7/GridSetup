@@ -76,7 +76,8 @@ SENSITIVE_READ: Set[str] = {
 }
 
 LOCAL_WRITE: Set[str] = {
-    "create_directory", "ctf", "game", "save_skill", "video", "voice", "write_file",
+    "create_directory", "ctf", "game", "meetings", "save_skill", "video", "voice",
+    "write_file",
 }
 
 EXTERNAL: Set[str] = {

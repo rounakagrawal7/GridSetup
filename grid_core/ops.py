@@ -29,6 +29,7 @@ DEFAULT_STORAGE: Dict[str, Any] = {
 PROTECTED_REFS = {
     "dna",
     "life",
+    "meetings",
     "rea",
     "uploads",
     "transcript_index.db",

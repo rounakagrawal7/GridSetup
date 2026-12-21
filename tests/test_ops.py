@@ -191,6 +191,17 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(result["files"], 0)
             self.assertIn("Nothing to prune", result["message"])
 
+    def test_meetings_notes_are_protected_from_prune(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            config = {"storage": {"refs_mb": 1, "prune_min_age_hours": 1}}
+            self._big_file(base / "refs" / "meetings" / "mtg-1" / "meeting.json", 700_000, 72)
+            self._big_file(base / "refs" / "old_ref.txt", 700_000, 72)
+            result = prune_storage(config, base, apply=True)
+            self.assertTrue(result["ok"], result)
+            self.assertTrue((base / "refs" / "meetings" / "mtg-1" / "meeting.json").exists())
+            self.assertFalse((base / "refs" / "old_ref.txt").exists())
+
     def test_storage_history_is_protected_from_prune(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

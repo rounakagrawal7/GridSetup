@@ -87,11 +87,11 @@ class ToolRegistrationTests(unittest.TestCase):
         import grid_api
         import grid_tui
 
-        for command in ("/video", "/last30days", "/cli_harness"):
+        for command in ("/video", "/last30days", "/cli_harness", "/meeting", "/catalog"):
             self.assertIn(command, grid_agent.SLASH_COMMANDS)
             self.assertTrue(grid_agent.SLASH_SUBCOMMANDS.get(command))
             self.assertIn(command, grid_tui.HOST_ONLY_COMMANDS)
-        for method in ("_cmd_video", "_cmd_last30days", "_cmd_cli_harness"):
+        for method in ("_cmd_video", "_cmd_last30days", "_cmd_cli_harness", "_cmd_meeting"):
             self.assertTrue(hasattr(grid_api.GridAPIServer, method), method)
 
 

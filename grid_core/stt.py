@@ -133,11 +133,17 @@ def transcribe_audio(
         if backend == "faster_whisper":
             model = _faster_whisper_model(str(policy["model"]))
             segments, info = model.transcribe(str(path), language=lang)
-            text = " ".join(
-                str(getattr(segment, "text", "") or "").strip()
-                for segment in segments
-                if str(getattr(segment, "text", "") or "").strip()
-            ).strip()
+            segment_rows = []
+            for segment in segments:
+                segment_text = str(getattr(segment, "text", "") or "").strip()
+                if not segment_text:
+                    continue
+                segment_rows.append({
+                    "text": segment_text,
+                    "start": float(getattr(segment, "start", 0.0) or 0.0),
+                    "end": float(getattr(segment, "end", 0.0) or 0.0),
+                })
+            text = " ".join(row["text"] for row in segment_rows).strip()
             if not text:
                 raise SttError("No speech was detected in the audio.")
             return {
@@ -145,6 +151,7 @@ def transcribe_audio(
                 "backend": backend,
                 "model": policy["model"],
                 "language": str(getattr(info, "language", "") or lang or ""),
+                "segments": segment_rows,
             }
         cli = _whisper_cli_path()
         if not cli:

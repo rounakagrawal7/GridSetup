@@ -1345,6 +1345,86 @@ class APITestCase(unittest.TestCase):
         )
         self.assertEqual(empty.status_code, 400)
 
+    def test_meetings_endpoints_local_roundtrip(self):
+        transcript = (
+            "[00:00] Alice: We decided to ship the beta on Friday.\n"
+            "[00:10] Bob: Action: Bob will update the pricing page by 2026-12-24."
+        )
+        created = requests.post(
+            f"{self.base}/meetings",
+            json={
+                "title": "API launch sync",
+                "transcript": transcript,
+                "attendees": ["Alice", "Bob"],
+                "tags": ["api"],
+                "started_at": "2026-12-22T10:00:00",
+            },
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        payload = created.json()
+        self.assertTrue(payload["ok"])
+        meeting_id = payload["meeting"]["id"]
+        self.assertTrue(meeting_id.startswith("mtg-"))
+        self.assertEqual(payload["meeting"]["decisions"][0]["timestamp"], "00:00")
+
+        listed = requests.get(
+            f"{self.base}/meetings", headers=self.headers, timeout=5
+        ).json()
+        self.assertTrue(listed["local_only"])
+        self.assertIn(meeting_id, [row["id"] for row in listed["meetings"]])
+        searched = requests.get(
+            f"{self.base}/meetings?q=pricing", headers=self.headers, timeout=5
+        ).json()
+        self.assertIn(meeting_id, [row["id"] for row in searched["meetings"]])
+        detail = requests.get(
+            f"{self.base}/meetings/{meeting_id}", headers=self.headers, timeout=5
+        ).json()
+        self.assertTrue(detail["ok"])
+        self.assertIn("## Action items", detail["markdown"])
+        self.assertEqual(detail["meeting"]["title"], "API launch sync")
+
+        calendar = requests.post(
+            f"{self.base}/meetings/{meeting_id}/calendar",
+            json={},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(calendar.status_code, 200, calendar.text)
+        cal = calendar.json()
+        self.assertIn("BEGIN:VCALENDAR", cal["ics"])
+        self.assertGreaterEqual(cal["events"], 2)
+        self.assertTrue(Path(cal["path"]).is_file())
+
+        missing = requests.get(
+            f"{self.base}/meetings/mtg-missing", headers=self.headers, timeout=5
+        )
+        self.assertEqual(missing.status_code, 404)
+        bad = requests.post(
+            f"{self.base}/meetings", json={"title": "Empty"}, headers=self.headers, timeout=5
+        )
+        self.assertEqual(bad.status_code, 400)
+        unauthorized = requests.get(f"{self.base}/meetings", timeout=5)
+        self.assertEqual(unauthorized.status_code, 401)
+        # Slash command route uses the same local store.
+        command = requests.post(
+            f"{self.base}/command",
+            json={"command": "/meeting list"},
+            headers=self.headers,
+            timeout=5,
+        ).json()
+        self.assertTrue(command["ok"])
+        self.assertIn(meeting_id, command["output"])
+        help_response = requests.post(
+            f"{self.base}/command",
+            json={"command": "/meeting help"},
+            headers=self.headers,
+            timeout=5,
+        ).json()
+        self.assertTrue(help_response["ok"])
+        self.assertIn("Meeting Notes", help_response["output"])
+
     def test_security_status_is_exposed(self):
         response = requests.get(
             f"{self.base}/security", headers=self.headers, timeout=5

@@ -107,6 +107,9 @@ class MCPTests(unittest.TestCase):
                 "storage_briefing",
                 "life_status",
                 "skills_list",
+                "meetings_search",
+                "meetings_list",
+                "meetings_show",
             ):
                 self.assertIn(extra, names)
             self.assertNotIn("run_command", names)
@@ -116,10 +119,15 @@ class MCPTests(unittest.TestCase):
             self.assertIn("Available skills", skills)
             briefing = client.call_tool("storage_briefing", {})
             self.assertIn("GRID storage briefing", briefing)
-            memory = client.call_tool("memory_search", {"query": "unlikely-term-xyz"})
+            memory = client.call_tool("memory_search", {"query": "qqzzxxvv"})
             self.assertTrue(
-                "No local memory" in memory or "match" in memory.lower(), memory
+                "No local memory" in memory or "No local GRID database" in memory,
+                memory,
             )
+            meetings = client.call_tool("meetings_search", {"query": "qqzzxxvv"})
+            self.assertIn("meeting notes", meetings.lower())
+            meeting_list = client.call_tool("meetings_list", {})
+            self.assertIn("meeting notes", meeting_list.lower())
         finally:
             client.close()
 

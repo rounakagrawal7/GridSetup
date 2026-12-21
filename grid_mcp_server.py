@@ -84,6 +84,39 @@ EXTRA_TOOLS: Dict[str, Dict[str, Any]] = {
             "properties": {"input": {"type": "string"}},
         },
     },
+    "meetings_search": {
+        "description": (
+            "Search local GRID meeting notes (read-only SQLite FTS5 under "
+            "refs/meetings/). Input: query text or {\"query\": \"...\", \"limit\": 5}."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "input": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+            },
+        },
+    },
+    "meetings_list": {
+        "description": "List saved local meeting notes (read-only).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100}
+            },
+        },
+    },
+    "meetings_show": {
+        "description": "Show one local meeting note as Markdown (read-only).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "input": {"type": "string"},
+            },
+        },
+    },
 }
 EXTRA_READ_ONLY = set(EXTRA_TOOLS)
 
@@ -295,6 +328,77 @@ def _skills_list_text() -> str:
         return f"Skills list failed: {exc}"
 
 
+def _meetings_read_only_root(base_dir=None):
+    return Path(base_dir) if base_dir else Path.cwd() / "refs" / "meetings"
+
+
+def _meetings_search_text(query: str, limit: int = 5, base_dir=None) -> str:
+    from grid_core.meetings import MeetingError, MeetingsStore
+
+    query = str(query or "").strip()
+    if not query:
+        return "Usage: meetings_search <query>"
+    root = _meetings_read_only_root(base_dir)
+    if not root.is_dir():
+        return "No local meeting notes found."
+    try:
+        limit = max(1, min(50, int(limit)))
+    except (TypeError, ValueError):
+        limit = 5
+    try:
+        rows = MeetingsStore(root=root).search(query, limit=limit)
+    except MeetingError as exc:
+        return f"Meeting search failed: {exc}"
+    if not rows:
+        return f"No meeting notes matched '{query}'."
+    lines = [f"Meeting notes matching '{query}' ({len(rows)}):"]
+    for row in rows:
+        lines.append(f"- {row['id']}: {row['title']}")
+        if row.get("snippet"):
+            lines.append(f"  {str(row['snippet'])[:260]}")
+    return "\n".join(lines)
+
+
+def _meetings_list_text(limit: int = 20, base_dir=None) -> str:
+    from grid_core.meetings import MeetingsStore
+
+    root = _meetings_read_only_root(base_dir)
+    if not root.is_dir():
+        return "No local meeting notes found."
+    try:
+        limit = max(1, min(100, int(limit)))
+    except (TypeError, ValueError):
+        limit = 20
+    rows = MeetingsStore(root=root).list(limit=limit)
+    if not rows:
+        return "No local meeting notes found."
+    lines = [f"Local meeting notes ({len(rows)}):"]
+    for row in rows:
+        lines.append(
+            f"- {row['id']}  {str(row.get('created_at') or '')[:16]}  {row['title']}"
+        )
+    return "\n".join(lines)
+
+
+def _meetings_show_text(meeting_id: str, base_dir=None) -> str:
+    from grid_core.meetings import MeetingError, MeetingsStore, render_markdown
+
+    meeting_id = str(meeting_id or "").strip()
+    if not meeting_id:
+        return "Usage: meetings_show <meeting_id>"
+    root = _meetings_read_only_root(base_dir)
+    if not root.is_dir():
+        return "Meeting not found."
+    try:
+        store = MeetingsStore(root=root)
+        meeting = store.load(meeting_id)
+    except MeetingError as exc:
+        return f"Meeting error: {exc}"
+    if meeting is None:
+        return f"Meeting not found: {meeting_id}"
+    return render_markdown(meeting)
+
+
 def _extra_tool(name: str, arguments: Dict[str, Any]) -> str | None:
     if name == "memory_search":
         query = str(arguments.get("query") or arguments.get("input") or "").strip()
@@ -305,6 +409,14 @@ def _extra_tool(name: str, arguments: Dict[str, Any]) -> str | None:
         return _life_status_text()
     if name == "skills_list":
         return _skills_list_text()
+    if name == "meetings_search":
+        query = str(arguments.get("query") or arguments.get("input") or "").strip()
+        return _meetings_search_text(query, arguments.get("limit", 5))
+    if name == "meetings_list":
+        return _meetings_list_text(arguments.get("limit", 20))
+    if name == "meetings_show":
+        meeting_id = str(arguments.get("id") or arguments.get("input") or "").strip()
+        return _meetings_show_text(meeting_id)
     return None
 
 

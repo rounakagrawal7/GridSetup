@@ -631,6 +631,22 @@ class CommandHandlersMixin:
 
         return str(catalog_main(args.strip() or "list"))
 
+    def _cmd_meeting(self, args: str) -> str:
+        from grid_meetings import meetings_main
+
+        tools = getattr(self.runtime, "Tools", None)
+        loader = getattr(self.runtime, "load_config", None)
+        cfg = loader() if callable(loader) else {}
+        root = self._meetings_root() if hasattr(self, "_meetings_root") else None
+        return str(
+            meetings_main(
+                args.strip() or "help",
+                root=root,
+                config=cfg if isinstance(cfg, dict) else {},
+                life=getattr(tools, "life", None) if tools is not None else None,
+            )
+        )
+
     def _cmd_gcal(self, args: str) -> str:
         from grid_google import google_calendar
 
@@ -785,6 +801,7 @@ class CommandHandlersMixin:
             "  /machines ...      = run commands on named SSH/Docker machines\n"
             "  /plugins ...       = list/install/enable/disable/remove/run local plugins\n"
             "  /catalog ...       = license-vetted skill/plugin catalog and importer\n"
+            "  /meeting ...       = local-first meeting notes (new/import/transcribe/list/show/search/apply/calendar)\n"
             "  /ops ...           = audit [--fix], storage, prune, diagnostics\n"
             "  /gcal ...          = Google Calendar\n"
             "  /gsheet ...        = Google Sheets + Excel\n"
@@ -825,6 +842,7 @@ class CommandHandlersMixin:
             "/cli_harness": self._cmd_cli_harness,
             "/machines": self._cmd_machines,
             "/catalog": self._cmd_catalog,
+            "/meeting": self._cmd_meeting,
             "/ops": self._cmd_ops,
             "/gcal": self._cmd_gcal,
             "/gsheet": self._cmd_gsheet,

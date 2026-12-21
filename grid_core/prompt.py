@@ -170,7 +170,7 @@ TOOL_GROUPS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
     (
         "memory",
         "Memory & references",
-        ("memory_add", "memory_recall", "memory_status", "ref_read", "ref_search"),
+        ("memory_add", "memory_recall", "memory_status", "ref_read", "ref_search", "meetings"),
     ),
     (
         "skills",

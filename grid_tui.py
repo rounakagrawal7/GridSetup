@@ -136,6 +136,7 @@ HOST_ONLY_COMMANDS = {
     "/last30days": "Recent social/web research",
     "/cli_harness": "CLI-Anything app harnesses",
     "/machines": "Named remote execution machines",
+    "/meeting": "Local-first meeting notes",
     "/catalog": "Plugin/skill catalog and importer",
     "/ops": "Ops hygiene: audit, storage, prune, diagnostics",
     "/gcal": "Google Calendar",

@@ -23,6 +23,7 @@ SLASH_COMMANDS = {
     "/jobs": "Manage dynamic skills",
     "/last30days": "Recent social/web research (last 30 days)",
     "/machines": "Remote execution on named SSH/Docker machines",
+    "/meeting": "Local-first meeting notes: transcribe, summarize, search, export",
     "/life": "Start autopilot (Esc twice returns to manual)",
     "/security": "Security preset and network rules",
     "/subagents": "Isolated subagents: status, roles, history, run",
@@ -52,6 +53,10 @@ SLASH_SUBCOMMANDS = {
     "/ctf": ["start", "status", "hint", "submit", "score", "list", "reset"],
     "/last30days": ["diagnose", "help"],
     "/machines": ["list", "info", "doctor", "run", "sandbox", "help"],
+    "/meeting": [
+        "new", "import", "transcribe", "list", "show", "search", "apply",
+        "calendar", "delete", "doctor", "help",
+    ],
     "/ops": ["audit", "storage", "briefing", "prune", "diagnostics", "help"],
     "/video": [
         "list", "doctor", "contract", "mcp", "probe", "cut", "fit", "join",

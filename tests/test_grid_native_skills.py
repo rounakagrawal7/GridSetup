@@ -62,9 +62,12 @@ class FiguresSkillPackTests(unittest.TestCase):
         template = manager.read_text("lean-planning/references/plan-template.md")
         self.assertIn("NEEDS CLARIFICATION", template)
         self.assertIn("Change control", template)
-        for name in ("figures", "figures-review", "figures-publish", "lean-planning"):
+        for name in ("figures", "figures-review", "figures-publish", "lean-planning", "meeting-notes"):
             path = ROOT / "skill_library" / name / "SKILL.md"
             self.assertLess(len(path.read_text(encoding="utf-8").splitlines()), 500, name)
+        meeting = manager.load_text("meeting-notes")
+        self.assertIn("meetings", meeting)
+        self.assertIn("local", meeting.lower())
 
     def test_palette_check_math_and_warnings(self):
         module = load_palette_module()

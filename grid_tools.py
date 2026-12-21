@@ -63,6 +63,7 @@ from grid_game import game_main as game_tool
 from grid_google import google_calendar
 from grid_machines import machines_main
 from grid_mcp import parse_mcp_tool_id
+from grid_meetings import meetings_main
 from grid_micro import micro_main
 from grid_optional import nuclei_scan, pio_build, sherlock_scan
 from grid_ops import ops_main
@@ -2269,6 +2270,14 @@ Comment Data:
         return Tools.mcp.list_servers_text()
 
     @staticmethod
+    def _meetings(spec: str = "") -> str:
+        return meetings_main(
+            spec,
+            config=load_config() or {},
+            life=getattr(Tools, "life", None),
+        )
+
+    @staticmethod
     def _mcp_tools(server: str) -> str:
         if not Tools.mcp:
             return "MCP manager is not initialized."
@@ -2811,6 +2820,7 @@ def register_tools() -> None:
     Tools._reg("mcp_servers",        Tools._mcp_servers,      "List configured Model Context Protocol servers and their status.", "(ignored)")
     Tools._reg("mcp_tools",          Tools._mcp_tools,        "List tools exposed by a configured MCP server. Input: server name.", "server name")
     Tools._reg("mcp_call",           Tools._mcp_call,         "Call a tool on a configured MCP server. Input: server tool [json-arguments].", "server tool {\"key\": \"value\"}")
+    Tools._reg("meetings",           Tools._meetings,         "Local-first meeting notes: transcribe audio locally (optional installed Whisper), extract summary/decisions/actions/risks/quotes, store JSON+Markdown under refs/meetings/, search FTS5, export .ics and explicitly link action items to GRID Life commitments. No bot, no cloud fallback. Commands: new/import/transcribe/list/show/search/apply/calendar/delete/doctor/help.", "'new Weekly sync | Alice: We decided to ship Friday...' or 'import notes.srt --title Sync' or 'transcribe meeting.wav --title Sync' or 'search pricing' or 'show mtg-...' or 'apply mtg-... life' or 'calendar mtg-... out.ics' or 'doctor'")
     Tools._reg("sherlock_scan",     sherlock_scan,           "Search 400+ social networks for a username with Sherlock (optional binary).", "username")
     Tools._reg("nuclei_scan",       nuclei_scan,             "Run a Nuclei template scan on an authorized target (optional binary). Input must start with 'authorized'.", "authorized <url-or-host>")
     Tools._reg("pio_build",         pio_build,               "Build/upload an ESP32/Arduino project with PlatformIO (optional binary).", "project directory")

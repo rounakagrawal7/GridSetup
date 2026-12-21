@@ -94,6 +94,7 @@ from grid_core.api_data import (
     RUN_DIR,
     DataEndpointsMixin,
 )
+from grid_core.api_meetings import MeetingsEndpointsMixin
 from grid_core.api_plugins import PluginEndpointsMixin
 from grid_core.provider_presets import (
     API_KEY_FIELDS,
@@ -272,6 +273,7 @@ class GridAPIServer(
     GatewayOpsMixin,
     DnaEndpointsMixin,
     PluginEndpointsMixin,
+    MeetingsEndpointsMixin,
 ):
     """AG-UI HTTP server bound to loopback by default."""
 
@@ -2807,6 +2809,23 @@ class GridAPIServer(
                         server._json(self, 200, {"ok": True, "thread": thread})
                 elif path == "/api/v1/rea/reports":
                     server._json(self, 200, {"ok": True, "reports": server._rea_reports()})
+                elif path == "/api/v1/meetings":
+                    query = {
+                        key: values[-1]
+                        for key, values in parse_qs(
+                            urlparse(self.path).query
+                        ).items()
+                        if values
+                    }
+                    code, payload = server._meetings_list_endpoint(query)
+                    server._json(self, code, payload)
+                elif path.startswith("/api/v1/meetings/"):
+                    meeting_id = unquote(path[len("/api/v1/meetings/"):])
+                    if not meeting_id or "/" in meeting_id:
+                        server._json(self, 404, {"ok": False, "error": "not found"})
+                    else:
+                        code, payload = server._meetings_detail_endpoint(meeting_id)
+                        server._json(self, code, payload)
                 elif path.startswith("/api/v1/rea/reports/"):
                     rest = unquote(path[len("/api/v1/rea/reports/"):])
                     if rest.endswith("/screenshot"):
@@ -3098,6 +3117,29 @@ class GridAPIServer(
                         self._read_json(max_bytes=MAX_UPLOAD_BYTES)
                     )
                     server._json(self, code, payload)
+                    return
+                if path == "/api/v1/meetings":
+                    code, payload = server._meetings_create_endpoint(
+                        self._read_json(max_bytes=MAX_UPLOAD_BYTES)
+                    )
+                    server._json(self, code, payload)
+                    return
+                if path.startswith("/api/v1/meetings/"):
+                    rest = unquote(path[len("/api/v1/meetings/"):])
+                    if rest.endswith("/life"):
+                        meeting_id = rest[: -len("/life")]
+                        code, payload = server._meetings_life_endpoint(
+                            meeting_id, self._read_json() or {}
+                        )
+                        server._json(self, code, payload)
+                        return
+                    if rest.endswith("/calendar"):
+                        meeting_id = rest[: -len("/calendar")]
+                        self._read_json()
+                        code, payload = server._meetings_calendar_endpoint(meeting_id)
+                        server._json(self, code, payload)
+                        return
+                    server._json(self, 404, {"ok": False, "error": "not found"})
                     return
                 if path == "/api/v1/security/preset":
                     code, payload = server._set_security_preset(self._read_json())
