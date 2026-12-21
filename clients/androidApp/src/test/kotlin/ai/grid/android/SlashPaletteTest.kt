@@ -159,6 +159,31 @@ class SlashPaletteTest {
     }
 
     @Test
+    fun pluginsCommandIsServerRoutedWithSubcommands() {
+        assertTrue("/plugins" in SERVER_COMMANDS)
+        val catalog = mergeSlashCommands(
+            APP_COMMANDS,
+            listOf(
+                SlashCommand(
+                    name = "/plugins",
+                    description = "Local plugins",
+                    subcommands = listOf(
+                        SlashSubcommand("list", "List installed plugins"),
+                        SlashSubcommand("run", "Run a tool plugin", "run "),
+                    ),
+                    source = "host",
+                )
+            ),
+        )
+        val palette = assertNotNull(buildSlashPalette("/plugins ", catalog))
+        assertTrue(palette.suggestions.any { it.label == "run" })
+        assertEquals(
+            "/plugins run ",
+            palette.suggestions.first { it.label == "run" }.applyText,
+        )
+    }
+
+    @Test
     fun hostSubcommandsOverrideStaleClientLists() {
         val host = listOf(
             SlashCommand(

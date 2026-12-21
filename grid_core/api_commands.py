@@ -48,27 +48,37 @@ class CommandHandlersMixin:
                 "  /plugins run <id> | <input>"
             )
         try:
+            audit = getattr(self, "_audit", None)
             if sub == "install":
                 if not rest:
                     return "Usage: /plugins install <local-folder>"
                 row = manager.install(rest)
+                if callable(audit):
+                    audit(f"plugin installed id={row['id']} version={row['version']} source=slash")
                 return f"Installed {row['id']} v{row['version']} (disabled; use /plugins enable {row['id']})."
             if sub in ("enable", "disable"):
                 if not rest:
                     return f"Usage: /plugins {sub} <id>"
                 row = manager.set_enabled(rest, sub == "enable")
+                if callable(audit):
+                    audit(f"plugin {sub}d id={row['id']} source=slash")
                 return f"{row['id']} is now {sub}d."
             if sub == "remove":
                 if not rest:
                     return "Usage: /plugins remove <id>"
                 manager.remove(rest)
+                if callable(audit):
+                    audit(f"plugin removed id={rest} source=slash")
                 return f"Removed plugin {rest}."
             if sub == "run":
                 plugin_id, _, tool_input = rest.partition("|")
                 plugin_id = plugin_id.strip()
                 if not plugin_id:
                     return "Usage: /plugins run <id> | <input>"
-                return manager.run_tool(plugin_id, tool_input.strip())
+                result = manager.run_tool(plugin_id, tool_input.strip())
+                if callable(audit):
+                    audit(f"plugin tool run id={plugin_id} source=slash")
+                return result
         except PluginError as exc:
             return f"Plugin error: {exc}"
         return "Usage: /plugins list|install|enable|disable|remove|run|help"
@@ -769,6 +779,7 @@ class CommandHandlersMixin:
             "  /last30days ...    = recent social/web research (last 30 days)\n"
             "  /cli_harness ...   = CLI-Anything app harness catalog and runner\n"
             "  /machines ...      = run commands on named SSH/Docker machines\n"
+            "  /plugins ...       = list/install/enable/disable/remove/run local plugins\n"
             "  /catalog ...       = license-vetted skill/plugin catalog and importer\n"
             "  /ops ...           = audit [--fix], storage, prune, diagnostics\n"
             "  /gcal ...          = Google Calendar\n"

@@ -200,6 +200,119 @@ class ToolPluginTests(unittest.TestCase):
             with self.assertRaises(PluginError):
                 manager.run_tool("slow-tool", "", timeout=0.3)
 
+    def test_enabled_tool_plugin_joins_agent_registry_with_approval(self):
+        from grid_core.prompt import build_compact_prompt
+        from grid_permissions import PermissionPolicy
+        from grid_tools import Tools
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manager = PluginManager(root / "plugins")
+            source = self._make_tool(
+                root,
+                "agent-echo",
+                "def run(input):\n    return 'echo:' + input.upper()\n",
+            )
+            manager.install(source)
+            saved = Tools.plugin_manager
+            Tools.plugin_manager = manager
+            try:
+                self.assertNotIn("plugin_agent_echo", Tools.all_registry())
+                manager.set_enabled("agent-echo", True)
+                self.assertIn("plugin_agent_echo", Tools.all_registry())
+                self.assertTrue(Tools.is_enabled("plugin_agent_echo"))
+                self.assertIn("plugin_agent_echo", Tools.runtime_enabled())
+                self.assertIn("plugin_agent_echo", Tools._tool_search("agent echo plugin"))
+                self.assertIn("plugin_agent_echo", Tools._tool_describe("plugin_agent_echo"))
+
+                prompt = build_compact_prompt(
+                    registry=Tools.all_registry(),
+                    enabled=Tools.runtime_enabled(),
+                    identity="GRID",
+                    backend_type="ollama",
+                    model="test-model",
+                    native_tools=True,
+                    settings={},
+                )
+                self.assertIn("plugin_agent_echo", prompt["text"])
+                self.assertIn("Plugins", prompt["text"])
+
+                with Tools.policy_scope(PermissionPolicy({"mode": "read_only"})):
+                    self.assertIn(
+                        "[Blocked]", Tools.safe_execute("plugin_agent_echo", "hi")
+                    )
+                with Tools.policy_scope(PermissionPolicy({"mode": "ask"})):
+                    self.assertIn(
+                        "[Blocked]", Tools.safe_execute("plugin_agent_echo", "hi")
+                    )
+                calls = []
+                policy = PermissionPolicy(
+                    {"mode": "ask"},
+                    approval_callback=lambda name, arg, risk: calls.append((name, risk)) or "y",
+                )
+                with Tools.policy_scope(policy):
+                    self.assertEqual(
+                        Tools.safe_execute("plugin_agent_echo", "hi"), "echo:HI"
+                    )
+                    self.assertEqual(
+                        Tools.safe_execute(
+                            "tool_call",
+                            '{"tool": "plugin_agent_echo", "input": "yo"}',
+                        ),
+                        "echo:YO",
+                    )
+                self.assertEqual(calls[0][0], "plugin_agent_echo")
+                self.assertEqual(calls[0][1], "confirm")
+
+                manager.set_enabled("agent-echo", False)
+                self.assertNotIn("plugin_agent_echo", Tools.all_registry())
+                self.assertFalse(Tools.is_enabled("plugin_agent_echo"))
+            finally:
+                Tools.plugin_manager = saved
+
+    def test_catalog_browses_and_imports_local_plugin_disabled(self):
+        from grid_core.plugin_catalog import (
+            catalog_info_text,
+            catalog_list_text,
+            import_catalog_entry,
+            plugin_catalog_entries,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = PluginManager(Path(tmp) / "plugins")
+            entries = {row["id"]: row for row in plugin_catalog_entries(plugin_manager=manager)}
+            self.assertIn("grid-text-stats", entries)
+            self.assertFalse(entries["grid-text-stats"]["installed"])
+            self.assertEqual(entries["grid-text-stats"]["status"], "importable")
+            self.assertIn("grid-text-stats", catalog_list_text("text stats", plugin_manager=manager))
+            info = catalog_info_text("grid-text-stats", plugin_manager=manager)
+            self.assertIn("local-only", info)
+            self.assertIn("plugin id:   text-stats", info)
+
+            result = import_catalog_entry("grid-text-stats", plugin_manager=manager)
+            self.assertTrue(result["ok"], result)
+            self.assertFalse(result["plugin"]["enabled"])
+            self.assertEqual(result["plugin_id"], "text-stats")
+            self.assertTrue(manager.info("text-stats")["integrity_ok"])
+
+            manager.set_enabled("text-stats", True)
+            output = manager.run_tool("text-stats", "hello world hello")
+            self.assertIn('"words": 3', output)
+            self.assertIn('"term": "hello"', output)
+
+            again = import_catalog_entry("grid-text-stats", plugin_manager=manager)
+            self.assertFalse(again["ok"])
+            self.assertIn("already installed", again["error"])
+            installed = {
+                row["id"]: row for row in plugin_catalog_entries(plugin_manager=manager)
+            }
+            self.assertTrue(installed["grid-text-stats"]["installed"])
+            self.assertIn("installed", catalog_list_text("text stats", plugin_manager=manager))
+            self.assertIn("grid-text-stats", catalog_info_text("grid-text-stats", plugin_manager=manager))
+            refused = import_catalog_entry("context-mode", plugin_manager=manager)
+            self.assertFalse(refused["ok"])
+            self.assertIn("not importable", refused["error"])
+
 
 class FakeBackend:
     type = "ollama"
@@ -325,6 +438,56 @@ class PluginAPITests(unittest.TestCase):
         self.assertIn("cli-tool", run_command("/plugins list"))
         self.assertIn("now disabled", run_command("/plugins disable cli-tool"))
         self.assertIn("Removed", run_command("/plugins remove cli-tool"))
+
+    def test_plugin_catalog_endpoints_and_import(self):
+        catalog = requests.get(
+            f"{self.base}/plugins/catalog", headers=self.headers, timeout=5
+        )
+        self.assertEqual(catalog.status_code, 200)
+        entries = {row["id"]: row for row in catalog.json()["entries"]}
+        self.assertIn("grid-text-stats", entries)
+        self.assertFalse(entries["grid-text-stats"]["installed"])
+        self.assertEqual(entries["grid-text-stats"]["status"], "importable")
+
+        imported = requests.post(
+            f"{self.base}/plugins/catalog/import",
+            headers=self.headers,
+            json={"id": "grid-text-stats"},
+            timeout=5,
+        )
+        self.assertEqual(imported.status_code, 200, imported.text)
+        payload = imported.json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["plugin_id"], "text-stats")
+        self.assertFalse(payload["plugin"]["enabled"])
+
+        listing = requests.get(
+            f"{self.base}/plugins", headers=self.headers, timeout=5
+        ).json()
+        self.assertEqual(listing["count"], 1)
+        self.assertEqual(listing["plugins"][0]["id"], "text-stats")
+        self.assertFalse(listing["plugins"][0]["enabled"])
+
+        catalog_after = requests.get(
+            f"{self.base}/plugins/catalog", headers=self.headers, timeout=5
+        ).json()
+        by_id = {row["id"]: row for row in catalog_after["entries"]}
+        self.assertTrue(by_id["grid-text-stats"]["installed"])
+
+        repeated = requests.post(
+            f"{self.base}/plugins/catalog/import",
+            headers=self.headers,
+            json={"id": "grid-text-stats"},
+            timeout=5,
+        )
+        self.assertEqual(repeated.status_code, 400)
+        refused = requests.post(
+            f"{self.base}/plugins/catalog/import",
+            headers=self.headers,
+            json={"id": "context-mode"},
+            timeout=5,
+        )
+        self.assertEqual(refused.status_code, 400)
 
     def test_plugin_tool_run_endpoint(self):
         tool = ToolPluginTests()._make_tool(

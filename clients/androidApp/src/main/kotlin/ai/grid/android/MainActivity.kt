@@ -1797,6 +1797,7 @@ private fun ChatScreen(
     var showHistory by remember { mutableStateOf(false) }
     var showModels by remember { mutableStateOf(false) }
     var showSecurity by remember { mutableStateOf(false) }
+    var showPlugins by remember { mutableStateOf(false) }
     var totalTokens by remember { mutableStateOf(0) }
     var lastTokens by remember { mutableStateOf(0) }
     var lastLatency by remember { mutableStateOf(0L) }
@@ -2377,6 +2378,10 @@ private fun ChatScreen(
                         onClick = { showSecurity = true },
                         contentPadding = PaddingValues(horizontal = 6.dp),
                     ) { Text("Security", color = Muted, fontSize = 11.sp) }
+                    TextButton(
+                        onClick = { showPlugins = true },
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                    ) { Text("Plugins", color = Muted, fontSize = 11.sp) }
                 }
             }
             Row(
@@ -2652,6 +2657,13 @@ private fun ChatScreen(
             onDismiss = { showSecurity = false },
         )
     }
+    if (showPlugins) {
+        PluginsDialog(
+            baseUrl = baseUrl,
+            token = token,
+            onDismiss = { showPlugins = false },
+        )
+    }
     if (showModels) {
         ModelProviderDialog(
             baseUrl = baseUrl,
@@ -2674,6 +2686,150 @@ private fun ChatScreen(
             onDismiss = { showModels = false },
         )
     }
+}
+
+@Composable
+private fun PluginsDialog(
+    baseUrl: String,
+    token: String,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var plugins by remember { mutableStateOf<List<PluginStatus>?>(null) }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+
+    fun load() {
+        scope.launch {
+            busy = true
+            error = ""
+            try {
+                plugins = withContext(Dispatchers.IO) {
+                    fetchPlugins(baseUrl, token)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error = failure.message ?: "Could not load plugins."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) { load() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Plugins", color = GridGreen) },
+        text = {
+            Column(
+                Modifier
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "Read-only view of plugins installed on the host. Install, enable/disable " +
+                        "and run plugins on the host or Web Settings.",
+                    color = Muted,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                )
+                if (error.isNotBlank()) {
+                    Text(error, color = Danger, fontSize = 10.sp)
+                }
+                val current = plugins
+                when {
+                    current == null && busy -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = GridGreen,
+                                strokeWidth = 2.dp,
+                            )
+                            Text("Loading plugins\u2026", color = Muted, fontSize = 11.sp)
+                        }
+                    }
+                    current.isNullOrEmpty() -> {
+                        Text("No plugins installed on host.", color = Muted, fontSize = 11.sp)
+                    }
+                    else -> {
+                        current.forEach { plugin ->
+                            Surface(
+                                color = Panel,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            plugin.name,
+                                            color = OnSurface,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            if (plugin.enabled) "ENABLED" else "DISABLED",
+                                            color = if (plugin.enabled) GridGreen else Muted,
+                                            fontSize = 9.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            if (plugin.integrityOk) "VERIFIED" else "TAMPERED",
+                                            color = if (plugin.integrityOk) GridGreenDim else Danger,
+                                            fontSize = 9.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                        )
+                                    }
+                                    Text(
+                                        "${plugin.id} \u00b7 v${plugin.version.ifBlank { "?" }} \u00b7 ${plugin.kind}" +
+                                            if (plugin.toolName.isNotBlank()) " \u00b7 tool ${plugin.toolName}" else "",
+                                        color = Muted,
+                                        fontSize = 9.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                    if (plugin.description.isNotBlank()) {
+                                        Text(
+                                            plugin.description,
+                                            color = OnSurface,
+                                            fontSize = 10.sp,
+                                            lineHeight = 14.sp,
+                                        )
+                                    }
+                                    val meta = buildList {
+                                        add("license ${plugin.license.ifBlank { "?" }}")
+                                        if (plugin.permissions.isNotEmpty()) {
+                                            add("permissions: ${plugin.permissions.joinToString(", ")}")
+                                        }
+                                    }.joinToString(" \u00b7 ")
+                                    Text(meta, color = Muted, fontSize = 9.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { load() }, enabled = !busy) {
+                Text("Refresh", color = GridGreen)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = Muted) }
+        },
+    )
 }
 
 @Composable

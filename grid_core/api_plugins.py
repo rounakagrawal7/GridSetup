@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from grid_core.plugins import PluginError, PluginManager
+from grid_core.plugins import (
+    PluginError,
+    PluginManager,
+    plugin_root_from_config,
+)
 
 
 class PluginEndpointsMixin:
     def _plugin_manager(self) -> PluginManager:
         manager = getattr(self, "_plugins_manager", None)
-        cfg = getattr(self, "config", {}) or {}
-        plugin_cfg = cfg.get("plugins") if isinstance(cfg.get("plugins"), dict) else {}
-        root = str(plugin_cfg.get("dir") or "refs/plugins")
-        if manager is None or str(manager.root) != root:
+        root = plugin_root_from_config(getattr(self, "config", {}) or {})
+        if manager is None or Path(manager.root) != root:
             manager = PluginManager(root)
             self._plugins_manager = manager
         return manager
@@ -40,6 +43,36 @@ class PluginEndpointsMixin:
             return 400, {"ok": False, "error": str(exc)}
         self._audit(f"plugin installed id={row.get('id')} version={row.get('version')}")
         return 200, {"ok": True, "plugin": row}
+
+    def _plugin_catalog_info(self) -> Dict[str, Any]:
+        from grid_core.plugin_catalog import plugin_catalog_entries
+
+        manager = self._plugin_manager()
+        entries = plugin_catalog_entries(plugin_manager=manager)
+        return {"ok": True, "count": len(entries), "entries": entries}
+
+    def _plugin_catalog_import(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+        from grid_core.plugin_catalog import import_catalog_entry
+
+        entry_id = str(body.get("id") or "").strip()
+        if not entry_id:
+            return 400, {"ok": False, "error": "id is required"}
+        manager = self._plugin_manager()
+        result = import_catalog_entry(entry_id, plugin_manager=manager)
+        if not result.get("ok"):
+            self._audit(f"plugin catalog import rejected id={entry_id}: {result.get('error')}")
+            return 400, {"ok": False, "error": str(result.get("error") or "import failed")}
+        plugin_row = result.get("plugin") or {
+            "id": result.get("plugin_id"),
+            "name": result.get("name"),
+            "version": result.get("version"),
+            "license": result.get("license"),
+            "enabled": False,
+        }
+        self._audit(
+            f"plugin catalog import id={entry_id} plugin={result.get('plugin_id')}"
+        )
+        return 200, {"ok": True, **result, "plugin": plugin_row}
 
     def _plugin_tool_run(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
         plugin_id = str(body.get("id") or "").strip()

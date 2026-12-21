@@ -346,6 +346,44 @@ export function runPluginTool(
   });
 }
 
+export interface PluginCatalogEntry {
+  id: string;
+  name: string;
+  kind: string;
+  category?: string;
+  license: string;
+  description: string;
+  plugin_id?: string;
+  importable: boolean;
+  installed: boolean;
+  status: string;
+  bundled?: boolean;
+  local_path?: string;
+  risk?: string;
+  notes?: string;
+  source_url?: string;
+}
+
+export function getPluginCatalog(): Promise<{
+  ok: boolean;
+  count: number;
+  entries: PluginCatalogEntry[];
+}> {
+  return request("/plugins/catalog");
+}
+
+export function importPluginCatalog(id: string): Promise<{
+  ok: boolean;
+  plugin: PluginRecord;
+  plugin_id?: string;
+  note?: string;
+}> {
+  return request("/plugins/catalog/import", {
+    method: "POST",
+    body: JSON.stringify({ id }),
+  });
+}
+
 export function getThreads(): Promise<{ ok: boolean; threads: ThreadSummary[] }> {
   return request("/threads");
 }

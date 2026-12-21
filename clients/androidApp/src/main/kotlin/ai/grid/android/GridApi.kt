@@ -775,6 +775,42 @@ internal fun postSecurityPreset(
     )
 )
 
+internal data class PluginStatus(
+    val id: String,
+    val name: String,
+    val version: String,
+    val kind: String,
+    val description: String,
+    val author: String,
+    val license: String,
+    val permissions: List<String>,
+    val toolName: String,
+    val enabled: Boolean,
+    val integrityOk: Boolean,
+)
+
+internal fun fetchPlugins(baseUrl: String, token: String): List<PluginStatus> {
+    val root = getJson(baseUrl, token, "/api/v1/plugins")
+    val array = root.optJSONArray("plugins") ?: return emptyList()
+    return (0 until array.length()).mapNotNull { index ->
+        val item = array.optJSONObject(index) ?: return@mapNotNull null
+        val id = item.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        PluginStatus(
+            id = id,
+            name = item.optString("name").ifBlank { id },
+            version = item.optString("version"),
+            kind = item.optString("kind").ifBlank { "content" },
+            description = item.optString("description"),
+            author = item.optString("author"),
+            license = item.optString("license"),
+            permissions = stringList(item, "permissions"),
+            toolName = item.optString("tool_name"),
+            enabled = item.optBoolean("enabled"),
+            integrityOk = item.optBoolean("integrity_ok", true),
+        )
+    }
+}
+
 internal data class ActiveAgentRun(
     val runId: String,
     val threadId: String,

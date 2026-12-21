@@ -3352,9 +3352,14 @@ def prompt_surface_stats_text(
         else:
             native = backend in OPENAI_COMPATIBLE_BACKENDS or backend == "ollama"
     registry = Tools.all_registry() if hasattr(Tools, "all_registry") else Tools.registry
+    enabled = (
+        Tools.runtime_enabled()
+        if hasattr(Tools, "runtime_enabled")
+        else getattr(Tools, "enabled", None)
+    )
     prompt = _build_compact_prompt(
         registry=registry,
-        enabled=getattr(Tools, "enabled", None),
+        enabled=enabled,
         policy=getattr(Tools, "policy", None),
         skilldocs=skilldocs,
         identity="GRID",

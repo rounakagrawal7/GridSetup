@@ -447,7 +447,7 @@ private val SERVER_COMMANDS = setOf(
     "/help", "/memory", "/security", "/subagents", "/browser", "/voice", "/life",
     "/schedule", "/gateway", "/rea", "/plan", "/compact", "/prompt", "/ref",
     "/jobs", "/pb", "/persona", "/social", "/comms", "/ctf", "/game", "/video",
-    "/last30days", "/cli_harness", "/machines", "/catalog", "/ops", "/gcal",
+    "/last30days", "/cli_harness", "/machines", "/catalog", "/plugins", "/ops", "/gcal",
     "/gsheet", "/save", "/export", "/model", "/tools", "/pair",
 )
 

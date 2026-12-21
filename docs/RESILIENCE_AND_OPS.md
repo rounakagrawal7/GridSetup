@@ -289,6 +289,14 @@ targets and endpoints blocked by `security.network`.
     gitignored `skill_library/external/<name>/`. Scripts shipped with a skill
     are **never executed** and are reported for review. Tool is classified
     `external` (approval required).
+  - **Local plugin catalog entries** (for example `grid-text-stats` from
+    `examples/plugins/text-stats`): browsed via `GET /api/v1/plugins/catalog`
+    or the Web Settings Plugins catalog, imported only from a local `local_path`
+    inside the checkout with explicit confirmation (no remote plugin download),
+    manifest-validated, hash-verified and installed disabled by default.
+    Enabled tool plugins register in the agent deferred catalog as
+    `plugin_<id>` (permission class `confirm`) and run only in the isolated
+    pure-computation tool worker.
 
 ## 5. Ops hygiene
 

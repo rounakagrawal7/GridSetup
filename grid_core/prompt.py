@@ -222,6 +222,7 @@ GROUP_KEYWORDS: Dict[str, str] = {
     "comms": "email telegram comms message social moltbook send notify",
     "memory": "memory remember profile reference ref recall history",
     "skills": "skill catalog plugin mcp harness research last30days subagent delegate",
+    "plugins": "plugin local extension tool compute custom",
     "mcp": "mcp model context protocol external server tool integration",
     "devices": "radio sdr satellite iss kubernetes cubesphere microcontroller serial esp32 arduino lora",
     "discovery": "tool search describe call discovery catalog",
@@ -871,7 +872,7 @@ def render_deferred_directory(
     deferred = [name for name in active_names if name not in core and name not in DISCOVERY_TOOLS]
     if not deferred:
         return ""
-    groups = tool_groups_present(deferred)
+    groups = tool_groups_present(deferred, registry)
     lines = [
         "Deferred tools (not loaded as schemas; use tool_search / tool_describe / tool_call):"
     ]

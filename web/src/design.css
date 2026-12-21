@@ -3411,6 +3411,69 @@ kbd {
 .plugins-install-row .text-input {
   flex: 1;
 }
+.plugins-catalog {
+  margin: 14px 0 6px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.018);
+}
+.plugins-catalog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.plugins-catalog-head strong {
+  display: block;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.plugins-catalog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.plugin-catalog-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+}
+.plugin-catalog-row.muted {
+  opacity: 0.72;
+}
+.plugin-catalog-main {
+  min-width: 0;
+  flex: 1;
+}
+.plugin-catalog-main strong {
+  display: block;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.plugin-catalog-main .settings-help {
+  margin: 4px 0;
+}
+.plugin-catalog-action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.plugin-confirm-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
 .plugins-list {
   display: flex;
   flex-direction: column;

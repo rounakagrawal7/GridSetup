@@ -292,6 +292,8 @@ class Tools:
     workspace: Path = Path(os.environ.get("GRID_WORKDIR") or os.getcwd()).expanduser()
     _search_cache: Dict[str, Tuple[float, str]] = {}
     _search_history: List[Tuple[float, str]] = []
+    plugin_manager = None
+    _dynamic_plugin_manager_cache = None
 
     @staticmethod
     def _resolve_path(path: str) -> str:
@@ -320,14 +322,92 @@ class Tools:
         Tools.enabled.add(name)
 
     @staticmethod
+    def _resolve_plugin_manager():
+        injected = getattr(Tools, "plugin_manager", None)
+        if injected is not None:
+            return injected
+        from grid_core.plugins import PluginManager, plugin_root_from_config
+
+        try:
+            root = plugin_root_from_config(load_config() or {})
+        except Exception as exc:
+            note_swallowed(exc)
+            root = Path("refs/plugins")
+        cached = getattr(Tools, "_dynamic_plugin_manager_cache", None)
+        if cached is None or Path(cached.root) != Path(root):
+            cached = PluginManager(root)
+            Tools._dynamic_plugin_manager_cache = cached
+        return cached
+
+    @staticmethod
+    def plugin_registry() -> Dict[str, Dict]:
+        """Return tool entries for enabled local tool plugins (plugin_<id>)."""
+        try:
+            manager = Tools._resolve_plugin_manager()
+            rows = manager.active_tools()
+        except Exception as exc:
+            note_swallowed(exc)
+            return {}
+        entries: Dict[str, Dict] = {}
+        for row in rows:
+            name = str(row.get("tool_name") or "").strip()
+            plugin_id = str(row.get("id") or "").strip()
+            if not name or not plugin_id:
+                continue
+            # Built-in, meta and dynamic skill tools can never be shadowed.
+            if name in Tools.registry or name in Tools.meta_registry:
+                continue
+
+            def _runner(tool_input: str, _plugin_id: str = plugin_id, _manager=manager) -> str:
+                from grid_core.plugins import PluginError
+
+                try:
+                    return _manager.run_tool(_plugin_id, str(tool_input or ""))
+                except PluginError as exc:
+                    return f"Error: plugin '{_plugin_id}' failed: {exc}"
+                except Exception as exc:  # pragma: no cover - defensive
+                    note_swallowed(exc)
+                    return f"Error: plugin '{_plugin_id}' failed: {exc.__class__.__name__}"
+
+            label = str(row.get("name") or plugin_id)
+            description = str(row.get("description") or "").strip()
+            entries[name] = {
+                "fn": _runner,
+                "desc": f"{label}: {description} (local plugin tool)".strip(),
+                "input_desc": "text input for this plugin tool",
+                "group": "plugins",
+                "group_label": "Plugins",
+                "plugin_id": plugin_id,
+                "plugin_tool": True,
+            }
+        return entries
+
+    @staticmethod
     def all_registry() -> Dict[str, Dict]:
         merged: Dict[str, Dict] = dict(Tools.registry)
         merged.update(Tools.meta_registry)
+        merged.update(Tools.plugin_registry())
         return merged
 
     @staticmethod
+    def runtime_enabled() -> set:
+        return set(Tools.enabled) | set(Tools.plugin_registry().keys())
+
+    @staticmethod
+    def is_enabled(tool_name: str) -> bool:
+        name = str(tool_name or "").strip()
+        if not name:
+            return False
+        if name in Tools.enabled:
+            return True
+        return name in Tools.plugin_registry()
+
+    @staticmethod
     def get_tool_info(name: str):
-        return Tools.meta_registry.get(name) or Tools.registry.get(name)
+        info = Tools.meta_registry.get(name) or Tools.registry.get(name)
+        if info is not None:
+            return info
+        return Tools.plugin_registry().get(name)
 
     @staticmethod
     def _mcp_manager():
@@ -404,7 +484,7 @@ class Tools:
     @staticmethod
     def _registry_with_mcp():
         registry = Tools.all_registry()
-        active = visible_tool_names(registry, Tools.enabled)
+        active = visible_tool_names(registry, Tools.runtime_enabled())
         entries = Tools._mcp_catalog()
         if entries:
             registry.update(entries)
@@ -434,7 +514,7 @@ class Tools:
     @staticmethod
     def _tool_describe(name: str) -> str:
         registry = Tools.all_registry()
-        active = visible_tool_names(registry, Tools.enabled)
+        active = visible_tool_names(registry, Tools.runtime_enabled())
         if parse_mcp_tool_id(name) is not None:
             label = str(name or "").strip()
             entry = Tools._mcp_tool_entry(label)
@@ -473,7 +553,7 @@ class Tools:
         is_mcp = Tools._is_mcp_tool_name(target)
         if info is None and not is_mcp:
             return f"Unknown tool '{target}'. Use tool_search <query> to find one."
-        if target not in Tools.enabled and not is_mcp:
+        if not Tools.is_enabled(target) and not is_mcp:
             return f"Tool '{target}' is disabled"
         return Tools.safe_execute(target, inner)
 
@@ -3834,12 +3914,14 @@ Comment Data:
         for name, info in Tools.registry.items():
             status = "" if name in Tools.enabled else " [DISABLED]"
             lines.append(f"- {name}: {info['desc']} (input: {info['input_desc']}){status}")
+        for name, info in Tools.plugin_registry().items():
+            lines.append(f"- {name}: {info['desc']} (input: {info['input_desc']})")
         return "\n".join(lines)
 
     @staticmethod
     def _build_schema() -> str:
         registry = Tools.all_registry()
-        active = visible_tool_names(registry, Tools.enabled)
+        active = visible_tool_names(registry, Tools.runtime_enabled())
         return render_compact_tool_schema(registry, active)
 
     SCHEMA = ""
@@ -3926,7 +4008,7 @@ Comment Data:
     @staticmethod
     def execute(tool_name: str, tool_input: str) -> str:
         is_mcp = Tools._is_mcp_tool_name(tool_name)
-        if tool_name not in Tools.enabled and not is_mcp:
+        if not Tools.is_enabled(tool_name) and not is_mcp:
             return f"Tool '{tool_name}' is disabled"
         info = Tools.get_tool_info(tool_name)
         if info or is_mcp:

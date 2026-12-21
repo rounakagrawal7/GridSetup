@@ -201,10 +201,15 @@ class GridOrchestrator:
             if hasattr(Tools, "all_registry")
             else Tools.registry
         )
+        enabled = (
+            Tools.runtime_enabled()
+            if hasattr(Tools, "runtime_enabled")
+            else getattr(Tools, "enabled", None)
+        )
         native = self._native_mode(settings)
         prompt = build_compact_prompt(
             registry=registry,
-            enabled=getattr(Tools, "enabled", None),
+            enabled=enabled,
             policy=getattr(Tools, "policy", None),
             skilldocs=getattr(Tools, "skilldocs", None),
             identity=identity_name,
@@ -1211,7 +1216,7 @@ class GridOrchestrator:
                     return False
             if Tools.get_tool_info(target) is None:
                 return False
-            if target not in Tools.enabled:
+            if not Tools.is_enabled(target):
                 return False
             if classify_tool(target) != "read":
                 return False
@@ -1708,7 +1713,7 @@ class GridOrchestrator:
                 if all(
                     not item["input_error"]
                     and not item["skill_redirect"]
-                    and item["tool_name"] in Tools.enabled
+                    and Tools.is_enabled(item["tool_name"])
                     and self._parallel_safe_target(
                         item["tool_name"], item["tool_input"]
                     )
@@ -1773,7 +1778,7 @@ class GridOrchestrator:
                 if input_error:
                     result = f"Error: {input_error}"
                     _note_tool_error(raw_name, result)
-                elif tool_name not in Tools.enabled:
+                elif not Tools.is_enabled(tool_name):
                     result = f"Tool '{tool_name}' is disabled"
                     _note_tool_error(tool_name, result)
                 else:

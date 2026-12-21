@@ -1361,6 +1361,25 @@ class GridAPIServer(
             }
             for name, info in registry.items()
         ]
+        plugin_registry = {}
+        if tools is not None and callable(getattr(tools, "plugin_registry", None)):
+            try:
+                plugin_registry = tools.plugin_registry() or {}
+            except Exception:
+                plugin_registry = {}
+        for name, info in plugin_registry.items():
+            if name in registry:
+                continue
+            rows.append(
+                {
+                    "name": name,
+                    "description": str(info.get("desc") or ""),
+                    "input_desc": str(info.get("input_desc") or ""),
+                    "enabled": True,
+                    "plugin": True,
+                    "subcommands": subcommands_for(name),
+                }
+            )
         rows.sort(key=lambda row: row["name"])
         return {"ok": True, "count": len(rows), "tools": rows}
 
@@ -2696,6 +2715,8 @@ class GridAPIServer(
                     server._json(self, 200, server._commands_info())
                 elif path == "/api/v1/plugins":
                     server._json(self, 200, server._plugins_info())
+                elif path == "/api/v1/plugins/catalog":
+                    server._json(self, 200, server._plugin_catalog_info())
                 elif path == "/api/v1/security":
                     server._json(self, 200, server._security_info())
                 elif path == "/api/v1/apikeys":
@@ -3097,6 +3118,10 @@ class GridAPIServer(
                     return
                 if path == "/api/v1/provider/models":
                     code, payload = server._provider_models(self._read_json())
+                    server._json(self, code, payload)
+                    return
+                if path == "/api/v1/plugins/catalog/import":
+                    code, payload = server._plugin_catalog_import(self._read_json() or {})
                     server._json(self, code, payload)
                     return
                 if path == "/api/v1/plugins/install":

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from grid_core.plugin_catalog_data import catalog_entries
+from grid_core.plugins import PluginError, PluginManager, plugin_root_from_config
 from grid_skilldocs import SkillDocManager
 from grid_skill_portability import (
     EXTERNAL_ROOT,
@@ -61,12 +62,70 @@ def _external_root(dest_root: Optional[Path | str] = None) -> Path:
     return Path(dest_root).expanduser() if dest_root else EXTERNAL_ROOT
 
 
+def _is_plugin_entry(entry: Dict[str, Any]) -> bool:
+    kind = str(entry.get("kind") or "").strip().lower()
+    return kind in ("plugin", "tool-plugin") or bool(entry.get("local_path"))
+
+
+def default_plugin_manager(plugin_manager: Optional[PluginManager] = None) -> PluginManager:
+    if plugin_manager is not None:
+        return plugin_manager
+    try:
+        from grid_core.config import load_config
+
+        config = load_config() or {}
+    except Exception:
+        config = {}
+    return PluginManager(plugin_root_from_config(config))
+
+
+def _plugin_id_for(entry: Dict[str, Any]) -> str:
+    return str(
+        entry.get("plugin_id")
+        or entry.get("install_as")
+        or entry.get("id")
+        or ""
+    ).strip()
+
+
+def plugin_catalog_entries(
+    plugin_manager: Optional[PluginManager] = None,
+) -> List[Dict[str, Any]]:
+    """Return catalog plugin entries annotated with local install status."""
+    manager = default_plugin_manager(plugin_manager)
+    rows: List[Dict[str, Any]] = []
+    for entry in _entries():
+        if not _is_plugin_entry(entry):
+            continue
+        row = dict(entry)
+        plugin_id = _plugin_id_for(row)
+        installed = bool(plugin_id and manager.info(plugin_id) is not None)
+        row["plugin_id"] = plugin_id
+        row["installed"] = installed
+        if installed:
+            status = "installed"
+        elif row.get("importable") and row.get("local_path"):
+            status = "importable"
+        else:
+            status = str(row.get("risk") or "reference-only")
+        row["status"] = status
+        rows.append(row)
+    return rows
+
+
 def is_entry_installed(
     entry: Dict[str, Any],
     dest_root: Optional[Path | str] = None,
     repo_root: Optional[Path | str] = None,
+    plugin_manager: Optional[PluginManager] = None,
 ) -> bool:
     root = Path(repo_root) if repo_root else Path(__file__).resolve().parent.parent
+    if _is_plugin_entry(entry):
+        plugin_id = _plugin_id_for(entry)
+        if not plugin_id:
+            return False
+        manager = default_plugin_manager(plugin_manager)
+        return manager.info(plugin_id) is not None
     if entry.get("bundled"):
         installed_path = str(entry.get("installed_path") or "").strip()
         if installed_path:
@@ -83,8 +142,10 @@ def catalog_list_text(
     *,
     dest_root: Optional[Path | str] = None,
     extra_entries: Optional[List[Dict[str, Any]]] = None,
+    plugin_manager: Optional[PluginManager] = None,
 ) -> str:
     entries = _entries(extra_entries)
+    manager = default_plugin_manager(plugin_manager)
     tokens = [token for token in re.split(r"\s+", str(query or "").lower().strip()) if token]
     matches = []
     for entry in entries:
@@ -98,8 +159,15 @@ def catalog_list_text(
         return f"No catalog entries matched '{query}'."
     lines = [f"GRID catalog ({len(matches)} of {len(entries)} entries):"]
     for entry in matches:
-        installed = is_entry_installed(entry, dest_root)
-        if entry.get("bundled"):
+        installed = is_entry_installed(entry, dest_root, plugin_manager=manager)
+        if _is_plugin_entry(entry):
+            if installed:
+                status = "installed"
+            elif entry.get("importable") and entry.get("local_path"):
+                status = "importable-local"
+            else:
+                status = str(entry.get("risk") or "reference-only")
+        elif entry.get("bundled"):
             status = "bundled" if installed else "missing"
         elif entry.get("importable"):
             status = "installed" if installed else "importable"
@@ -112,7 +180,7 @@ def catalog_list_text(
     lines.append("")
     lines.append(
         "Use `catalog_info <id>` for license/commit details and `catalog_import <id>` "
-        "(approval required) to install an importable pinned skill."
+        "(approval required) to install an importable pinned skill or local plugin."
     )
     return "\n".join(lines)
 
@@ -122,11 +190,13 @@ def catalog_info_text(
     *,
     dest_root: Optional[Path | str] = None,
     extra_entries: Optional[List[Dict[str, Any]]] = None,
+    plugin_manager: Optional[PluginManager] = None,
 ) -> str:
     entry = find_entry(entry_id, extra_entries)
     if entry is None:
         return f"No catalog entry with id '{entry_id}'. Use `catalog_list`."
-    installed = is_entry_installed(entry, dest_root)
+    manager = default_plugin_manager(plugin_manager)
+    installed = is_entry_installed(entry, dest_root, plugin_manager=manager)
     lines = [
         f"{entry.get('name')} ({entry.get('id')})",
         f"  kind:        {entry.get('kind', 'skill')}",
@@ -142,11 +212,26 @@ def catalog_info_text(
         lines.append(f"  commit:      {entry.get('commit')}")
     if entry.get("skill_path"):
         lines.append(f"  skill path:  {entry.get('skill_path')}")
+    if _is_plugin_entry(entry):
+        if entry.get("plugin_id"):
+            lines.append(f"  plugin id:   {entry.get('plugin_id')}")
+        if entry.get("local_path"):
+            lines.append(f"  local path:  {entry.get('local_path')}")
     if entry.get("install_as"):
         lines.append(f"  installs as: {entry.get('install_as')}")
     if entry.get("notes"):
         lines.append(f"  notes:       {entry.get('notes')}")
-    if entry.get("importable"):
+    if _is_plugin_entry(entry):
+        if entry.get("importable") and entry.get("local_path"):
+            lines.append(
+                "Import: `catalog_import "
+                + str(entry.get("id"))
+                + "` (approval required; installs the local plugin folder, "
+                "disabled until enabled, hash-verified; imports are local-only)."
+            )
+        else:
+            lines.append("Import: not importable by GRID (reference-only/license-gated).")
+    elif entry.get("importable"):
         lines.append(
             "Import: `catalog_import "
             + str(entry.get("id"))
@@ -212,6 +297,72 @@ def _symlink_in_tree(root: Path) -> Optional[str]:
     return None
 
 
+def _import_local_plugin(
+    entry: Dict[str, Any],
+    *,
+    plugin_manager: Optional[PluginManager] = None,
+    repo_root: Optional[Path | str] = None,
+) -> Dict[str, Any]:
+    clean_id = str(entry.get("id") or "")
+    if not entry.get("importable"):
+        reason = str(entry.get("risk") or "reference-only/bundled")
+        return {
+            "ok": False,
+            "error": (
+                f"entry '{clean_id}' is not importable ({reason}); "
+                f"license/notes: {entry.get('license')} — {entry.get('notes') or ''}"
+            ).strip(),
+        }
+    local_path = str(entry.get("local_path") or "").strip()
+    if not local_path:
+        return {
+            "ok": False,
+            "error": "plugin catalog imports are local-only (local_path required; no remote downloads)",
+        }
+    rel = Path(local_path)
+    if rel.is_absolute() or ".." in rel.parts:
+        return {"ok": False, "error": "invalid plugin local_path"}
+    root = Path(repo_root) if repo_root else Path(__file__).resolve().parent.parent
+    source = (root / rel).resolve()
+    try:
+        source.relative_to(root.resolve())
+    except ValueError:
+        return {"ok": False, "error": "plugin local_path escapes the checkout"}
+    if not source.is_dir():
+        return {"ok": False, "error": f"local plugin folder not found: {local_path}"}
+    manager = default_plugin_manager(plugin_manager)
+    try:
+        row = manager.install(source)
+    except PluginError as exc:
+        return {"ok": False, "error": str(exc)}
+    expected_id = str(entry.get("plugin_id") or "").strip()
+    if expected_id and row.get("id") != expected_id:
+        try:
+            manager.remove(str(row.get("id")))
+        except PluginError:
+            pass
+        return {
+            "ok": False,
+            "error": f"plugin id mismatch: expected {expected_id}, manifest declared {row.get('id')}",
+        }
+    return {
+        "ok": True,
+        "kind": "plugin",
+        "id": clean_id,
+        "plugin_id": row.get("id"),
+        "name": row.get("name"),
+        "version": row.get("version"),
+        "path": str(manager.plugin_dir(str(row.get("id")))),
+        "license": row.get("license"),
+        "plugin": row,
+        "enabled": False,
+        "note": (
+            "Installed from a local catalog folder, disabled by default; "
+            "review and enable it explicitly."
+        ),
+    }
+
+
 def import_catalog_entry(
     entry_id: str,
     *,
@@ -219,10 +370,16 @@ def import_catalog_entry(
     work_dir: Optional[Path | str] = None,
     extra_entries: Optional[List[Dict[str, Any]]] = None,
     timeout: float = 90.0,
+    plugin_manager: Optional[PluginManager] = None,
+    repo_root: Optional[Path | str] = None,
 ) -> Dict[str, Any]:
     entry = find_entry(entry_id, extra_entries)
     if entry is None:
         return {"ok": False, "error": f"catalog entry not found: {entry_id}"}
+    if _is_plugin_entry(entry):
+        return _import_local_plugin(
+            entry, plugin_manager=plugin_manager, repo_root=repo_root
+        )
     clean_id = str(entry.get("id"))
     if not entry.get("importable"):
         reason = str(entry.get("risk") or "reference-only/bundled")

@@ -380,14 +380,34 @@ class ClientPolishBrowserTests(unittest.TestCase):
         self.assertIn("/canvas", palette.inner_text())
         self.assertEqual(self.errors, [])
 
-    def test_settings_shows_plugins_card(self):
+    def test_settings_shows_plugins_card_and_catalog_import(self):
         page = self._open_page()
         page.locator(".workspace-tab", has_text="Settings").click()
         card = page.locator(".plugins-card")
         card.wait_for(timeout=5000)
-        text = card.inner_text()
-        self.assertIn("Plugins", text)
-        self.assertIn("No plugins installed yet", text)
+        self.assertIn("Plugins", card.inner_text())
+        self.assertIn("No plugins installed yet", card.inner_text())
+        catalog_row = page.locator('.plugin-catalog-row[data-catalog="grid-text-stats"]')
+        catalog_row.wait_for(timeout=5000)
+        self.assertIn("grid-text-stats", catalog_row.inner_text())
+        self.assertIn("AVAILABLE", catalog_row.inner_text())
+        catalog_row.locator(".plugin-catalog-import-btn").click()
+        catalog_row.locator(".plugin-catalog-confirm-btn").click()
+        installed = page.locator('.plugin-row[data-plugin="text-stats"]')
+        installed.wait_for(timeout=10000)
+        self.assertIn("DISABLED", installed.inner_text())
+        self.assertIn("VERIFIED", installed.inner_text())
+        self.assertIn("plugin_text_stats", installed.inner_text())
+        installed.locator(".plugin-toggle-btn").click()
+        page.wait_for_function(
+            "() => document.querySelector('.plugin-row[data-plugin=\"text-stats\"]')?.innerText.includes('ENABLED')",
+            timeout=10000,
+        )
+        installed.locator(".plugin-tool-row input").fill("hello world hello")
+        installed.locator(".plugin-run-btn").click()
+        result = page.locator(".plugin-result")
+        result.wait_for(timeout=10000)
+        self.assertIn('"words": 3', result.inner_text())
         self.assertEqual(self.errors, [])
 
 

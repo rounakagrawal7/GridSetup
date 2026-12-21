@@ -1,0 +1,12 @@
+{
+  "id": "text-stats",
+  "name": "Text Stats",
+  "version": "1.0.0",
+  "description": "Counts characters, words, lines and top terms from input text.",
+  "author": "GRID",
+  "license": "MIT",
+  "api_version": "1",
+  "kind": "tool",
+  "entry": "plugin.py",
+  "permissions": ["tool"]
+}

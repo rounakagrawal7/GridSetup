@@ -1,7 +1,11 @@
-"""Fail-closed local content plugin runtime.
+"""Fail-closed local plugin runtime.
 
-Plugins are local folders with ``grid-plugin.json`` adding prompts/skills only.
-Executable code plugins are deliberately rejected in this first runtime slice.
+Plugins are local folders with ``grid-plugin.json`` adding prompts/skills
+(content plugins) or a single pure-computation Python tool entry (tool
+plugins). Installs are disabled by default, hash-verified and audited.
+Tool plugins run in an isolated worker with an audit hook and no approval for
+filesystem/network/subprocess access. Enabled tool plugins are exposed to the
+normal agent tool registry under ``plugin_<id>``.
 """
 
 from __future__ import annotations
@@ -85,6 +89,14 @@ finally:
 
 class PluginError(ValueError):
     pass
+
+
+def plugin_root_from_config(config: Any = None) -> Path:
+    """Resolve the configured plugin storage directory (default refs/plugins)."""
+    cfg = config if isinstance(config, dict) else {}
+    section = cfg.get("plugins") if isinstance(cfg.get("plugins"), dict) else {}
+    raw = str(section.get("dir") or "refs/plugins").strip() or "refs/plugins"
+    return Path(raw).expanduser()
 
 
 def _sha256_tree(root: Path) -> str:
@@ -204,9 +216,18 @@ class PluginManager:
         self.root = Path(root) if root else Path("refs/plugins")
         self.installed_dir = self.root / "installed"
         self.state_file = self.root / "state.json"
+        self._state_sig: Optional[tuple] = None
         self._state: Dict[str, Any] = self._load()
 
+    def _state_signature(self) -> Optional[tuple]:
+        try:
+            stat = self.state_file.stat()
+            return (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            return None
+
     def _load(self) -> Dict[str, Any]:
+        self._state_sig = self._state_signature()
         try:
             data = json.loads(self.state_file.read_text(encoding="utf-8"))
             if isinstance(data, dict) and isinstance(data.get("plugins"), dict):
@@ -215,11 +236,17 @@ class PluginManager:
             pass
         return {"plugins": {}}
 
+    def _refresh_state(self) -> None:
+        sig = self._state_signature()
+        if sig != self._state_sig:
+            self._state = self._load()
+
     def _save(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         temp = self.state_file.with_suffix(".tmp")
         temp.write_text(json.dumps(self._state, indent=2), encoding="utf-8")
         temp.replace(self.state_file)
+        self._state_sig = self._state_signature()
 
     def _dir(self, plugin_id: str) -> Path:
         return self.installed_dir / plugin_id
@@ -234,6 +261,7 @@ class PluginManager:
             return False
 
     def list_plugins(self) -> List[Dict[str, Any]]:
+        self._refresh_state()
         rows = []
         for plugin_id in sorted(self._state.get("plugins", {})):
             row = dict(self._state["plugins"][plugin_id])
@@ -243,6 +271,7 @@ class PluginManager:
         return rows
 
     def info(self, plugin_id: str) -> Optional[Dict[str, Any]]:
+        self._refresh_state()
         row = self._state.get("plugins", {}).get(plugin_id)
         if not isinstance(row, dict):
             return None
@@ -252,6 +281,7 @@ class PluginManager:
         return item
 
     def install(self, source_dir: Path) -> Dict[str, Any]:
+        self._refresh_state()
         source = Path(source_dir).expanduser().resolve()
         manifest = validate_manifest(source)
         plugin_id = manifest["id"]
@@ -279,7 +309,11 @@ class PluginManager:
             shutil.rmtree(temp, ignore_errors=True)
         return self.info(plugin_id) or row
 
+    def plugin_dir(self, plugin_id: str) -> Path:
+        return self._dir(plugin_id)
+
     def set_enabled(self, plugin_id: str, enabled: bool) -> Dict[str, Any]:
+        self._refresh_state()
         row = self._state.get("plugins", {}).get(plugin_id)
         if not isinstance(row, dict):
             raise PluginError("plugin not found")
@@ -290,6 +324,7 @@ class PluginManager:
         return self.info(plugin_id) or row
 
     def remove(self, plugin_id: str) -> bool:
+        self._refresh_state()
         if plugin_id not in self._state.get("plugins", {}):
             raise PluginError("plugin not found")
         folder = self._dir(plugin_id)
@@ -307,6 +342,7 @@ class PluginManager:
             rows.append({
                 "id": row["id"],
                 "name": row["name"],
+                "version": row.get("version", ""),
                 "tool_name": row.get("tool_name") or f"plugin_{str(row['id']).replace('-', '_')}",
                 "description": row.get("description", ""),
                 "permissions": row.get("permissions", []),
