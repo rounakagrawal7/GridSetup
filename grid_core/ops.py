@@ -27,6 +27,7 @@ DEFAULT_STORAGE: Dict[str, Any] = {
     "prune_min_age_hours": 24,
 }
 PROTECTED_REFS = {
+    "design_reviews",
     "dna",
     "life",
     "meetings",

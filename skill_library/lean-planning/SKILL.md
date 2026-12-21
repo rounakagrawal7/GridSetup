@@ -55,6 +55,11 @@ planning.
    network/external effects, dependency installs, data migration/backup and
    rollback. Unattended or irreversible steps need explicit approval; keep
    existing fail-closed defaults.
+   **UI/design gate:** if the plan changes screens, components, copy or motion
+   and the direction is not already exact, read `DESIGN.md` and include a
+   2-3 variant Design Review phase using the `design-review` skill
+   (`grid_design_review.py`) before implementation; implement only the
+   approved `decision.json` variant.
 6. **Define change control.** If work is discovered outside the scope
    contract, record `CR-1: change — reason — impact`, do not implement it, and
    ask for approval before changing scope or plan.
