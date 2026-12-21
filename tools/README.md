@@ -11,6 +11,7 @@ not required to run GRID.
 | `boot_watch.py` | One-reboot visible-window and process logger for diagnosing startup popups. |
 | `life_monitor.py` | Poll a running host Life session, stop it at a cycle limit, and save the feed plus goals/diary to `logs/`. |
 | `check_secrets.py` | Fail CI when a tracked file contains a credential-shaped value; keeps the test-fixture allowlist small. |
+| `bench_load.py` | Run deterministic local load benchmarks (prompt build, command catalog, gateway status, tool parse, memory search, optional cold import) against generous JSON latency budgets. Use `--json` for machine-readable output or `--no-cold` to skip the subprocess import. |
 
 Install the optional dependencies for the pilot and boot watcher:
 
@@ -35,6 +36,9 @@ Start-Process wt.exe -ArgumentList @('powershell','-NoExit','-File', (Resolve-Pa
 
 # Scan tracked files for credential-shaped values
 .\.venv\Scripts\python.exe tools\check_secrets.py
+
+# Run the deterministic local load benchmarks (add --json for raw metrics)
+.\.venv\Scripts\python.exe tools\bench_load.py
 ```
 
 Logs are written under `logs/`, which is gitignored.
