@@ -1,4 +1,5 @@
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +9,8 @@ import requests
 from grid_api import GridAPIServer, ThreadStore
 from grid_core.plugins import PluginError, PluginManager, validate_manifest
 from grid_dna import DnaStore
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def make_plugin(root: Path, plugin_id: str = "demo-pack", *, kind: str = "content", extra: dict | None = None) -> Path:
@@ -312,6 +315,47 @@ class ToolPluginTests(unittest.TestCase):
             refused = import_catalog_entry("context-mode", plugin_manager=manager)
             self.assertFalse(refused["ok"])
             self.assertIn("not importable", refused["error"])
+
+    def test_plugin_install_ignores_generated_bytecode_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manager = PluginManager(root / "plugins")
+            source = self._make_tool(
+                root,
+                "cached-tool",
+                "def run(input):\n    return 'ok:' + input\n",
+            )
+            cache = source / "__pycache__"
+            cache.mkdir()
+            (cache / "plugin.cpython-312.pyc").write_bytes(b"\x00\x01")
+            (source / "plugin.pyo").write_bytes(b"\x00")
+            row = manager.install(source)
+            self.assertTrue(row["integrity_ok"])
+            installed = manager.plugin_dir("cached-tool")
+            self.assertFalse((installed / "__pycache__").exists())
+            self.assertFalse((installed / "plugin.pyo").exists())
+            manager.set_enabled("cached-tool", True)
+            self.assertEqual(manager.run_tool("cached-tool", "value"), "ok:value")
+
+    def test_catalog_import_ignores_bytecode_cache_in_checkout(self):
+        from grid_core.plugin_catalog import import_catalog_entry
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            source = repo / "examples" / "plugins" / "text-stats"
+            shutil.copytree(ROOT / "examples" / "plugins" / "text-stats", source)
+            cache = source / "__pycache__"
+            cache.mkdir()
+            (cache / "plugin.cpython-312.pyc").write_bytes(b"\x00")
+            manager = PluginManager(repo / "installed-plugins")
+            result = import_catalog_entry(
+                "grid-text-stats", plugin_manager=manager, repo_root=repo
+            )
+            self.assertTrue(result["ok"], result)
+            self.assertTrue(result["plugin"]["integrity_ok"])
+            self.assertFalse(
+                (manager.plugin_dir("text-stats") / "__pycache__").exists()
+            )
 
 
 class FakeBackend:

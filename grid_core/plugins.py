@@ -99,11 +99,19 @@ def plugin_root_from_config(config: Any = None) -> Path:
     return Path(raw).expanduser()
 
 
+def _is_generated_bytecode(relative: Path) -> bool:
+    """Ignore Python bytecode caches created by compileall/tests."""
+    return "__pycache__" in relative.parts or relative.suffix.lower() in (".pyc", ".pyo")
+
+
 def _sha256_tree(root: Path) -> str:
     digest = hashlib.sha256()
     for path in sorted(p for p in root.rglob("*") if p.is_file()):
-        rel = path.relative_to(root).as_posix()
-        digest.update(rel.encode("utf-8"))
+        rel = path.relative_to(root)
+        if _is_generated_bytecode(rel):
+            continue
+        rel_posix = rel.as_posix()
+        digest.update(rel_posix.encode("utf-8"))
         digest.update(b"\0")
         digest.update(path.read_bytes())
         digest.update(b"\0")
@@ -169,11 +177,13 @@ def validate_manifest(folder: Path) -> Dict[str, Any]:
     files = []
     total = 0
     for path in sorted(folder.rglob("*")):
+        rel = path.relative_to(folder)
+        if _is_generated_bytecode(rel):
+            continue
         if path.is_symlink():
             raise PluginError("plugin folders may not contain symlinks")
         if path.is_dir():
             continue
-        rel = path.relative_to(folder)
         rel_posix = rel.as_posix()
         if rel_posix == "grid-plugin.json":
             continue
@@ -291,7 +301,12 @@ class PluginManager:
         temp = Path(tempfile.mkdtemp(prefix=f".{plugin_id}-", dir=str(self.installed_dir)))
         try:
             target = temp / plugin_id
-            shutil.copytree(source, target, symlinks=False)
+            shutil.copytree(
+                source,
+                target,
+                symlinks=False,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
+            )
             sha = _sha256_tree(target)
             final = self._dir(plugin_id)
             if final.exists():
