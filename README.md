@@ -896,7 +896,11 @@ python skill_cli.py import C:\path\to\skill   # → skill_library/external/<name
 python skill_cli.py list
 python skill_cli.py validate
 python skill_cli.py export <name> C:\path\to\export
+python skill_cli.py import-bundle C:\path\to\plugin   # skills/ only from Codex/Cursor/Claude plugin bundles
+python skill_cli.py export-bundle C:\path\to\export --skill figures
 ```
+
+`import-bundle` and `catalog import-bundle <dir>` recognise `.codex-plugin/plugin.json`, `.cursor-plugin/plugin.json`, `.claude-plugin/plugin.json` and root `plugin.json` bundles; only `SKILL.md` folders are imported (prefixed names like `stitch::skill` are normalized when the suffix matches the folder), root LICENSE/NOTICE files are copied and MCP/commands/hooks/rules files are listed as reference-only and never executed. `export-bundle` writes a portable Agent Skills `skills/<name>/SKILL.md` layout; nothing is auto-downloaded or auto-enabled.
 
 GRID-only tool skills (`text_stats`, `goal_contract`) use underscores and ship as Python modules under `skills/`.
 
@@ -921,10 +925,41 @@ still subject to `allow`, `deny`, read-only mode and approvals). Raw
 `mcp_servers`, `mcp_tools <server>` and `mcp_call <server> <tool> <json>` remain
 available. Optional per-server settings: `allow`, `timeout`, `max_tools`,
 `schema_max_chars`, `tool_cache_seconds`, `reconnect_attempts`,
-`reconnect_backoff_seconds`, and `oauth.token_file` (injected into the server
-env as `MCP_OAUTH_TOKEN` / `MCP_AUTHORIZATION` without putting secrets in
+`reconnect_backoff_seconds`, and `oauth.token_file` (injected into the stdio
+server env as `MCP_OAUTH_TOKEN` / `MCP_AUTHORIZATION` without putting secrets in
 config, prompts or status). `mcp_call` and virtual MCP calls follow the
 permission policy.
+
+Remote Streamable HTTP MCP servers use `url` instead of `command`/`args`
+(JSON-RPC responses may be JSON or SSE; legacy SSE-only endpoints are rejected).
+Remote requests pass through `security.network` egress policy, so add the host
+to `security.network.allow` first. OAuth 2.0 authorization-code + PKCE with
+automatic token refresh is built in:
+
+```json
+"mcp_servers": {
+  "remote-example": {
+    "url": "https://mcp.example.com/mcp",
+    "oauth": {
+      "client_id": "grid-client",
+      "redirect_uri": "http://127.0.0.1:8765/callback",
+      "scopes": ["mcp:read"]
+    }
+  }
+}
+```
+
+```powershell
+python grid_mcp.py auth remote-example   # prints the OAuth URL + state; saves run/mcp_oauth/remote-example.json after approval
+python grid_mcp.py auth remote-example --code <CODE> --state <STATE>
+python grid_mcp.py refresh remote-example
+python grid_mcp.py tools remote-example
+```
+
+OAuth endpoints are discovered from RFC 9728/8414 metadata when not set
+explicitly (`authorization_url` / `token_url`), and a dynamic registration
+endpoint is used when present and no `client_id` is supplied. Tokens are saved
+with user-only permissions and never printed or added to prompts.
 
 Run GRID as a read-only MCP server for Claude Code, Codex, Cursor or OpenCode:
 
@@ -932,7 +967,12 @@ Run GRID as a read-only MCP server for Claude Code, Codex, Cursor or OpenCode:
 python grid_mcp_server.py
 ```
 
-It exposes system info, files, DNS, web, documents and skills — never `/life`, shell, writes, email, radio, satellite or hardware.
+It exposes system info, files, DNS, web, documents and skills — plus read-only
+GRID helpers `memory_search` (local DuckDB atoms/scenarios/refs),
+`storage_briefing` (never prunes), `life_status` (identity name, pause state
+and counts only; no goal titles, commitments, diary or events) and
+`skills_list`. It never exposes `/life` mutations, shell, writes, email,
+radio, satellite or hardware.
 
 **Connect OpenCode:**
 

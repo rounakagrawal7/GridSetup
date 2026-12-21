@@ -263,6 +263,16 @@ class CatalogTests(unittest.TestCase):
             "context-mode",
             "magnitude",
             "anthropics-skills",
+            "mattpocock-tdd",
+            "gemini-api-dev",
+            "mengto-no-ai-design-slop",
+            "mengto-landing-page-to-tutorial",
+            "explainer-video",
+            "cinetic-studio",
+            "paperdraw",
+            "stitch-extract-design-md",
+            "stitch-generate-design",
+            "stitch-design-md",
         ):
             self.assertIn(expected, entries)
         listing = catalog_list_text("security")

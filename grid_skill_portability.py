@@ -180,3 +180,74 @@ def export_skill(
         ),
         "description": exported.description,
     }
+
+
+def export_skill_bundle(
+    names: Optional[List[str]],
+    dest_root: Path,
+    include_manifest: bool = False,
+    roots: Optional[List[Path]] = None,
+) -> Dict[str, Any]:
+    """Export one or more skills into a portable ``skills/<name>/`` layout."""
+    manager = SkillDocManager(roots) if roots else SkillDocManager()
+    requested = [str(name or "").strip() for name in (names or []) if str(name or "").strip()]
+    if requested:
+        selected = []
+        seen = set()
+        for name in requested:
+            doc = manager.skills.get(name)
+            if doc is None:
+                raise SkillPortabilityError(f"skill '{name}' not found")
+            if doc.error:
+                raise SkillPortabilityError(f"skill '{name}' is invalid: {doc.error}")
+            if doc.name in seen:
+                continue
+            seen.add(doc.name)
+            selected.append(doc)
+    else:
+        selected = sorted(manager.valid(), key=lambda item: item.name)
+    if not selected:
+        raise SkillPortabilityError("no valid skills to export")
+    destination_root = Path(dest_root).expanduser().resolve()
+    if destination_root.exists() and any(destination_root.iterdir()):
+        raise SkillPortabilityError(
+            f"destination already exists and is not empty: {destination_root}"
+        )
+    destination_root.mkdir(parents=True, exist_ok=True)
+    exported: List[Dict[str, Any]] = []
+    skip: Set[str] = set() if include_manifest else {"manifest.json"}
+    for doc in selected:
+        destination = destination_root / "skills" / doc.name
+        if destination.exists():
+            raise SkillPortabilityError(f"destination already exists: {destination}")
+        _copy_package(doc.root, destination, skip)
+        _copy_package_license_notice(doc.root, destination)
+        exported.append(
+            {
+                "name": doc.name,
+                "source": doc.source,
+                "path": str(destination),
+                "agent_compatible_name": is_agent_skill_name(doc.name),
+            }
+        )
+    return {
+        "ok": True,
+        "destination": str(destination_root),
+        "count": len(exported),
+        "skills": exported,
+        "layout": "Agent Skills (skills/<name>/SKILL.md)",
+    }
+
+
+def _copy_package_license_notice(source: Path, destination: Path) -> None:
+    for pattern in ("LICENSE*", "NOTICE*", "COPYING*"):
+        for candidate in sorted(source.glob(pattern)):
+            if not candidate.is_file() or candidate.is_symlink():
+                continue
+            target = destination / candidate.name
+            if target.exists():
+                continue
+            try:
+                shutil.copy2(candidate, target)
+            except OSError:
+                continue

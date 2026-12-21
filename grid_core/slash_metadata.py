@@ -45,7 +45,7 @@ SLASH_COMMANDS = {
 }
 
 SLASH_SUBCOMMANDS = {
-    "/catalog": ["list", "info", "installed", "import", "help"],
+    "/catalog": ["list", "info", "installed", "import", "import-bundle", "help"],
     "/cli_harness": [
         "list", "search", "categories", "info", "installed", "install", "run", "help",
     ],

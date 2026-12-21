@@ -28,6 +28,9 @@ Usage:
   catalog installed          Show installed/bundled entries
   catalog import <id>        Import a pinned skill into skill_library/external/
                              or a local catalog plugin folder (approval required)
+  catalog import-bundle <dir> Import only SKILL.md skills from a local
+                             .codex/.cursor/.claude-plugin bundle (no scripts/
+                             MCP/hooks executed; reference files listed only)
   catalog help               Show this help
 
 Import safety:
@@ -80,6 +83,37 @@ def catalog_main(input_str: str = "") -> str:
             else:
                 kind = "bundled" if entry.get("bundled") else "imported"
             lines.append(f"  {str(entry.get('id')):<34} [{kind}] {entry.get('name')}")
+        return "\n".join(lines)
+    if command == "import-bundle":
+        from pathlib import Path
+
+        from grid_core.plugin_bundle import import_plugin_bundle
+
+        if not rest:
+            return "Usage: catalog import-bundle <local-bundle-folder>"
+        result = import_plugin_bundle(Path(rest.split(maxsplit=1)[0]))
+        if not result.get("ok"):
+            lines = [f"Bundle import failed: {result.get('error')}"]
+            for item in result.get("skipped") or []:
+                lines.append(f"  skipped {item.get('path')}: {item.get('error')}")
+            return "\n".join(lines)
+        bundle = result.get("bundle") or {}
+        lines = [
+            f"Imported {result.get('count', 0)} skill(s) from "
+            f"{bundle.get('name') or rest} ({bundle.get('format')} bundle):"
+        ]
+        for item in result.get("imported") or []:
+            lines.append(f"  - {item.get('name')} -> {item.get('path')}")
+            scripts = item.get("scripts_not_executed") or []
+            if scripts:
+                lines.append(
+                    "    scripts present (NOT executed; review before use): "
+                    + ", ".join(scripts[:8])
+                )
+        refs = bundle.get("reference_only") or []
+        if refs:
+            lines.append("  reference only (not imported/executed): " + ", ".join(refs))
+        lines.append("  " + str(result.get("note") or ""))
         return "\n".join(lines)
     if command == "import":
         if not rest:

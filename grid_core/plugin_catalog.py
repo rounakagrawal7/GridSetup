@@ -455,10 +455,14 @@ def import_catalog_entry(
         symlink = _symlink_in_tree(repo)
         if symlink:
             return {"ok": False, "error": f"repository contains a symlink: {symlink}"}
-        rel_skill = str(entry.get("skill_path") or "").strip().strip("/")
-        if not rel_skill or ".." in Path(rel_skill).parts:
+        rel_skill = str(entry.get("skill_path") or ".").strip().strip("/") or "."
+        if ".." in Path(rel_skill).parts:
             return {"ok": False, "error": "invalid skill_path"}
-        skill_src = (repo / rel_skill).resolve()
+        skill_src = (
+            repo.resolve()
+            if rel_skill == "."
+            else (repo / rel_skill).resolve()
+        )
         try:
             skill_src.relative_to(repo.resolve())
         except ValueError:
@@ -468,14 +472,18 @@ def import_catalog_entry(
         license_ok, license_error = _validate_license(repo, entry)
         if not license_ok:
             return {"ok": False, "error": license_error}
-        try:
-            validate_agent_skill(skill_src, require_agent_name=True)
-        except SkillPortabilityError as exc:
-            return {"ok": False, "error": f"skill validation failed: {exc}"}
-        # Copy into a staging folder named install_as so validation/discovery match.
         staged = Path(temp) / "package" / install_as
         staged.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(skill_src, staged, symlinks=True)
+        shutil.copytree(
+            skill_src,
+            staged,
+            symlinks=True,
+            ignore=shutil.ignore_patterns(".git", "__pycache__", ".DS_Store"),
+        )
+        if entry.get("normalize_prefixed_name"):
+            from grid_core.plugin_bundle import _normalize_prefixed_skill_name
+
+            _normalize_prefixed_skill_name(staged)
         try:
             validate_agent_skill(staged, require_agent_name=True)
             imported = import_skill(staged, dest_root=target_root, force=False)
