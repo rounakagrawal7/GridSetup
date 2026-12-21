@@ -74,5 +74,12 @@ py-modules = [
     "grid_ui",
     "grid_video",
     "grid_vision",
+    "grid_meetings",
+    "grid_design_review",
+    "grid_pilot",
+    "grid_pilot_mcp",
+    "grid_fleet",
+    "grid_outcomes",
+    "grid_rea_evidence",
     "skill_cli",
 ]

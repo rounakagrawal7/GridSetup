@@ -102,4 +102,10 @@ def prepare_runtime_home() -> Path:
                 shutil.copytree(source, destination)
             except OSError:
                 pass
+    design = source_root / "DESIGN.md"
+    if design.is_file() and not (home / "DESIGN.md").exists():
+        try:
+            shutil.copy2(design, home / "DESIGN.md")
+        except OSError:
+            pass
     return home

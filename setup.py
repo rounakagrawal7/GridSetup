@@ -58,6 +58,8 @@ def _data_files():
 
     for entry in _tracked("config.example.json"):
         add(entry, "share/grid")
+    for entry in _tracked("DESIGN.md"):
+        add(entry, "share/grid")
     for entry in _tracked("web/dist"):
         path = Path(entry)
         destination = "share/grid"

@@ -323,6 +323,7 @@ SUBCOMMANDS: Dict[str, List[Dict[str, Any]]] = {
     ],
     "ops": [
         _cmd("audit", "Security/config audit; add --fix for safe fixes: [--fix]", "audit "),
+        _cmd("doctor", "Local sandbox doctor: Docker, backends, Landlock: [--json]", "doctor "),
         _cmd("storage", "Show storage usage vs budgets"),
         _cmd("briefing", "Storage briefing with disk free space and trend: [options]", "briefing "),
         _cmd("prune", "Archive+remove oldest files over budgets"),

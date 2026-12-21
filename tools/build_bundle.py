@@ -20,6 +20,7 @@ TOP_LEVEL = [
     "README.md",
     "LICENSE.md",
     "THIRD_PARTY_NOTICES.md",
+    "DESIGN.md",
     "GRID_Tools_Test_Guide.docx",
     "config.example.json",
     "requirements.txt",

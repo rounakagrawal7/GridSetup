@@ -40,6 +40,7 @@ TOP_FILES = [
     "LICENSE.md",
     "THIRD_PARTY_NOTICES.md",
     "CHANGELOG.md",
+    "DESIGN.md",
     "config.example.json",
     "requirements.txt",
     "requirements-standalone.txt",

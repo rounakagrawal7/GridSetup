@@ -23,8 +23,8 @@ class ConsistencyTests(unittest.TestCase):
 
     def test_readme_counts(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("92 tools in a default checkout", readme)
-        self.assertIn("92 tools across 16 capability groups", readme)
+        self.assertIn("94 tools in a default checkout", readme)
+        self.assertIn("94 tools across 16 capability groups", readme)
         self.assertIn("16 capability groups", readme)
         for stale in (
             "91 tools", "90 tools", "89 tools", "88 tools", "87 tools",
@@ -35,8 +35,13 @@ class ConsistencyTests(unittest.TestCase):
     def test_tool_registry_matches_readme_count(self):
         from grid_tools import Tools
 
-        self.assertEqual(len(Tools.registry), 92)
-        self.assertTrue({"video", "last30days", "cli_harness", "machines", "catalog", "ops"} <= set(Tools.registry))
+        self.assertEqual(len(Tools.registry), 94)
+        self.assertTrue(
+            {
+                "video", "last30days", "cli_harness", "machines", "catalog", "ops",
+                "meetings", "pilot",
+            } <= set(Tools.registry)
+        )
 
     def test_changelog_status(self):
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")

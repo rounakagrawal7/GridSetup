@@ -57,7 +57,7 @@ SLASH_SUBCOMMANDS = {
         "new", "import", "transcribe", "list", "show", "search", "apply",
         "calendar", "delete", "doctor", "help",
     ],
-    "/ops": ["audit", "storage", "briefing", "prune", "diagnostics", "help"],
+    "/ops": ["audit", "doctor", "storage", "briefing", "prune", "diagnostics", "help"],
     "/video": [
         "list", "doctor", "contract", "mcp", "probe", "cut", "fit", "join",
         "caption", "loudness", "silence", "audio", "export", "check", "verify",

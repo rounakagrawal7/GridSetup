@@ -65,10 +65,16 @@ def _row(data: Dict[str, Any], name: str) -> Dict[str, Any]:
             "successes": 0,
             "failures": 0,
             "dna_applied": 0,
+            "verified_successes": 0,
+            "verified_failures": 0,
             "last_used": "",
+            "last_verified": "",
             "last_error": "",
         }
         skills[name] = row
+    row.setdefault("verified_successes", 0)
+    row.setdefault("verified_failures", 0)
+    row.setdefault("last_verified", "")
     return row
 
 
@@ -127,6 +133,33 @@ def record_skill_outcome(
     return record_skill_usage(name, "outcome", ok=ok, note=note, path=path)
 
 
+def record_verified_outcome(
+    name: str,
+    ok: bool = True,
+    note: str = "",
+    path: Optional[Path | str] = None,
+) -> bool:
+    """Record a verification-gated outcome for a skill (not just usage count)."""
+    clean = str(name or "").strip().lower()
+    if not USAGE_NAME_RE.match(clean):
+        return False
+    file_path = usage_path(path)
+    with _LOCK:
+        data = _read(file_path)
+        row = _row(data, clean)
+        if ok:
+            row["verified_successes"] = int(row.get("verified_successes") or 0) + 1
+        else:
+            row["verified_failures"] = int(row.get("verified_failures") or 0) + 1
+            if note:
+                row["last_error"] = str(note)[:300]
+        row["last_verified"] = _now()
+        row["last_used"] = _now()
+        data["updated_at"] = _now()
+        _write(file_path, data)
+    return True
+
+
 def load_usage(path: Optional[Path | str] = None) -> Dict[str, Any]:
     with _LOCK:
         return _read(usage_path(path))
@@ -146,7 +179,10 @@ def usage_rows(path: Optional[Path | str] = None) -> List[Dict[str, Any]]:
                 "successes": int(info.get("successes") or 0),
                 "failures": int(info.get("failures") or 0),
                 "dna_applied": int(info.get("dna_applied") or 0),
+                "verified_successes": int(info.get("verified_successes") or 0),
+                "verified_failures": int(info.get("verified_failures") or 0),
                 "last_used": str(info.get("last_used") or ""),
+                "last_verified": str(info.get("last_verified") or ""),
                 "last_error": str(info.get("last_error") or ""),
             }
         )
@@ -168,12 +204,16 @@ def usage_report_text(limit: int = 20, path: Optional[Path | str] = None) -> str
     total_reads = sum(row["reads"] for row in rows)
     lines = [
         f"Skill usage ({len(rows)} tracked, {total_loads} loads, {total_reads} reads):",
-        "  skill                     loads reads  ok fail  last used",
+        "  skill                     loads reads  ok fail  verified  last used",
     ]
     for row in rows[: max(1, int(limit))]:
+        verified = (
+            f"{row.get('verified_successes', 0)}/{row.get('verified_failures', 0)}"
+        )
         lines.append(
             f"  {row['name'][:24]:<24} {row['loads']:>5} {row['reads']:>5} "
-            f"{row['successes']:>3} {row['failures']:>4}  {row['last_used'] or '-'}"
+            f"{row['successes']:>3} {row['failures']:>4}  {verified:>8}  "
+            f"{row['last_used'] or '-'}"
         )
     suggestions = usage_suggestions(path=path)
     if suggestions:
@@ -190,11 +230,21 @@ def usage_suggestions(
     """Static suggestions only — any change still needs human-approved DNA."""
     rows = usage_rows(path)
     suggestions: List[str] = []
+    proven = sorted(
+        (row for row in rows if row.get("verified_successes", 0) > 0),
+        key=lambda row: (-int(row.get("verified_successes") or 0), row.get("last_verified", "")),
+    )
+    for row in proven[:3]:
+        suggestions.append(
+            f"- {row['name']}: {row['verified_successes']} verified success(es) — "
+            "proven strategy; keep using it and consider a human-reviewed DNA/skill "
+            "refinement only after reviewing the evidence (human approval required)."
+        )
     for row in rows:
         name = row["name"]
         loads, reads = row["loads"], row["reads"]
         successes, failures = row["successes"], row["failures"]
-        if loads >= min_loads and not row["dna_applied"]:
+        if loads >= min_loads and not row["dna_applied"] and row.get("verified_successes", 0) == 0:
             suggestions.append(
                 f"- {name}: loaded {loads}x with no DNA refinement yet — review it "
                 f"with `/jobs show {name}` or draft an improvement via `/dna` "

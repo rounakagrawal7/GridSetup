@@ -379,9 +379,13 @@ class CommandHandlersMixin:
         status = security_status({"security": security})
         network = status["network"]
         sandbox = status["sandbox"]
+        landlock = status.get("landlock") or {}
         lines = [
             f"Network: {network.get('mode')} (allow={len(network.get('allow') or [])}, deny={len(network.get('deny') or [])})",
             f"Sandbox: {sandbox.get('mode')} · effective={status.get('effective_sandbox')} · docker={'yes' if status.get('docker_available') else 'no'}",
+            f"Landlock: {'available' if landlock.get('available') else 'unavailable'}"
+            + (f" (ABI v{landlock.get('abi_version')})" if landlock.get("abi_version") else "")
+            + (f" - {landlock.get('reason')}" if landlock.get("reason") else ""),
             f"Trusted local: {'ON' if status.get('trusted_local') else 'OFF'}",
             "Usage: /security [status|safe|trusted_local|allow <host>|deny <host>|remove <host>]",
         ]

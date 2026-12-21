@@ -496,5 +496,51 @@
     "check_interval_hours": 24,
     "check_timeout_seconds": 8,
     "download_dir": "run/updates"
+  },
+  "meetings": {
+    "dir": "refs/meetings"
+  },
+  "design_review": {
+    "dir": "refs/design_reviews"
+  },
+  "pilot": {
+    "dir": "run/pilot",
+    "driver": "none",
+    "cancel_seconds": 3,
+    "retention_days": 7,
+    "blocked_apps": []
+  },
+  "fleet": {
+    "dir": "run/fleet"
+  },
+  "verified_outcomes": {
+    "path": "refs/verified_outcomes.json",
+    "auto_record": true
+  },
+  "missions": {
+    "enabled": true,
+    "inject_rules": true,
+    "persist_daily": true,
+    "daily_file": "run/missions/daily.json",
+    "per_run": {
+      "max_tokens": 120000,
+      "max_cost_usd": 10.0,
+      "max_seconds": 1800,
+      "max_tool_calls": 80,
+      "max_external_actions": 20
+    },
+    "daily": {
+      "max_tokens": 10000000,
+      "max_cost_usd": 500.0,
+      "max_seconds": 20000,
+      "max_tool_calls": 20000,
+      "max_external_actions": 1000
+    },
+    "rules": [
+      "Stay within the user's stated scope and workspace; do not invent new goals.",
+      "Ask for approval before external, destructive, credential-sensitive or paid actions.",
+      "Stop and hand off clearly when a budget is reached; never bypass budgets or approvals.",
+      "Prefer verified outcomes and report what was actually checked."
+    ]
   }
 }

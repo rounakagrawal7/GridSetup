@@ -23,6 +23,7 @@ def _run_process(
     cancel_token: Any = None,
     cwd: Optional[str] = None,
     shell: bool = False,
+    preexec_fn: Any = None,
     missing_message: str = "Error: executable not found.",
     timeout_message: str = "Command timed out ({timeout}s) in sandbox.",
     error_prefix: str = "Command error",
@@ -41,6 +42,8 @@ def _run_process(
         }
         if cwd:
             kwargs["cwd"] = cwd
+        if preexec_fn is not None:
+            kwargs["preexec_fn"] = preexec_fn
         if shell:
             process = subprocess.Popen(args, shell=True, **kwargs)
         else:
@@ -127,12 +130,27 @@ class HostExecutionBackend(ExecutionBackend):
 
     def run(self, job: ExecutionJob, cancel_token: Any = None) -> ExecutionResult:
         cwd = job.workspace if job.workspace and os.path.isdir(job.workspace) else None
+        preexec_fn = None
+        if bool((self.policy or {}).get("landlock_enforce")):
+            from grid_core.landlock import LandlockError, build_landlock_preexec
+
+            try:
+                preexec_fn = build_landlock_preexec(cwd or os.getcwd())
+            except LandlockError as exc:
+                return ExecutionResult(
+                    ok=False,
+                    status="error",
+                    error=f"Landlock enforcement requested but unavailable: {exc}",
+                    backend=self.name,
+                    job_id=job.job_id,
+                )
         return _run_process(
             job.command,
             timeout=job.timeout,
             cancel_token=cancel_token,
             cwd=cwd,
             shell=True,
+            preexec_fn=preexec_fn,
             missing_message="Error: executable not found.",
             timeout_message=f"Command timed out ({max(1, int(job.timeout))}s).",
             error_prefix="Error",
@@ -141,12 +159,17 @@ class HostExecutionBackend(ExecutionBackend):
         )
 
     def status(self) -> Dict[str, Any]:
-        return {
+        status = {
             "backend": self.name,
             "configured": True,
             "available": True,
             "supports_stream": True,
         }
+        if bool((self.policy or {}).get("landlock_enforce")):
+            from grid_core.landlock import landlock_status
+
+            status["landlock"] = landlock_status()
+        return status
 
 
 @register_execution_backend

@@ -1,6 +1,6 @@
 # Prompt, tools and context
 
-GRID keeps all **92 tools** available without describing every tool on every
+GRID keeps all **94 tools** available without describing every tool on every
 model call. The default **compact** prompt is roughly 1.9k estimated tokens in
 text mode, or about 2.6k estimated tokens including the native schemas for the
 core tools (4 characters per token estimate). The previous layout was about
@@ -36,7 +36,7 @@ The compact prompt always describes these 16 core tools directly:
 `skill_search`, `skill_load`, `skills_list`, `tool_search`, `tool_describe`,
 `tool_call`.
 
-The other 80 registry tools are listed by name and group only. To use one:
+The other 82 registry tools are listed by name and group only. To use one:
 
 1. `tool_search <query>` finds matching deferred tools (an empty query lists
    groups).
@@ -46,7 +46,7 @@ The other 80 registry tools are listed by name and group only. To use one:
 
 `tool_search`, `tool_describe`, `tool_call` and `skills_list` are meta-tools:
 they are callable everywhere a tool is allowed, but they are kept outside the
-92-tool registry so existing counts, clients and `/api/v1/tools` stay stable.
+94-tool registry so existing counts, clients and `/api/v1/tools` stay stable.
 Dynamic skills created with `save_skill` join the deferred catalog under
 `Other`.
 
@@ -232,7 +232,7 @@ limit it compacts at 24k estimated tokens and keeps about 6k. Override with
   `min_observations` samples.
 - **Prompt snapshots:** `tests/fixtures/prompt_snapshot.json` commits the
   deterministic text + native prompt surface, active/core tool names, native
-  specs and budget stats for the 92-tool registry.
+  specs and budget stats for the 94-tool registry.
   `python tools/check_prompt_snapshot.py` (CI) prints a unified diff on drift;
   `--update` intentionally refreshes the fixture after review.
 

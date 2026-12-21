@@ -33,6 +33,8 @@ from grid_core.ops import (
     diagnostics_bundle,
     prune_report_text,
     prune_storage,
+    sandbox_doctor,
+    sandbox_doctor_text,
     storage_briefing,
     storage_briefing_text,
     storage_report_text,
@@ -44,6 +46,8 @@ Usage:
   ops audit [--fix]        Security/config audit; --fix applies safe fixes
                            (close open network allowlist, remove * wildcards,
                            reset host sandbox to docker/auto)
+  ops doctor [--json]      Local sandbox doctor: Docker, execution backends and
+                           Linux Landlock availability/enforcement status
   ops storage              Show refs/logs/run/archive usage vs budgets
   ops briefing [options]   Read-only storage briefing: disk free space, GRID
                            budgets, largest files, optional focus folder and
@@ -169,6 +173,11 @@ def _run_ops_command(
         elif fix and not result.get("fixes"):
             text += "\nNo safe automatic fixes were needed."
         return text
+    if command == "doctor":
+        report = sandbox_doctor(config, base)
+        if "--json" in rest.split():
+            return json.dumps(report, indent=2, ensure_ascii=False)
+        return sandbox_doctor_text(report)
     if command == "storage":
         return storage_report_text(config, base)
     if command == "briefing":
@@ -214,7 +223,7 @@ def ops_main(input_str: str = "") -> str:
     rest = parts[1].strip() if len(parts) > 1 else ""
     if command in ("list", "status"):
         return _run_ops_command("storage", rest)
-    if command not in ("audit", "storage", "briefing", "prune", "diagnostics"):
+    if command not in ("audit", "doctor", "storage", "briefing", "prune", "diagnostics"):
         return f"Unknown ops command '{parts[0]}'. Use `ops help`."
     return _run_ops_command(command, rest)
 
@@ -228,6 +237,9 @@ def _cli_main(argv: Optional[list[str]] = None) -> int:
     rest = " ".join(args[1:])
     if command == "audit":
         print(_run_ops_command("audit", rest))
+        return 0
+    if command == "doctor":
+        print(_run_ops_command("doctor", rest))
         return 0
     if command == "storage":
         print(_run_ops_command("storage", rest))

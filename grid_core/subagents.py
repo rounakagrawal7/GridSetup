@@ -17,6 +17,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from grid_core.untrusted import wrap_untrusted_tool_output
+
 DEFAULT_POLICY: Dict[str, Any] = {
     "enabled": True,
     "max_depth": 1,
@@ -861,10 +863,14 @@ def run_subagent(
                 messages.append(
                     {
                         "role": "user",
-                        "content": (
-                            f"[Subagent tool result for {tool_name}]:\n{clipped}\n\n"
-                            "Continue based on this result. When finished, reply "
-                            "with the final answer and no tool call."
+                        "content": wrap_untrusted_tool_output(
+                            tool_name,
+                            clipped,
+                            header=f"[Subagent tool result for {tool_name}]:",
+                            extra_instruction=(
+                                "Continue based on this result. When finished, reply "
+                                "with the final answer and no tool call."
+                            ),
                         ),
                     }
                 )

@@ -137,7 +137,7 @@ class FakeRecaller:
 
 class PromptSurfaceTests(unittest.TestCase):
     def test_tool_metadata_and_core_set_preserved(self):
-        self.assertEqual(len(Tools.registry), 92)
+        self.assertEqual(len(Tools.registry), 94)
         self.assertEqual(len(Tools.meta_registry), 4)
         for name, info in Tools.registry.items():
             for key in (
@@ -163,7 +163,7 @@ class PromptSurfaceTests(unittest.TestCase):
         self.assertNotIn("browser", CORE_TOOLS)
         registered_core = [name for name in CORE_TOOLS if name in Tools.registry]
         self.assertEqual(len(registered_core), 12)
-        self.assertEqual(len(Tools.registry) - len(registered_core), 80)
+        self.assertEqual(len(Tools.registry) - len(registered_core), 82)
 
     def test_visible_tools_respect_enabled_and_policy_deny(self):
         registry = Tools.all_registry()
@@ -563,7 +563,10 @@ class NativeOrchestratorTests(unittest.TestCase):
         self.assertEqual(tool_messages[0]["tool_call_id"], "call_1")
         self.assertIn("camera_check", tool_messages[0]["content"])
         self.assertEqual(tool_messages[1]["tool_call_id"], "call_2")
-        self.assertTrue(tool_messages[1]["content"].startswith(str(Tools.workspace)))
+        tool_content = tool_messages[1]["content"]
+        self.assertIn(str(Tools.workspace), tool_content)
+        self.assertIn('<untrusted_tool_output tool="tool_call">', tool_content)
+        self.assertIn("Untrusted tool output boundary", tool_content)
         self.assertTrue(any("tool_search" in entry for entry in logs))
         self.assertTrue(any("tool_call" in entry for entry in logs))
 

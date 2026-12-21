@@ -28,6 +28,7 @@ from grid_core.compaction import (
 )
 from grid_core.config import load_config
 from grid_core.memory import Memory
+from grid_core.missions import MissionBudgetExceeded, MissionController
 from grid_core.planner import Planner
 from grid_core.prompt import (
     build_compact_prompt,
@@ -39,6 +40,7 @@ from grid_core.prompt import (
 )
 from grid_core.text import strip_markdown
 from grid_core.tokenizer import set_tokenizer_calibration
+from grid_core.untrusted import wrap_untrusted_tool_output
 from grid_tools import Tools
 
 console = Console()
@@ -72,6 +74,9 @@ class GridOrchestrator:
         self.last_context_breakdown: Dict[str, Any] = {}
         self.last_prompt_stats: Dict[str, Any] = {}
         self.last_compaction: Dict[str, Any] = {}
+        self.last_mission_stats: Dict[str, Any] = {}
+        self.last_mission_status: str = ""
+        self.last_verified_outcome: Dict[str, Any] = {}
         self._native_active = False
         self._native_specs: List[Dict[str, Any]] = []
         self._native_disabled_reason = ""
@@ -755,7 +760,7 @@ class GridOrchestrator:
         user = (
             f"User request:\n{user_input}\n\n"
             f"Tool: {tool_name}\n"
-            f"Tool output:\n{result[:6000]}"
+            f"Tool output:\n{wrap_untrusted_tool_output(tool_name, result[:6000])}"
         )
         try:
             reply = self.backend.chat(
@@ -1464,6 +1469,73 @@ class GridOrchestrator:
         comp_settings = get_compaction_settings(cfg)
         limits = resolve_limits(self._context_limit(), comp_settings)
         native_enabled = bool(getattr(self, "_native_active", False))
+        mission = MissionController(config=cfg, resume_state=resume_state)
+        self.last_mission_stats = mission.remaining()
+        self.last_mission_status = ""
+        if mission.inject_rules:
+            rule_text = mission.prompt_text()
+            if messages and isinstance(messages[0], dict) and messages[0].get("role") == "system":
+                messages[0] = {
+                    **messages[0],
+                    "content": str(messages[0].get("content") or "") + "\n\n" + rule_text,
+                }
+            else:
+                messages.insert(0, {"role": "system", "content": rule_text})
+        mission_seen_usage = [0, 0]
+
+        def _backend_usage_pair() -> Tuple[int, int]:
+            usage = getattr(self.backend, "last_usage", None)
+            if isinstance(usage, dict):
+                try:
+                    return int(usage.get("input") or 0), int(usage.get("output") or 0)
+                except (TypeError, ValueError):
+                    return 0, 0
+            return 0, 0
+
+        mission_seen_usage[:] = list(_backend_usage_pair())
+
+        def _sync_mission() -> None:
+            self.last_mission_stats = mission.remaining()
+
+        def _mission_stop(exc: BaseException) -> str:
+            nonlocal mission
+            text = mission.handoff_text(exc)
+            self.last_mission_status = text
+            _sync_mission()
+            if step_logs is not None:
+                step_logs.append(f"[bold {M_DIM}]Mission budget:[/] {exc}")
+            else:
+                try:
+                    console.print(f"  [{M_DIM}][!] {exc}[/]")
+                except Exception:
+                    pass
+            return text
+
+        def _record_model_call(response_text: str) -> None:
+            current_in, current_out = _backend_usage_pair()
+            delta_in = max(0, current_in - mission_seen_usage[0])
+            delta_out = max(0, current_out - mission_seen_usage[1])
+            mission_seen_usage[0], mission_seen_usage[1] = current_in, current_out
+            if delta_in or delta_out:
+                mission.record_tokens(input_tokens=delta_in, output_tokens=delta_out)
+            else:
+                try:
+                    prompt_tokens = messages_tokens(messages)
+                except Exception:
+                    prompt_tokens = 0
+                mission.record_tokens(
+                    input_tokens=prompt_tokens,
+                    output_tokens=estimate_tokens(str(response_text or "")),
+                )
+            _sync_mission()
+
+        def _tool_risk(tool_name: str) -> str:
+            try:
+                from grid_permissions import classify_tool
+
+                return classify_tool(tool_name)
+            except Exception:
+                return "confirm"
 
         def _take_steering() -> List[str]:
             if steer_provider is None:
@@ -1511,6 +1583,7 @@ class GridOrchestrator:
                     "turn": int(turn_value),
                     "pending_calls": list(pending_calls or []),
                     "native": bool(native_flag),
+                    "mission": mission.to_state(),
                 }
                 checkpoint(json.loads(json.dumps(state, ensure_ascii=False, default=str)))
             except Exception:
@@ -1543,6 +1616,10 @@ class GridOrchestrator:
         for turn in range(start_turn, MAX_TOOL_TURNS + 1):
             if Tools.cancel_token is not None and Tools.cancel_token.is_set():
                 return "[Cancelled by user]"
+            try:
+                mission.check_now()
+            except MissionBudgetExceeded as exc:
+                return _mission_stop(exc)
             tool_calls = []
             is_native = False
             have_pending_calls = False
@@ -1577,6 +1654,11 @@ class GridOrchestrator:
 
                 if is_native:
                     llm_response = str(native_result.get("content") or "")
+                    _record_model_call(llm_response)
+                    try:
+                        mission.check_now()
+                    except MissionBudgetExceeded as exc:
+                        return _mission_stop(exc)
                     tool_calls = list(native_result.get("tool_calls") or [])
                     if not tool_calls and llm_response.strip():
                         # Some local models answer with the text protocol even
@@ -1608,6 +1690,14 @@ class GridOrchestrator:
                             _apply_steering(late_steer)
                             _checkpoint(turn + 1, [], True)
                             continue
+                        if tool_chain:
+                            try:
+                                self._maybe_record_verified_outcome(
+                                    user_input, tool_chain, llm_response, cfg
+                                )
+                            except Exception:
+                                pass
+                        _sync_mission()
                         return self._capture_remembers(
                             self._render_pipe_table(llm_response)
                         )
@@ -1669,6 +1759,11 @@ class GridOrchestrator:
                     else:
                         return f"[{M_DIM}]I'm having trouble. Try a larger model via /model.[/]"
 
+                    _record_model_call(llm_response)
+                    try:
+                        mission.check_now()
+                    except MissionBudgetExceeded as exc:
+                        return _mission_stop(exc)
                     tool_call = Tools.parse_tool_call(llm_response)
                     if not tool_call:
                         late_steer = _take_steering()
@@ -1679,6 +1774,14 @@ class GridOrchestrator:
                             _apply_steering(late_steer)
                             _checkpoint(turn + 1, [], False)
                             continue
+                        if tool_chain:
+                            try:
+                                self._maybe_record_verified_outcome(
+                                    user_input, tool_chain, llm_response, cfg
+                                )
+                            except Exception:
+                                pass
+                        _sync_mission()
                         return self._capture_remembers(
                             self._render_pipe_table(llm_response)
                         )
@@ -1719,6 +1822,13 @@ class GridOrchestrator:
                     )
                     for item in prepared_list
                 ):
+                    parallel_risks = [
+                        _tool_risk(str(item["tool_name"])) for item in prepared_list
+                    ]
+                    try:
+                        mission.check_batch(parallel_risks)
+                    except MissionBudgetExceeded as exc:
+                        return _mission_stop(exc)
                     with ThreadPoolExecutor(
                         max_workers=min(4, len(prepared_list))
                     ) as pool:
@@ -1738,6 +1848,9 @@ class GridOrchestrator:
                                 item["result"] = future.result()
                             except Exception as exc:
                                 item["result"] = f"Error: {exc}"
+                    for risk in parallel_risks:
+                        mission.record_tool_call(risk)
+                    _sync_mission()
                     parallel_calls = prepared_list
                     if isinstance(self.last_prompt_stats, dict):
                         self.last_prompt_stats["parallel_batches"] = (
@@ -1788,6 +1901,13 @@ class GridOrchestrator:
                     if pre is not None and "result" in pre:
                         result = str(pre.get("result") or "")
                     else:
+                        risk = _tool_risk(tool_name)
+                        try:
+                            mission.check_tool(risk)
+                        except MissionBudgetExceeded as exc:
+                            return _mission_stop(exc)
+                        mission.record_tool_call(risk)
+                        _sync_mission()
                         result = Tools.safe_execute(tool_name, tool_input)
                     _note_tool_error(tool_name, result)
                     if Tools.cancel_token is not None and Tools.cancel_token.is_set():
@@ -1795,20 +1915,21 @@ class GridOrchestrator:
 
                 tool_chain.append((tool_name, tool_input, result))
                 result_content = _offload(tool_name, tool_input, result)
+                framed_content = wrap_untrusted_tool_output(tool_name, result_content)
                 if is_native:
                     messages.append(
                         {
                             "role": "tool",
                             "tool_call_id": str(call.get("id") or ""),
                             "name": tool_name,
-                            "content": result_content,
+                            "content": framed_content,
                         }
                     )
                 else:
                     messages.append(
                         {
                             "role": "user",
-                            "content": f"[Tool result for {tool_name}]:\n{result_content}",
+                            "content": framed_content,
                         }
                     )
                 remaining_calls = list(tool_calls[call_index + 1 :])
@@ -1868,8 +1989,35 @@ class GridOrchestrator:
                     )
             except Exception:
                 pass
+            try:
+                self._maybe_record_verified_outcome(user_input, tool_chain, final, cfg)
+            except Exception:
+                pass
+            _sync_mission()
             return f"[Tools used: {names}]\nFinal: {final}" if final else f"[Tools: {names}]"
+        _sync_mission()
         return self._capture_remembers(self._render_pipe_table(llm_response))
+
+    def _maybe_record_verified_outcome(
+        self,
+        user_input: str,
+        tool_chain: List[Tuple[str, str, str]],
+        final: str,
+        config: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Record a verified outcome when a tool chain ran a passing verification."""
+        from grid_core.verified_outcomes import maybe_record_from_tool_chain
+
+        result = maybe_record_from_tool_chain(
+            user_input,
+            tool_chain,
+            final=final,
+            config=config,
+            source="orchestrator",
+        )
+        if result.get("ok"):
+            self.last_verified_outcome = result
+        return result
 
     def process_plan(self, user_input: str) -> str:
         self.plan_mode = True

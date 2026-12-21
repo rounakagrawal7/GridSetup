@@ -14,12 +14,15 @@ repository and installer.
 
 ## Tools
 
-Tool registry count: **92** (86 built-in + 6: `video`, `last30days`,
-`cli_harness`, `machines`, `catalog`, `ops`), reachable conversationally, from
+Tool registry count: **94** (86 built-in + 8: `video`, `last30days`,
+`cli_harness`, `machines`, `catalog`, `ops`, `meetings`, `pilot`), reachable conversationally, from
 the Tools tab/dock, and from slash commands in the classic CLI, TUI host,
 Desktop, Android and Web Command Deck. See
 [RESILIENCE_AND_OPS.md](RESILIENCE_AND_OPS.md) for `machines`, `catalog` and
-`ops` plus channel/automation resilience details.
+`ops` plus channel/automation resilience details. New pinned catalog entries
+(Matt Pocock, Gemini, Stitch, MengTo, explainer-video, cinetic, PaperDraw) and
+the safe skills-only plugin-bundle importer/exporter are described in the
+catalog/CLI help; imported skills land in gitignored `skill_library/external/`.
 
 ### `video`
 

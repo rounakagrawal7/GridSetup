@@ -160,6 +160,8 @@ def sandbox_policy(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     policy["mode"] = str(policy.get("mode") or DEFAULT_SANDBOX["mode"]).strip().lower()
     policy["backend"] = str(policy.get("backend") or "docker").strip().lower()
     policy["network"] = str(policy.get("network") or "none").strip().lower()
+    landlock = security.get("landlock") if isinstance(security.get("landlock"), dict) else {}
+    policy["landlock_enforce"] = bool(landlock.get("enforce", False))
     return policy
 
 
@@ -586,6 +588,13 @@ def security_status(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         execution_backends = execution_backend_schema()
     except Exception:
         pass
+    landlock = {}
+    try:
+        from grid_core.landlock import landlock_status
+
+        landlock = landlock_status(config)
+    except Exception:
+        landlock = {}
     effective_sandbox = sandbox["mode"]
     if sandbox["mode"] == "auto":
         effective_sandbox = "docker" if docker else "blocked"
@@ -595,6 +604,7 @@ def security_status(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         "docker_available": docker,
         "effective_sandbox": effective_sandbox,
         "execution_backends": execution_backends,
+        "landlock": landlock,
         "trusted_local": (
             network["mode"] == "open" and sandbox["mode"] == "host"
         ),

@@ -32,6 +32,7 @@ PROTECTED_REFS = {
     "life",
     "meetings",
     "rea",
+    "verified_outcomes.json",
     "uploads",
     "transcript_index.db",
     "user_model.json",
@@ -43,6 +44,7 @@ PROTECTED_REFS = {
 PROTECTED_RUN = {
     "subagent_jobs",
     "archive",
+    "fleet",
     "pilot",
     "schedules.json",
     "api_token",
@@ -799,6 +801,26 @@ def security_audit(
                     "fixable": False,
                 }
             )
+    landlock_cfg = security.get("landlock") if isinstance(security.get("landlock"), dict) else {}
+    if landlock_cfg.get("enforce"):
+        try:
+            from grid_core.landlock import landlock_status
+
+            ll_status = landlock_status(cfg)
+        except Exception as exc:
+            ll_status = {"available": False, "reason": str(exc)}
+        if not ll_status.get("available"):
+            findings.append(
+                {
+                    "code": "landlock_enforce_unavailable",
+                    "severity": "high",
+                    "message": (
+                        "security.landlock.enforce=true but Landlock is unavailable "
+                        f"({ll_status.get('reason') or 'unsupported platform'})."
+                    ),
+                    "fixable": False,
+                }
+            )
     perm_mode = str(permissions.get("mode") or "ask").lower()
     if perm_mode in ("auto", "life"):
         findings.append(
@@ -1064,6 +1086,74 @@ def security_audit(
     return findings
 
 
+def sandbox_doctor(
+    config: Optional[Dict[str, Any]] = None,
+    base_dir: Optional[Path | str] = None,
+) -> Dict[str, Any]:
+    """Local sandbox capability doctor (Docker, execution backends, Landlock)."""
+    cfg = config if isinstance(config, dict) else {}
+    from grid_core.security import security_status
+
+    status = security_status(cfg)
+    findings = security_audit(cfg, base_dir)
+    landlock = status.get("landlock") or {}
+    ll_cfg = (cfg.get("security") or {}).get("landlock") if isinstance(cfg.get("security"), dict) else {}
+    enforce = bool(ll_cfg.get("enforce")) if isinstance(ll_cfg, dict) else False
+    return {
+        "ok": bool(landlock.get("available") or not enforce),
+        "platform": sys.platform,
+        "effective_sandbox": status.get("effective_sandbox"),
+        "docker_available": bool(status.get("docker_available")),
+        "sandbox": status.get("sandbox") or {},
+        "landlock": landlock,
+        "execution_backends": {
+            name: {
+                "available": bool(info.get("available", True)),
+                "description": info.get("description", ""),
+            }
+            for name, info in (status.get("execution_backends") or {}).items()
+        },
+        "security_findings": len(findings),
+        "high_findings": [
+            row.get("code") for row in findings if row.get("severity") == "high"
+        ],
+        "local_only": True,
+    }
+
+
+def sandbox_doctor_text(report: Dict[str, Any]) -> str:
+    ll = report.get("landlock") if isinstance(report.get("landlock"), dict) else {}
+    lines = [
+        "GRID sandbox doctor",
+        f"  Platform:          {ll.get('platform') or report.get('platform') or 'unknown'}",
+        f"  Shell sandbox:     mode={(report.get('sandbox') or {}).get('mode')} "
+        f"effective={report.get('effective_sandbox')}",
+        f"  Docker available:  {'yes' if report.get('docker_available') else 'no'}",
+        f"  Landlock:          {'available' if ll.get('available') else 'unavailable'}"
+        + (f" (ABI v{ll.get('abi_version')})" if ll.get("abi_version") else ""),
+    ]
+    if ll.get("reason"):
+        lines.append(f"    reason: {ll.get('reason')}")
+    if ll.get("enforce_requested"):
+        lines.append(
+            "    enforce requested: yes (host backend fails closed if Landlock unavailable; "
+            "Docker sandbox remains the default)"
+        )
+    for note in ll.get("notes") or []:
+        lines.append(f"    note: {note}")
+    backends = report.get("execution_backends") or {}
+    if backends:
+        lines.append(
+            "  Execution backends: "
+            + ", ".join(
+                f"{name}={'ready' if info.get('available') else 'unavailable'}"
+                for name, info in sorted(backends.items())
+            )
+        )
+    lines.append(f"  Security findings: {report.get('security_findings', 0)}")
+    return "\n".join(lines)
+
+
 def apply_audit_fixes(
     config: Optional[Dict[str, Any]],
     findings: Optional[List[Dict[str, Any]]] = None,
@@ -1250,6 +1340,11 @@ def diagnostics_bundle(
         "storage": storage_stats(base),
         "storage_policy": policy,
         "security_findings": security_audit(cfg, base),
+        "security_status": {
+            key: value
+            for key, value in (__import__("grid_core.security", fromlist=["security_status"]).security_status(cfg) or {}).items()
+            if key in ("sandbox", "effective_sandbox", "docker_available", "landlock", "trusted_local")
+        },
         "gateway": {
             "send_channels": gateway_status.get("send_channels", []),
             "receive_channels": gateway_status.get("receive_channels", []),

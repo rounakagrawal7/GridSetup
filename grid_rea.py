@@ -33,6 +33,11 @@ import requests
 from bs4 import BeautifulSoup
 
 from grid_core.config import load_config
+from grid_core.rea_evidence import (
+    NoiseGovernor,
+    build_evidence_graph,
+    verify_evidence_graph,
+)
 from grid_core.security import EgressError, egress_allowed, extra_egress_hosts, safe_request
 
 HERE = Path(__file__).resolve().parent
@@ -350,9 +355,19 @@ def _run_rea(
     return data, ""
 
 
-def _fetch(url: str, timeout: int = 15) -> Optional[requests.Response]:
+def _fetch(
+    url: str,
+    timeout: int = 15,
+    governor: Optional[NoiseGovernor] = None,
+) -> Optional[requests.Response]:
+    if governor is not None:
+        allowed, reason = governor.can_request(url)
+        if not allowed:
+            governor.record_blocked(url, reason)
+            return None
+    response = None
     try:
-        return safe_request(
+        response = safe_request(
             requests,
             "GET",
             url,
@@ -362,7 +377,14 @@ def _fetch(url: str, timeout: int = 15) -> Optional[requests.Response]:
             headers={"User-Agent": USER_AGENT},
         )
     except (EgressError, requests.RequestException):
-        return None
+        response = None
+    if governor is not None:
+        governor.record_request(
+            url,
+            int(getattr(response, "status_code", 0) or 0) if response is not None else 0,
+            ok=response is not None,
+        )
+    return response
 
 
 def _script_urls(html: str, base_url: str) -> List[str]:
@@ -378,7 +400,11 @@ def _script_urls(html: str, base_url: str) -> List[str]:
     return _dedupe(urls)
 
 
-def _extract_scripts(urls: Iterable[str], base_url: str) -> List[str]:
+def _extract_scripts(
+    urls: Iterable[str],
+    base_url: str,
+    governor: Optional[NoiseGovernor] = None,
+) -> List[str]:
     base_host = urlparse(base_url).hostname
     texts = []
     for index, url in enumerate(urls):
@@ -386,7 +412,7 @@ def _extract_scripts(urls: Iterable[str], base_url: str) -> List[str]:
             break
         if urlparse(url).hostname != base_host:
             continue
-        response = _fetch(url, timeout=10)
+        response = _fetch(url, timeout=10, governor=governor)
         if response is None or response.status_code >= 400:
             continue
         texts.append(response.content[:MAX_SCRIPT_BYTES].decode("utf-8", "replace"))
@@ -480,8 +506,11 @@ def _missing_headers(headers: Dict[str, str]) -> List[str]:
     return [name for name in SECURITY_HEADERS if name not in lowered]
 
 
-def _parse_static(target: Target) -> Tuple[PageData, List[str], List[str]]:
-    response = _fetch(target.url)
+def _parse_static(
+    target: Target,
+    governor: Optional[NoiseGovernor] = None,
+) -> Tuple[PageData, List[str], List[str]]:
+    response = _fetch(target.url, governor=governor)
     if response is None:
         return PageData(url=target.url, final_url=target.url, error="request failed"), [], []
     content = response.content[:MAX_PAGE_BYTES]
@@ -545,7 +574,7 @@ def _parse_static(target: Target) -> Tuple[PageData, List[str], List[str]]:
     same_origin_scripts = [
         url for url in page.scripts if urlparse(url).hostname == urlparse(response.url).hostname
     ]
-    script_texts = _extract_scripts(same_origin_scripts, response.url)
+    script_texts = _extract_scripts(same_origin_scripts, response.url, governor=governor)
     return page, same_origin_scripts, script_texts
 
 
@@ -679,6 +708,33 @@ def build_report(teardown: Teardown, manifest: Dict[str, Any]) -> str:
         lines.append(f"- Potential secrets (redacted): `{len(teardown.secrets)}`")
     if page.error:
         lines.append(f"- Fetch error: {page.error}")
+    if manifest.get("evidence_graph"):
+        lines += [
+            "",
+            "## Evidence graph",
+            "",
+            f"- Graph: `{manifest.get('evidence_graph')}`",
+            f"- Evidence-bound: "
+            f"{'yes' if manifest.get('evidence_graph_verified') else 'NO - inspect errors'}",
+            f"- Findings: {len(manifest.get('findings') or [])}",
+        ]
+        for row in (manifest.get("findings") or [])[:40]:
+            lines.append(
+                f"- `{row.get('id')}` [{row.get('severity')}] {row.get('title')} "
+                f"(evidence: `{row.get('evidence')}`)"
+            )
+        noise = manifest.get("noise_budget") if isinstance(manifest.get("noise_budget"), dict) else {}
+        if noise:
+            lines.append(
+                f"- Passive noise budget: {noise.get('requests', 0)}/{noise.get('max_requests')} "
+                f"requests, assets={noise.get('assets', 0)}/{noise.get('max_assets')}, "
+                f"findings={noise.get('findings', 0)}/{noise.get('max_findings')}"
+                + (f", stop={noise.get('stop_reason')}" if noise.get("stop_reason") else "")
+            )
+        for retest in manifest.get("retests") or []:
+            lines.append(
+                f"- Retest `{retest.get('id')}`: {retest.get('status')} - {retest.get('note') or ''}"
+            )
     lines += ["", "## Stack & fingerprints", ""]
     lines += [f"- {item}" for item in teardown.stack] or ["- No strong fingerprints observed."]
     lines += ["", "## Page metadata", ""]
@@ -765,9 +821,10 @@ def _run_teardown_impl(input_text: str, security: Optional[Dict[str, Any]] = Non
     notes: List[str] = []
     backend = "native"
 
+    rea_cfg = _rea_config(security)
+    governor = NoiseGovernor(rea_cfg)
     rea_data = None
     rea_error = ""
-    rea_cfg = _rea_config(security)
     if rea_cfg.get("enabled", True):
         rea_data, rea_error = _run_rea(target, report_dir, rea_cfg)
         if rea_data:
@@ -782,7 +839,7 @@ def _run_teardown_impl(input_text: str, security: Optional[Dict[str, Any]] = Non
         if screenshot_path:
             artifacts.append(screenshot_path)
     else:
-        page, _, script_texts = _parse_static(target)
+        page, _, script_texts = _parse_static(target, governor=governor)
         network = []
         console_errors = []
         page_errors = []
@@ -795,7 +852,7 @@ def _run_teardown_impl(input_text: str, security: Optional[Dict[str, Any]] = Non
 
     # A native header fetch gives real header values even when REA captured the DOM.
     if backend == "rea":
-        header_response = _fetch(page.final_url or target.url)
+        header_response = _fetch(page.final_url or target.url, governor=governor)
         if header_response is not None:
             page.status = header_response.status_code
             page.headers = {key: value for key, value in header_response.headers.items()}
@@ -819,6 +876,7 @@ def _run_teardown_impl(input_text: str, security: Optional[Dict[str, Any]] = Non
     script_texts = _extract_scripts(
         [url for url in page.scripts if urlparse(url).hostname == base_host],
         base_url,
+        governor=governor,
     )
     endpoints = _extract_endpoints(page.html, script_texts, base_url)
     endpoints = _dedupe(endpoints + [entry.url for entry in network if entry.resource_type in {"fetch", "xhr"}])
@@ -826,6 +884,13 @@ def _run_teardown_impl(input_text: str, security: Optional[Dict[str, Any]] = Non
     stack = _stack_signals(page, script_texts)
     missing = _missing_headers(page.headers)
     secrets = _find_secrets(script_texts + [page.html])
+    if governor.stop_reason or governor.blocked_requests:
+        noise_note = (
+            f"Passive noise budget: {governor.stop_reason or 'request blocked'} "
+            f"(requests={governor.requests}/{governor.max_requests})."
+        )
+        limitations.append(noise_note)
+        notes.append(noise_note)
 
     teardown = Teardown(
         target=target,
@@ -873,6 +938,23 @@ def _run_teardown_impl(input_text: str, security: Optional[Dict[str, Any]] = Non
     (report_dir / "headers.json").write_text(
         json.dumps(page.headers, indent=2), encoding="utf-8"
     )
+    try:
+        graph, finding_summaries = build_evidence_graph(
+            teardown, manifest, report_dir, governor=governor
+        )
+        graph_path = report_dir / "evidence_graph.json"
+        graph.save(graph_path)
+        verification = verify_evidence_graph(graph, report_dir)
+        manifest["evidence_graph"] = "evidence_graph.json"
+        manifest["evidence_findings"] = "evidence_findings.json"
+        manifest["findings"] = finding_summaries
+        manifest["evidence_graph_summary"] = graph.summary()
+        manifest["evidence_graph_verified"] = bool(verification.get("ok"))
+        manifest["noise_budget"] = governor.to_dict()
+        manifest["retests"] = []
+    except Exception as exc:
+        manifest["evidence_graph_error"] = str(exc)
+        notes.append(f"Evidence graph unavailable: {exc}")
     report = build_report(teardown, manifest)
     report_path = report_dir / "report.md"
     report_path.write_text(report, encoding="utf-8")
@@ -893,6 +975,12 @@ def _run_teardown_impl(input_text: str, security: Optional[Dict[str, Any]] = Non
         f"{len(missing)} missing security headers",
         f"Report: {report_path}",
     ]
+    if manifest.get("evidence_graph"):
+        summary.append(
+            f"Evidence graph: {report_dir / manifest['evidence_graph']} "
+            f"(findings={len(manifest.get('findings') or [])}, "
+            f"verified={'yes' if manifest.get('evidence_graph_verified') else 'no'})"
+        )
     if notes:
         summary.append(notes[0])
     return "\n".join(summary)

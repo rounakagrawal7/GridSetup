@@ -30,7 +30,7 @@
 
 > **New to GRID?** The **[GRID Tools Test Guide](GRID_Tools_Test_Guide.docx)** is the full manual with tool descriptions, command reference and examples.
 
-> **Latest - Dec 22, 2026:** **Native GRID skills + storage briefing:** original Figures pack (`figures`, `figures-review`, `figures-publish`) with a stdlib palette checker, original `lean-planning` skill, and `ops briefing` (disk free space, largest files, optional focus folder and trend history; never moves or deletes files; snapshots in `run/storage_history.json`, protected from prune). **Provider breadth:** added Gemini, Groq, DeepSeek, xAI and Mistral (OpenAI-compatible) for 10 providers total. **Slash-command parity:** one canonical host catalog at `GET /api/v1/commands` (host commands + all tools + nested subcommands such as `/life goal add`) now drives autocomplete on TUI, Desktop, Android and Web. **Graphite redesign:** Web, Desktop and Android share one calm, Apple-like graphite design system - neutral surfaces, hairline separators, system typography, restrained blue accent, centered chat-first layouts, rounded composers and a compact optional avatar strip (the 3D avatar remains available fullscreen and in Ambient mode). **Memory depth pass and Web/Desktop polish:** every host chat turn (Desktop, Web, Android, host-connected TUI, gateway) now feeds `memory.md`, transcript indexing and the every-5-turn distillation; new transcript FTS5 search with LLM session summaries; a confidence-scored **user model**; reviewable **memory nudges** + duplicate consolidation; and a live **CONTEXT** meter in chat with **User model** and **Nudges** tabs in the Memory workspace. **Memory & context depth:** project-scoped hybrid recall and transcript sessions, conflict/update supersession and recency-ranked recall, profile fact replacement, opt-in background summaries with deterministic fallback, optional `tiktoken` mode, observed-usage tokenizer calibration, and per-provider prompt-cache strategies/breakpoints (OpenAI hints vs Anthropic/OpenRouter `cache_control`) - verified by the committed offline `evals/memory_eval.py` harness (10/10). See [CHANGELOG.md](CHANGELOG.md). **Compact prompt upgrade:** the always-on prompt is now ~1.9k estimated tokens (about 2.6k with native core-tool schemas) instead of ~10k, with deferred tool discovery, native tool calling, progressive skills, tool-result offload, auto-compaction and `/compact` / `/prompt` diagnostics - all 92 tools remain available; see [docs/PROMPT_AND_TOOLS.md](docs/PROMPT_AND_TOOLS.md). Also bundled: offline local video editing (`video`), recent social/web research (`last30days`), CLI-Anything app harnesses (`cli_harness`), and curated Claude-BugHunter + Superpowers Agent Skills - see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md). **Resilience & ops pass:** WhatsApp/Signal/Teams/Matrix channels + local voice-note transcription, retrying announced schedules, per-role/background/steerable/resumable subagents, named SSH/Docker machines (`machines`), auto-drafted DNA proposals + license-vetted `catalog`, skill usage (`/jobs usage|suggest`) and `ops` audit/storage/diagnostics - see [docs/RESILIENCE_AND_OPS.md](docs/RESILIENCE_AND_OPS.md).
+> **Latest - Dec 22, 2026:** **Ecosystem, local Meeting Notes, Design Review, paper/motion skills, Pilot Mode & reliability:** pinned catalog entries for Matt Pocock, Gemini, Stitch, MengTo, explainer-video, cinetic and PaperDraw; safe skills-only plugin-bundle import/export (`skill_cli.py import-bundle|export-bundle`, `catalog import-bundle`); remote Streamable HTTP MCP with OAuth/PKCE/refresh (`python grid_mcp.py auth ...`) and read-only GRID MCP helpers (`memory_search`, `storage_briefing`, redacted `life_status`, `skills_list`, `meetings_search|list|show`). **Local-first Meeting Notes** (`meetings` tool, `/meeting`, API, MCP, `meeting-notes` skill): local audio/transcript -> summary, decisions, actions, follow-ups, risks, quotes; FTS5 search under `refs/meetings/`; opt-in Life commitments and `.ics`; no bot/cloud fallback. **Root `DESIGN.md` + Design Review** (`design-review` skill, `grid_design_review.py`): token-protected loopback review page with sandboxed variant previews, choose/edit/comment/approve, `decision.json`. **Original `paper-figures` and `motion-video` skills** with deterministic stdlib timeline/captions/contact-sheet QA (`motion_qa.py`). **Approval-first Pilot Mode** (`pilot` tool, `grid_pilot.py`, authenticated API, fail-closed `grid_pilot_mcp.py`, `pilot-mode` skill, `docs/PILOT_MODE.md`): dry-run, per-action/sequence human approval, 3s cancel countdown, stop/pause/undo, PII/credential redaction, blocked apps, audit. **Reliability/safety:** mission token/cost/time/tool/external budgets + operating rules with checkpoint handoff, verified-outcome store integrated with skill suggestions, worktree coding-fleet reviewer cards with approval-gated apply (`grid_fleet.py`), Linux Landlock doctor + optional host enforcement (`ops doctor`), explicit untrusted tool-output boundaries in prompts/subagents, and evidence-bound REA graph/views/retests/noise governor (`grid_rea_evidence.py`). 94 tools total. **Native GRID skills + storage briefing:** original Figures pack (`figures`, `figures-review`, `figures-publish`) with a stdlib palette checker, original `lean-planning` skill, and `ops briefing` (disk free space, largest files, optional focus folder and trend history; never moves or deletes files; snapshots in `run/storage_history.json`, protected from prune). **Provider breadth:** added Gemini, Groq, DeepSeek, xAI and Mistral (OpenAI-compatible) for 10 providers total. **Slash-command parity:** one canonical host catalog at `GET /api/v1/commands` (host commands + all tools + nested subcommands such as `/life goal add`) now drives autocomplete on TUI, Desktop, Android and Web. **Graphite redesign:** Web, Desktop and Android share one calm, Apple-like graphite design system - neutral surfaces, hairline separators, system typography, restrained blue accent, centered chat-first layouts, rounded composers and a compact optional avatar strip (the 3D avatar remains available fullscreen and in Ambient mode). **Memory depth pass and Web/Desktop polish:** every host chat turn (Desktop, Web, Android, host-connected TUI, gateway) now feeds `memory.md`, transcript indexing and the every-5-turn distillation; new transcript FTS5 search with LLM session summaries; a confidence-scored **user model**; reviewable **memory nudges** + duplicate consolidation; and a live **CONTEXT** meter in chat with **User model** and **Nudges** tabs in the Memory workspace. **Memory & context depth:** project-scoped hybrid recall and transcript sessions, conflict/update supersession and recency-ranked recall, profile fact replacement, opt-in background summaries with deterministic fallback, optional `tiktoken` mode, observed-usage tokenizer calibration, and per-provider prompt-cache strategies/breakpoints (OpenAI hints vs Anthropic/OpenRouter `cache_control`) - verified by the committed offline `evals/memory_eval.py` harness (10/10). See [CHANGELOG.md](CHANGELOG.md). **Compact prompt upgrade:** the always-on prompt is now ~1.9k estimated tokens (about 2.6k with native core-tool schemas) instead of ~10k, with deferred tool discovery, native tool calling, progressive skills, tool-result offload, auto-compaction and `/compact` / `/prompt` diagnostics - all 92 tools remain available; see [docs/PROMPT_AND_TOOLS.md](docs/PROMPT_AND_TOOLS.md). Also bundled: offline local video editing (`video`), recent social/web research (`last30days`), CLI-Anything app harnesses (`cli_harness`), and curated Claude-BugHunter + Superpowers Agent Skills - see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md). **Resilience & ops pass:** WhatsApp/Signal/Teams/Matrix channels + local voice-note transcription, retrying announced schedules, per-role/background/steerable/resumable subagents, named SSH/Docker machines (`machines`), auto-drafted DNA proposals + license-vetted `catalog`, skill usage (`/jobs usage|suggest`) and `ops` audit/storage/diagnostics - see [docs/RESILIENCE_AND_OPS.md](docs/RESILIENCE_AND_OPS.md).
 
 ---
 
@@ -82,7 +82,7 @@ One Python host owns the runtime, the database and the tool policy. Every client
 - **GRID Life** — a persistent agent layer with identity, goals, commitments, heartbeat, quiet hours, iLog and a first-person diary.
 - **Layered memory with governance** — user profile, confidence-scored user model, DuckDB atoms and scenarios, searchable transcript FTS5 with session summaries, offloaded refs, provenance, tombstones, memory nudges with duplicate consolidation, hybrid semantic + keyword recall and a live context-window breakdown.
 - **Human-approved DNA evolution** — a staged skill pipeline where GRID and OpenCode test, diff and propose new skills; nothing is adopted without your decision.
-- **Field toolkit** — 92 tools in a default checkout covering OSINT, network recon, authorized passive REA, SDR/radio, satellites, microcontrollers, computer vision, local video editing, recent social/web research, CLI-Anything app harnesses, remote SSH/Docker machines, skill catalog and ops hygiene, flight/weather, documents, browser automation and more.
+- **Field toolkit** - 94 tools in a default checkout covering OSINT, network recon, authorized passive REA with evidence graphs, SDR/radio, satellites, microcontrollers, computer vision, local video editing, local-first Meeting Notes, approval-first Pilot Mode, recent social/web research, CLI-Anything app harnesses, remote SSH/Docker machines, skill catalog and ops hygiene, flight/weather, documents, browser automation and more.
 - **Safe-by-default security** — network allowlist, fail-closed Docker shell sandbox, permission modes, approval gates, redacted audit log, scoped DNA token, and cookie/CSP-protected web sessions.
 - **Four clients, one host** — Terminal workspace (TUI), Compose Desktop, Android companion and the browser-based Web Command Deck, with an AG-UI 1.0 HTTP/SSE API.
 - **Your choice of brain** - Ollama, LM Studio, Magnitude, OpenRouter, OpenAI, Gemini, Groq, DeepSeek, xAI or Mistral, switchable without restarting the host from TUI, Desktop, Android or Web.
@@ -108,7 +108,7 @@ One Python host owns the runtime, the database and the tool policy. Every client
 - **Attachments and media in web chat** — attach up to 5 files at once via picker, drag-and-drop or paste: text/code files are inlined, while images, video, audio and documents upload to `refs/uploads/` on the host and are referenced by path for GRID's analysis tools. User bubbles show attachment chips.
 - **Microphone / STT dictation** — click the mic in the web composer for live browser speech recognition, or use optional local host STT (`faster-whisper` or `whisper` CLI) which records audio and transcribes it locally through `/api/v1/stt/transcribe` with no cloud fallback.
 - **Layered memory with governance** - forget with tombstones, edit with provenance, hybrid recall, and full output search through SQLite FTS5 refs.
-- **Compact prompt with on-demand tools and context** - a small core tool set is described up front while the other tools and configured **MCP tools** (`mcp__server__tool`) stay in a searchable deferred catalog; native tool calling validates/coerces arguments, parallelizes safe read-only calls, uses progressive skills, large tool-result offload, structured checkpoints (optional LLM-assisted summary with deterministic fallback), optional provider prompt-cache hints/TTL, calibrated token estimates and automatic `/compact` checkpoints while all 92 tools remain reachable; committed prompt snapshots are checked in CI. See [docs/PROMPT_AND_TOOLS.md](docs/PROMPT_AND_TOOLS.md).
+- **Compact prompt with on-demand tools and context** - a small core tool set is described up front while the other tools and configured **MCP tools** (`mcp__server__tool`) stay in a searchable deferred catalog; native tool calling validates/coerces arguments, parallelizes safe read-only calls, uses progressive skills, large tool-result offload, structured checkpoints (optional LLM-assisted summary with deterministic fallback), optional provider prompt-cache hints/TTL, calibrated token estimates and automatic `/compact` checkpoints while all 94 tools remain reachable; committed prompt snapshots are checked in CI. See [docs/PROMPT_AND_TOOLS.md](docs/PROMPT_AND_TOOLS.md).
 - **DNA Level 2 rooms** — live SSE transcripts, `@grid` / `@opencode` mentions, Level 2 proposals with tests, diffs, Request changes, Approve/Reject and generation records.
 - **Subagents, browser automation, local TTS, Agent Skills, MCP client/server, OpenCode bridge.**
 - **Bundled ecosystem tools & skills** — offline local video editing (`video`, 42 FFmpeg tools), last-30-days social/web research (`last30days`), CLI-Anything harness catalog/runner for 100+ apps and CLIs (`cli_harness`), plus curated Claude-BugHunter and Superpowers Agent Skills — MIT/Apache/CC BY with notices pinned to upstream commits; see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md).
@@ -697,13 +697,13 @@ python dna_cli.py read --room dna-xxxxxxxx
 
 ## Capabilities
 
-A default checkout exposes **92 tools across 16 capability groups**, all reachable conversationally and from the Tools tab / tool dock. They now include offline local video editing (`video`), last-30-days social/web research (`last30days`), CLI-Anything app harnesses (`cli_harness`), named remote machines (`machines`), a license-vetted skill catalog (`catalog`) and ops hygiene (`ops`).
+A default checkout exposes **94 tools across 16 capability groups**, all reachable conversationally and from the Tools tab / tool dock. They now include offline local video editing (`video`), local-first meeting notes (`meetings`), approval-first desktop Pilot Mode (`pilot`), last-30-days social/web research (`last30days`), CLI-Anything app harnesses (`cli_harness`), named remote machines (`machines`), a license-vetted skill catalog (`catalog`) and ops hygiene (`ops`).
 
 | Area | Highlights |
 |---|---|
 | **OSINT** | Domain/IP/email/phone/username intelligence, dorking, webcam/CCTV search, breach checks |
 | **Network recon** | Ping, DNS, netstat, Nmap scanning, netcat suite (listener/client/scan/proxy/transfer/chat) |
-| **Authorized REA** | Passive teardown of owned/authorized web targets: DOM, screenshot, network requests, API strings, headers, cookies, redacted secrets; never exploits or calls discovered APIs |
+| **Authorized REA** | Passive teardown of owned/authorized web targets: DOM, screenshot, network requests, API strings, headers, cookies, redacted secrets; never exploits or calls discovered APIs; evidence-bound findings graph (`evidence_graph.json`) with asset/exploration views, retests, noise budget (`max_requests/assets/findings/seconds`) and `/rea`/`grid_rea_evidence.py` inspection |
 | **SDR / HAM radio** | Radio-Browser, KiwiSDR, RTL-SDR receivers |
 | **Satellite & flight** | ISS position, passes, TLE catalog, live flight tracking |
 | **Microcontroller IoT** | ESP32, Arduino and LoRa serial/TCP work, PlatformIO builds |
@@ -711,16 +711,18 @@ A default checkout exposes **92 tools across 16 capability groups**, all reachab
 | **Video & audio editing** | Offline local editor via `video` (bundled ffmpeg-skill): probe, cut/join, fit 9:16/1:1/16:9, captions, loudness, audio clean-up, platform exports, QC/verify; 42 tools + MCP preset |
 | **Recent research** | `last30days` — what people actually said in the last 30 days across Reddit, X, YouTube, TikTok, Hacker News, Polymarket, GitHub, arXiv, news and more |
 | **App harnesses** | `cli_harness` — CLI-Anything catalog (79 app harnesses + 24 public CLIs), user-approved install steps and runner for GIMP, Blender, Inkscape, LibreOffice, Audacity, OBS, ... |
-| **Computer use** | Mouse, keyboard, screenshots and typing |
+| **Computer use** | Mouse, keyboard, screenshots and typing; **Pilot Mode** (`pilot`, `grid_pilot.py`, authenticated API, fail-closed MCP) adds dry-run plans, per-action/sequence human approval, 3s cancel countdown, stop/pause/undo, redaction and blocked apps (no auto-driver) |
+| **Meeting Notes** | Local-first `meetings` tool / `/meeting`: local STT transcription (optional installed Whisper/faster-whisper), deterministic summary/decisions/actions/risks/quotes, JSON+Markdown+transcripts under `refs/meetings/`, FTS5 search, opt-in Life commitments and `.ics`; no bot or cloud fallback |
+| **Long-running work** | Mission budgets + operating rules (per-run/per-day tokens/cost/time/tool calls/external actions, checkpoint handoff), verified-outcome evidence store preferring proven skills (human-approved DNA), worktree coding-fleet reviewer cards + approval-gated apply (`grid_fleet.py`) |
 | **Documents** | PDF, DOCX, XLSX, PPTX, HTML, CSV, JSON and text → Markdown/text (MarkItDown optional; 20 MB / 16k char limits; local files only) |
 | **Data & code** | pandas/numpy/matplotlib analysis, Python execution, DuckDB SQL and analytics |
 | **Browser automation** | Playwright-backed headless browser with persistent session, tabs, click/fill/select/press/wait, screenshots and PDF |
 | **Communication** | Telegram (long polling), Slack, Discord, WhatsApp Cloud API, Signal (signal-cli REST), Microsoft Teams, Matrix (sync or webhook), Home Assistant notifications, iMessage (BlueBubbles-compatible bridge) and Google Chat gateway adapters; inbound voice-note transcription via local STT; SMTP email; Moltbook social agent |
 | **Remote execution** | Named SSH/Docker/serverless machines via `machines` (config-only targets, approval required, argv SSH, HTTP serverless sandbox behind `security.network` egress + bearer token) or `security.sandbox.machine` routing; pluggable execution-backend SDK (`host`/`docker`/`ssh`/`serverless` with `run`/`stream`/`cancel`/`status`/`cleanup`) |
 | **Productivity** | Google Calendar, Google Sheets and Excel |
-| **Skills & agents** | Agent Skills (`SKILL.md`) incl. curated Claude-BugHunter & Superpowers packs, `catalog` pinned/license-checked importer, usage tracking (`/jobs usage|suggest`), auto-drafted human-approved DNA proposals, MCP client/server, subagents with per-role models/limits, background/steerable/resumable jobs, DNA evolution |
+| **Skills & agents** | Agent Skills (`SKILL.md`) incl. curated Claude-BugHunter & Superpowers packs plus original Figures, `paper-figures`, `motion-video`, `lean-planning`, `design-review`, `meeting-notes`, `pilot-mode` procedures; `catalog` pinned/license-checked importer (+ `import-bundle` for Codex/Cursor/Claude plugin bundles, `skill_cli.py export-bundle`); usage tracking (`/jobs usage|suggest`) + verified outcomes; auto-drafted human-approved DNA proposals; MCP client (stdio + remote Streamable HTTP/OAuth) / read-only server; subagents with per-role models/limits, background/steerable/resumable jobs, DNA evolution |
 | **Automation resilience** | Schedules retry once, announce job id/title on delivery, edit in place and block in-flight double-fires; API server resumes pending background subagent jobs on startup |
-| **Ops hygiene** | `ops` audit/`--fix`, storage budgets + archive-before-prune retention, `ops briefing` (disk free space, largest files, optional focus folder and trend history; no file moves/deletes), redacted diagnostics zip; also `/security doctor|storage|briefing|prune|diagnostics` |
+| **Ops hygiene** | `ops` audit/`--fix`, `ops doctor` (Docker, execution backends, Linux Landlock availability + optional host enforcement), storage budgets + archive-before-prune retention, `ops briefing` (disk free space, largest files, optional focus folder and trend history; no file moves/deletes), redacted diagnostics zip; also `/security doctor|storage|briefing|prune|diagnostics` |
 | **Voice** | Local host TTS (Windows SAPI, macOS `say`, Linux `espeak-ng`) + browser TTS in web |
 | **Database** | DuckDB primary store, optional PocketBase mirror/admin UI |
 | **Labs & extras** | Offline CTF range (`/ctf`), GRADDR open-world game (`grid_game.py`) + MiniGrid bridge, weather, system info |
@@ -981,6 +983,137 @@ radio, satellite or hardware.
 opencode mcp list      # ✓ grid connected
 ```
 
+### Local-first Meeting Notes
+
+Turn a local transcript or audio file into structured notes without bots or
+cloud services. Notes live under `refs/meetings/<id>/` (`meeting.json`,
+`notes.md`, `transcript.txt`, `transcript.json`) with a local SQLite FTS5 index;
+`refs/meetings/` is protected from `ops prune`.
+
+```powershell
+# In chat/CLI slash command or via the meetings tool
+/new_meeting = "/meeting import notes.srt --title \"Weekly sync\" --attendees \"Alice,Bob\""
+/meeting new Weekly sync | [00:00] Alice: We decided to ship Friday. Action: Bob will update pricing by 2026-12-24.
+/meeting transcribe recording.wav --title "Weekly sync" --language en   # local Whisper/faster-whisper only
+/meeting search pricing
+/meeting show <meeting-id>
+/meeting apply <meeting-id> life [--goal]     # explicit Life commitments for open action items
+/meeting calendar <meeting-id> out.ics        # local RFC 5545 calendar file
+/meeting doctor
+```
+
+API: `GET /api/v1/meetings?q=...`, `GET /api/v1/meetings/<id>`,
+`POST /api/v1/meetings`, `POST /api/v1/meetings/<id>/life`,
+`POST /api/v1/meetings/<id>/calendar`. Read-only MCP exposes `meetings_search`,
+`meetings_list`, `meetings_show`. Extraction is deterministic and offline
+(summary, key points, decisions, action items with explicit owner/due, follow-ups,
+risks, verbatim quotes with timestamps); nothing is invented and no transcript
+leaves the machine. Optional Anarlog: export a transcript/JSON and use
+`meetings import`; GRID never installs or runs Anarlog automatically.
+
+### `DESIGN.md` and Design Review
+
+Root [`DESIGN.md`](DESIGN.md) documents the real GRID graphite tokens from
+`web/src/design.css`: colors, typography, spacing, radii/elevation, components,
+motion, responsive breakpoints, accessibility, do/don't rules and an agent
+prompt guide. The original `design-review` skill (also referenced by
+`lean-planning` for UI work) provides a local human approval loop:
+
+```powershell
+python grid_design_review.py create --title "Landing hero" --brief "Two directions." --variants variants.json
+python grid_design_review.py serve dr-20261222-... --port 8766   # loopback + random token, no auto-open
+python grid_design_review.py decision dr-20261222-...
+```
+
+The review page renders 2-6 variants in `sandbox=""` iframes with strict
+`Content-Security-Policy: default-src 'none'` previews; the user can comment,
+edit name/description/notes/HTML, choose and approve. Approval writes
+`refs/design_reviews/<session>/decision.json` and locks the session. No uploads,
+scripts or external assets are allowed in previews.
+
+### Original paper figures & motion/video skills
+
+- `paper-figures` extends the Figures pack for LaTeX papers: multi-variant
+  workflow/manifest, human selection, proofreading checklist, vector PDF/SVG/PNG
+  export, LaTeX snippets and safe paper installation.
+- `motion-video` plans deterministic local motion/explainer videos: storyboard
+  JSON -> frame-accurate `timeline.json` + `captions.srt/.vtt` +
+  `contact_sheet.json` via the stdlib `skill_library/motion-video/scripts/motion_qa.py`
+  (`plan` and `qa` subcommands), local FFmpeg/GRID `video` rendering, local TTS,
+  contact-sheet review and -14 LUFS/loudness QA. Optional pinned catalog entries
+  (`explainer-video`, `cinetic-studio`) are separate references only.
+
+### Approval-first Pilot Mode
+
+Narrow local desktop assistance with fail-closed human control (default is
+dry-run; the optional Windows local driver is never enabled automatically):
+
+```powershell
+python grid_pilot.py plan --title "Demo" --goal "Observe and type" --actions plan.json --dry-run
+python grid_pilot.py plan --title "Demo" --actions plan.json --live --driver local
+python grid_pilot.py request pilot-20261222-... all --sequence
+python grid_pilot.py approve pilot-20261222-... ap1      # interactive y/N; sensitive actions get 3s cancel window
+python grid_pilot.py run pilot-20261222-...
+python grid_pilot.py cancel|pause|resume|stop|undo ...
+```
+
+The agent-facing `pilot` tool can only create dry-run plans, preview, request
+approval, run already-approved actions and pause/stop/cancel; `approve`, `deny`,
+`resume` and `undo` are refused as human-only. The authenticated host API adds
+`/api/v1/pilot/sessions` + `/api/v1/pilot/sessions/<id>/action` for Desktop/Web
+UI controls. `python grid_pilot_mcp.py` is a fail-closed local MCP endpoint
+exposing only `pilot_status`, `pilot_preview`, `pilot_request_approval` (no
+approve/run). Credential-like actions are refused; emails/phones/cards/SSN/
+tokens are redacted in previews/status/audit/screenshot metadata; password
+managers/banking/credential windows are blocked; screenshots can redact boxes
+and OCR-matched PII. See [docs/PILOT_MODE.md](docs/PILOT_MODE.md) for the full
+threat model and security review.
+
+### Missions, verified outcomes, coding fleet, Landlock & REA evidence
+
+See [docs/RELIABILITY_AND_SAFETY.md](docs/RELIABILITY_AND_SAFETY.md) for the
+detailed contracts and configuration.
+
+- **Mission budgets + rules:** `grid_core/missions.py` enforces per-run and
+  per-day token, cost, wall-clock, tool-call and external-action limits, injects
+  operating rules when `missions` is configured, checkpoints mission usage for
+  resume/handoff, and hard-stops with a clear handoff when exhausted. Configure
+  in `config.example.json` (`missions.per_run`, `missions.daily`,
+  `missions.daily_file=run/missions/daily.json`, `missions.rules`).
+- **Verified outcomes:** `grid_core/verified_outcomes.py` + `grid_outcomes.py`
+  records only verification-gated outcomes (passing command or concrete
+  evidence) under `refs/verified_outcomes.json`; skill usage now tracks
+  verified successes and suggestions prefer proven strategies. Automatic
+  detection records a verified outcome when a tool chain runs a passing
+  verification command; DNA/skill changes still require human approval.
+- **Coding-fleet reviewer:** `grid_core/coding_fleet.py` + `grid_fleet.py` create
+  isolated detached git worktrees per agent/session under `run/fleet/`, capture
+  reviewer cards (changed files, bounded diff + hash, optional passing test
+  result and local screenshots) and apply only the exact human-approved diff to
+  a clean repository at the same base commit (`git apply --index`). Worktree
+  changes after approval fail closed.
+- **Landlock doctor:** `ops doctor [--json]` / `python grid_ops.py doctor`
+  reports Docker, execution backends and Linux Landlock status/ABI; `/security
+  status` and `/api/v1/security` include `landlock`. `security.landlock.enforce:
+  true` makes the explicit host backend fail closed when Linux Landlock cannot
+  be applied (write-restricted workspace/temp roots); Docker remains the default.
+- **Untrusted tool-output framing:** every tool result returned to the model
+  (native or text protocol, plus subagent internal tool results) is wrapped in
+  `<untrusted_tool_output tool="...">` with escaped delimiter tags and an
+  explicit boundary note: tool/web/document/subagent content is data, cannot
+  grant permissions, approve actions or change instructions/task.
+- **REA evidence graph:** passive teardowns now write `evidence_findings.json`
+  and `evidence_graph.json` (findings bound to SHA-256 artifacts, scope rule and
+  exploration steps; asset/exploration views; per-target noise governor with
+  request/asset/finding/time budgets). Inspect/verify/retest locally:
+
+```powershell
+python grid_rea_evidence.py summary refs/rea/<report-dir>
+python grid_rea_evidence.py verify refs/rea/<report-dir>
+python grid_rea_evidence.py findings|assets|exploration refs/rea/<report-dir>
+python grid_rea_evidence.py retest refs/rea/<report-dir> --status resolved --note "fixed" --artifact headers.json
+```
+
 ### Context compression (optional)
 
 Headroom support compresses only non-system history/tool messages; system prompt and tool names stay intact:
@@ -1063,7 +1196,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **865 tests** (including 17 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **22 Android tests**, **19 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart. Concurrency/scale coverage lives in `tests/test_scale_concurrency.py` (parallel API runs, SSE writes, pairing races, thread store and DuckDB writes); local load benchmarks live in `tools/bench_load.py` and `tests/test_load_benchmarks.py`.
+Current suite: **944 tests** (including 17 Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **22 Android tests**, **19 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart. Concurrency/scale coverage lives in `tests/test_scale_concurrency.py` (parallel API runs, SSE writes, pairing races, thread store and DuckDB writes); local load benchmarks live in `tools/bench_load.py` and `tests/test_load_benchmarks.py`.
 
 CI runs on every push and pull request: a Windows job (web build, syntax checks, secret scan, Python tests, routing evals, wheel with bundled web/skills, portable bundle) and an Ubuntu job (shared Kotlin tests, desktop compile, Android unit tests and debug APK).
 
@@ -1084,8 +1217,13 @@ CI runs on every push and pull request: a Windows job (web build, syntax checks,
 | `grid_db.py`, `grid_pb.py` | DuckDB primary store and optional PocketBase mirror |
 | `grid_osint.py`, `grid_rea.py`, `grid_satellite.py`, `grid_radio.py`, `grid_micro.py`, `grid_vision.py`, `grid_flight.py` | Field capability engines |
 | `grid_ui.py`, `grid_subcommands.py` | Server-driven UI catalog and slash subcommand metadata |
-| `grid_skills.py`, `grid_skilldocs.py`, `skill_cli.py`, `skill_library/` | Agent Skills and tool skills |
-| `grid_mcp.py`, `grid_mcp_server.py`, `install_opencode_mcp.ps1` | MCP client/server and OpenCode bridge |
+| `grid_skills.py`, `grid_skilldocs.py`, `skill_cli.py`, `skill_library/` | Agent Skills, portability/bundle import-export, and bundled skills (`figures`, `paper-figures`, `motion-video`, `design-review`, `meeting-notes`, `pilot-mode`, ...) |
+| `grid_mcp.py`, `grid_mcp_server.py`, `grid_pilot_mcp.py`, `install_opencode_mcp.ps1` | MCP client (stdio + remote HTTP/OAuth), read-only GRID server and fail-closed Pilot MCP endpoint |
+| `DESIGN.md`, `grid_design_review.py` | Graphite design system source for agents and local sandboxed Design Review server |
+| `grid_meetings.py`, `grid_core/meetings.py` | Local-first Meeting Notes store, extraction, FTS5, Life/.ics export and CLI/tool |
+| `grid_pilot.py`, `grid_core/pilot.py` | Approval-first Pilot Mode state machine, local Windows driver, audit and redaction |
+| `grid_fleet.py`, `grid_core/coding_fleet.py` | Worktree-isolated coding fleet reviewer cards and approval-gated apply |
+| `grid_core/missions.py`, `grid_core/verified_outcomes.py`, `grid_core/landlock.py`, `grid_core/rea_evidence.py`, `grid_core/untrusted.py` | Mission budgets/rules, verified outcomes, Landlock doctor/enforcement, REA evidence graph/noise governor, untrusted-output framing |
 | `grid_docs.py`, `grid_google.py`, `grid_sheets.py`, `grid_telegram.py`, `grid_agent_social.py` | Documents, Google, Telegram and Moltbook integrations |
 | `grid_ctf.py`, `grid_game.py` | Local CTF range and GRADDR / MiniGrid game worlds |
 | `grid_video.py`, `grid_research30.py`, `grid_cli_harness.py`, `grid_machines.py`, `grid_plugin_catalog.py`, `grid_ops.py` | Bundled local video editor, last-30-days research, CLI-Anything catalog/runner, named SSH/Docker machines, catalog importer and ops hygiene |
