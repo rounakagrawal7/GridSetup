@@ -154,7 +154,7 @@ TOOL_GROUPS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
     (
         "system",
         "System, machines & ops",
-        ("system_info", "process_manager", "ops", "machines", "pio_build"),
+        ("system_info", "process_manager", "ops", "machines", "pio_build", "pilot"),
     ),
     (
         "comms",

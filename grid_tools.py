@@ -64,6 +64,7 @@ from grid_google import google_calendar
 from grid_machines import machines_main
 from grid_mcp import parse_mcp_tool_id
 from grid_meetings import meetings_main
+from grid_core.pilot import PilotEngine, pilot_main
 from grid_micro import micro_main
 from grid_optional import nuclei_scan, pio_build, sherlock_scan
 from grid_ops import ops_main
@@ -2278,6 +2279,15 @@ Comment Data:
         )
 
     @staticmethod
+    def _pilot(spec: str = "") -> str:
+        cfg = load_config() or {}
+        engine = getattr(Tools, "pilot", None)
+        if engine is None:
+            engine = PilotEngine(config=cfg)
+            Tools.pilot = engine
+        return pilot_main(spec, engine=engine, config=cfg)
+
+    @staticmethod
     def _mcp_tools(server: str) -> str:
         if not Tools.mcp:
             return "MCP manager is not initialized."
@@ -2821,6 +2831,7 @@ def register_tools() -> None:
     Tools._reg("mcp_tools",          Tools._mcp_tools,        "List tools exposed by a configured MCP server. Input: server name.", "server name")
     Tools._reg("mcp_call",           Tools._mcp_call,         "Call a tool on a configured MCP server. Input: server tool [json-arguments].", "server tool {\"key\": \"value\"}")
     Tools._reg("meetings",           Tools._meetings,         "Local-first meeting notes: transcribe audio locally (optional installed Whisper), extract summary/decisions/actions/risks/quotes, store JSON+Markdown under refs/meetings/, search FTS5, export .ics and explicitly link action items to GRID Life commitments. No bot, no cloud fallback. Commands: new/import/transcribe/list/show/search/apply/calendar/delete/doctor/help.", "'new Weekly sync | Alice: We decided to ship Friday...' or 'import notes.srt --title Sync' or 'transcribe meeting.wav --title Sync' or 'search pricing' or 'show mtg-...' or 'apply mtg-... life' or 'calendar mtg-... out.ics' or 'doctor'")
+    Tools._reg("pilot",              Tools._pilot,            "Approval-first local desktop Pilot Mode. Agent-safe commands: plan (dry-run only) / preview / status / list / request approval / run (dry-run simulates; live runs only human-approved actions) / pause / stop / cancel. Cannot approve, deny, resume or undo (human CLI/API only). Sensitive actions use a 3s cancel countdown; credentials refused; PII redacted; blocked apps enforced; no cloud/auto-install.", "'plan Sync notes | {\"actions\":[{\"kind\":\"observe\"}]}' or 'preview pilot-...' or 'request pilot-... all --sequence' or 'run pilot-...' or 'status pilot-...' or 'stop pilot-...' or 'help'")
     Tools._reg("sherlock_scan",     sherlock_scan,           "Search 400+ social networks for a username with Sherlock (optional binary).", "username")
     Tools._reg("nuclei_scan",       nuclei_scan,             "Run a Nuclei template scan on an authorized target (optional binary). Input must start with 'authorized'.", "authorized <url-or-host>")
     Tools._reg("pio_build",         pio_build,               "Build/upload an ESP32/Arduino project with PlatformIO (optional binary).", "project directory")

@@ -95,6 +95,7 @@ from grid_core.api_data import (
     DataEndpointsMixin,
 )
 from grid_core.api_meetings import MeetingsEndpointsMixin
+from grid_core.api_pilot import PilotEndpointsMixin
 from grid_core.api_plugins import PluginEndpointsMixin
 from grid_core.provider_presets import (
     API_KEY_FIELDS,
@@ -274,6 +275,7 @@ class GridAPIServer(
     DnaEndpointsMixin,
     PluginEndpointsMixin,
     MeetingsEndpointsMixin,
+    PilotEndpointsMixin,
 ):
     """AG-UI HTTP server bound to loopback by default."""
 
@@ -2809,6 +2811,26 @@ class GridAPIServer(
                         server._json(self, 200, {"ok": True, "thread": thread})
                 elif path == "/api/v1/rea/reports":
                     server._json(self, 200, {"ok": True, "reports": server._rea_reports()})
+                elif path == "/api/v1/pilot/sessions":
+                    query = {
+                        key: values[-1]
+                        for key, values in parse_qs(
+                            urlparse(self.path).query
+                        ).items()
+                        if values
+                    }
+                    code, payload = server._pilot_list_endpoint(query)
+                    server._json(self, code, payload)
+                elif path.startswith("/api/v1/pilot/sessions/"):
+                    rest = unquote(path[len("/api/v1/pilot/sessions/"):])
+                    if rest.endswith("/audit"):
+                        session_id = rest[: -len("/audit")]
+                        code, payload = server._pilot_audit_endpoint(session_id)
+                    elif not rest or "/" in rest:
+                        code, payload = 404, {"ok": False, "error": "not found"}
+                    else:
+                        code, payload = server._pilot_detail_endpoint(rest)
+                    server._json(self, code, payload)
                 elif path == "/api/v1/meetings":
                     query = {
                         key: values[-1]
@@ -3117,6 +3139,23 @@ class GridAPIServer(
                         self._read_json(max_bytes=MAX_UPLOAD_BYTES)
                     )
                     server._json(self, code, payload)
+                    return
+                if path == "/api/v1/pilot/sessions":
+                    code, payload = server._pilot_create_endpoint(
+                        self._read_json() or {}
+                    )
+                    server._json(self, code, payload)
+                    return
+                if path.startswith("/api/v1/pilot/sessions/"):
+                    rest = unquote(path[len("/api/v1/pilot/sessions/"):])
+                    if rest.endswith("/action"):
+                        session_id = rest[: -len("/action")]
+                        code, payload = server._pilot_action_endpoint(
+                            session_id, self._read_json() or {}
+                        )
+                        server._json(self, code, payload)
+                        return
+                    server._json(self, 404, {"ok": False, "error": "not found"})
                     return
                 if path == "/api/v1/meetings":
                     code, payload = server._meetings_create_endpoint(

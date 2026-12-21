@@ -43,6 +43,7 @@ PROTECTED_REFS = {
 PROTECTED_RUN = {
     "subagent_jobs",
     "archive",
+    "pilot",
     "schedules.json",
     "api_token",
     "dna_token",

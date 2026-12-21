@@ -15,8 +15,8 @@ upstream licenses and attribution files:
   `skill-authoring`, the **Figures pack** (`figures`, `figures-review`,
   `figures-publish`; includes the stdlib `figures/scripts/palette_check.py`),
   `paper-figures`, `motion-video` (includes stdlib
-  `motion-video/scripts/motion_qa.py`), `lean-planning`, `design-review` and
-  `meeting-notes` — original MIT content authored for GRID.
+  `motion-video/scripts/motion_qa.py`), `lean-planning`, `design-review`,
+  `meeting-notes` and `pilot-mode` — original MIT content authored for GRID.
 - **Claude-BugHunter** (curated 20 skills) — MIT (code) + CC BY 4.0 (content),
   Copyright (c) 2026 Sachin Sharma; each folder has `LICENSE` and `NOTICE.txt`.
 - **Superpowers** (curated 12 skills) — MIT, Copyright (c) 2025 Jesse Vincent;

@@ -1425,6 +1425,130 @@ class APITestCase(unittest.TestCase):
         self.assertTrue(help_response["ok"])
         self.assertIn("Meeting Notes", help_response["output"])
 
+    def test_pilot_endpoints_and_human_controls(self):
+        actions = [
+            {"kind": "observe"},
+            {"kind": "type_text", "params": {"text": "Submit form"}},
+        ]
+        created = requests.post(
+            f"{self.base}/pilot/sessions",
+            json={
+                "title": "API pilot",
+                "goal": "Observe window and inspect form",
+                "actions": actions,
+                "dry_run": True,
+                "driver": "none",
+            },
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        session = created.json()["session"]
+        sid = session["id"]
+        self.assertTrue(sid.startswith("pilot-"))
+        self.assertTrue(session["dry_run"])
+        self.assertTrue(session["actions"][1]["requires_countdown"])
+        listed = requests.get(
+            f"{self.base}/pilot/sessions", headers=self.headers, timeout=5
+        ).json()
+        self.assertTrue(listed["local_only"])
+        self.assertIn(sid, [row["id"] for row in listed["sessions"]])
+        detail = requests.get(
+            f"{self.base}/pilot/sessions/{sid}", headers=self.headers, timeout=5
+        ).json()
+        self.assertTrue(detail["ok"])
+        self.assertEqual(detail["id"], sid)
+
+        def action(body):
+            return requests.post(
+                f"{self.base}/pilot/sessions/{sid}/action",
+                json=body,
+                headers=self.headers,
+                timeout=5,
+            )
+
+        preview = action({"action": "preview"})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertTrue(preview.json()["no_desktop_access"])
+        request = action({"action": "request", "action_id": "a1"})
+        self.assertEqual(request.status_code, 200, request.text)
+        approval_id = request.json()["id"]
+        refused_agent = action(
+            {"action": "approve", "approval_id": approval_id, "approver": "agent"}
+        )
+        self.assertEqual(refused_agent.status_code, 400)
+        approved = action(
+            {"action": "approve", "approval_id": approval_id, "approver": "user"}
+        )
+        self.assertEqual(approved.status_code, 200, approved.text)
+        self.assertEqual(approved.json()["status"], "approved")
+        ran = action({"action": "run"})
+        self.assertEqual(ran.status_code, 200, ran.text)
+        self.assertTrue(ran.json()["dry_run"])
+        self.assertEqual(len(ran.json()["executed"]), 2)
+        paused = action({"action": "pause"})
+        self.assertEqual(paused.status_code, 200)
+        self.assertEqual(paused.json()["session"]["status"], "paused")
+        resumed = action({"action": "resume"})
+        self.assertEqual(resumed.status_code, 200)
+        self.assertFalse(resumed.json()["session"]["paused"])
+        audit = requests.get(
+            f"{self.base}/pilot/sessions/{sid}/audit", headers=self.headers, timeout=5
+        ).json()
+        self.assertTrue(audit["ok"])
+        self.assertTrue(any(e["event"] == "approval_approved" for e in audit["events"]))
+        stopped = action({"action": "stop", "reason": "test"})
+        self.assertEqual(stopped.status_code, 200)
+        self.assertTrue(stopped.json()["session"]["stopped"])
+
+        # Live session with no driver fails closed and pauses itself.
+        live = requests.post(
+            f"{self.base}/pilot/sessions",
+            json={
+                "title": "Live no driver",
+                "actions": [{"kind": "observe"}],
+                "dry_run": False,
+                "driver": "none",
+            },
+            headers=self.headers,
+            timeout=5,
+        ).json()["session"]
+        lid = live["id"]
+        req = requests.post(
+            f"{self.base}/pilot/sessions/{lid}/action",
+            json={"action": "request", "action_id": "a1"},
+            headers=self.headers,
+            timeout=5,
+        ).json()
+        requests.post(
+            f"{self.base}/pilot/sessions/{lid}/action",
+            json={"action": "approve", "approval_id": req["id"], "approver": "user"},
+            headers=self.headers,
+            timeout=5,
+        )
+        live_run = requests.post(
+            f"{self.base}/pilot/sessions/{lid}/action",
+            json={"action": "run"},
+            headers=self.headers,
+            timeout=5,
+        ).json()
+        self.assertEqual(live_run["executed"][0]["status"], "failed")
+        self.assertTrue(live_run["session"]["paused"])
+
+        bad_create = requests.post(
+            f"{self.base}/pilot/sessions",
+            json={"title": "Bad", "actions": []},
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(bad_create.status_code, 400)
+        missing_approval = action({"action": "approve"})
+        self.assertEqual(missing_approval.status_code, 400)
+        unknown = action({"action": "bogus"})
+        self.assertEqual(unknown.status_code, 400)
+        unauthorized = requests.get(f"{self.base}/pilot/sessions", timeout=5)
+        self.assertEqual(unauthorized.status_code, 401)
+
     def test_security_status_is_exposed(self):
         response = requests.get(
             f"{self.base}/security", headers=self.headers, timeout=5

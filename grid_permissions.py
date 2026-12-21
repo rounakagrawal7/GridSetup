@@ -93,7 +93,7 @@ HARDWARE: Set[str] = {
 
 DANGEROUS: Set[str] = {
     "cli_harness", "delete_file", "delete_skill", "machines", "mouse_click", "mouse_move",
-    "mouse_scroll", "nc_chat", "nc_listen", "nc_proxy", "ops", "press_keys",
+    "mouse_scroll", "nc_chat", "nc_listen", "nc_proxy", "ops", "pilot", "press_keys",
     "process_manager", "run_code", "run_command", "type_text",
     "nuclei_scan", "pio_build", "rea",
 }
