@@ -1,12 +1,19 @@
 package ai.grid.android
 
+import ai.grid.shared.DiffLineKind
 import ai.grid.shared.GridAgentClient
 import ai.grid.shared.GridEvent
 import ai.grid.shared.GridItem
 import ai.grid.shared.GridUiNode
+import ai.grid.shared.MessageBlock
+import ai.grid.shared.buildSideChatContext
 import ai.grid.shared.finishActivity
+import ai.grid.shared.looksLikeUnifiedDiff
+import ai.grid.shared.parseDiffLines
 import ai.grid.shared.parseGridUi
 import ai.grid.shared.reduceGridEvent
+import ai.grid.shared.splitMessageBlocks
+import ai.grid.shared.suggestNextPrompt
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -1798,6 +1805,7 @@ private fun ChatScreen(
     var showModels by remember { mutableStateOf(false) }
     var showSecurity by remember { mutableStateOf(false) }
     var showPlugins by remember { mutableStateOf(false) }
+    var showSideChat by remember { mutableStateOf(false) }
     var totalTokens by remember { mutableStateOf(0) }
     var lastTokens by remember { mutableStateOf(0) }
     var lastLatency by remember { mutableStateOf(0L) }
@@ -1908,6 +1916,41 @@ private fun ChatScreen(
         effects.lastTokens?.let { lastTokens = it }
         if (effects.runCountDelta != 0) runCount += effects.runCountDelta
         if (effects.finished || effects.error) busy = false
+        if (event is GridEvent.RunFinished) {
+            HostNotifications.markRunFinishedSeen(context, event.runId)
+        }
+        if (lifecycleOwner.lifecycle.currentState != Lifecycle.State.RESUMED) {
+            when (event) {
+                is GridEvent.ApprovalRequired -> {
+                    HostNotifications.markApprovalSeen(context, event.approvalId)
+                    HostNotifications.notifyApproval(
+                        context,
+                        event.approvalId,
+                        event.tool,
+                        event.risk,
+                    )
+                }
+                is GridEvent.RunFinished -> {
+                    val preview = items
+                        .filterIsInstance<GridItem.Assistant>()
+                        .lastOrNull()
+                        ?.text
+                        ?.trim()
+                        .orEmpty()
+                    HostNotifications.notifyRunFinished(
+                        context,
+                        event.runId,
+                        preview.ifBlank { "Run completed." },
+                    )
+                }
+                is GridEvent.Error -> HostNotifications.notifyRunError(
+                    context,
+                    "error-${System.currentTimeMillis()}",
+                    event.message,
+                )
+                else -> Unit
+            }
+        }
     }
 
     fun runPrompt(prompt: String, modelPrompt: String = prompt) {
@@ -2235,6 +2278,13 @@ private fun ChatScreen(
     val palette = remember(input.text, allCommands) {
         buildSlashPalette(input.text, allCommands)
     }
+    val ghostSuggestion = suggestNextPrompt(
+        items = items,
+        input = input.text,
+        running = busy,
+        hasAttachments = attachmentName.isNotBlank() || attachmentPayload.isNotBlank(),
+        paletteOpen = palette != null,
+    )
 
     fun resolveApproval(index: Int, approval: GridItem.Approval, decision: String) {
         if (approval.resolved) return
@@ -2287,6 +2337,15 @@ private fun ChatScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                TextButton(
+                    onClick = { showSideChat = true },
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                    modifier = Modifier.semantics {
+                        contentDescription = "Side chat about this thread"
+                    },
+                ) {
+                    Text("Side", color = GridGreenDim, fontSize = 11.sp)
+                }
                 TextButton(
                     onClick = {
                         clipboard.setText(
@@ -2539,6 +2598,42 @@ private fun ChatScreen(
                     }
                 }
             }
+            if (ghostSuggestion.isNotBlank() && palette == null) {
+                Surface(
+                    color = Panel,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 5.dp)
+                        .clickable {
+                            input = TextFieldValue(
+                                ghostSuggestion,
+                                TextRange(ghostSuggestion.length),
+                            )
+                            focusRequester.requestFocus()
+                            keyboard?.show()
+                        },
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Next prompt:", color = Muted, fontSize = 10.sp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            ghostSuggestion,
+                            color = GridGreenDim,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Tap", color = Muted, fontSize = 9.sp)
+                    }
+                }
+            }
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Bottom,
@@ -2664,6 +2759,16 @@ private fun ChatScreen(
             onDismiss = { showPlugins = false },
         )
     }
+    if (showSideChat) {
+        SideChatDialog(
+            baseUrl = baseUrl,
+            token = token,
+            items = items,
+            threadId = threadId,
+            running = busy,
+            onDismiss = { showSideChat = false },
+        )
+    }
     if (showModels) {
         ModelProviderDialog(
             baseUrl = baseUrl,
@@ -2686,6 +2791,158 @@ private fun ChatScreen(
             onDismiss = { showModels = false },
         )
     }
+}
+
+private data class SideChatMessage(val role: String, val text: String)
+
+@Composable
+private fun SideChatDialog(
+    baseUrl: String,
+    token: String,
+    items: List<GridItem>,
+    threadId: String,
+    running: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val messages = remember { mutableStateListOf<SideChatMessage>() }
+    var question by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(messages.size, busy) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+
+    fun submit() {
+        val text = question.trim()
+        if (text.isEmpty() || busy) return
+        busy = true
+        error = ""
+        question = ""
+        messages.add(SideChatMessage("user", text))
+        val context = buildSideChatContext(items)
+        scope.launch {
+            try {
+                val answer = withContext(Dispatchers.IO) {
+                    askSideChat(baseUrl, token, text, context)
+                }
+                messages.add(
+                    SideChatMessage("assistant", answer.ifBlank { "(no answer)" })
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error = failure.message ?: "Side chat failed."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Side chat", color = GridGreen) },
+        text = {
+            Column(Modifier.heightIn(max = 500.dp)) {
+                Text(
+                    "Ephemeral side chat about this thread" +
+                        (if (threadId.isNotBlank()) " ($threadId)" else "") +
+                        ". Context only \u2014 no tools, files or memory are changed.",
+                    color = Muted,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                )
+                Spacer(Modifier.height(6.dp))
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (messages.isEmpty() && !busy) {
+                        item {
+                            Text(
+                                "Try \"What changed so far?\" or \"What is still open?\"",
+                                color = Muted,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                            )
+                        }
+                    }
+                    itemsIndexed(messages) { _, message ->
+                        val isUser = message.role == "user"
+                        Surface(
+                            color = if (isUser) Color(0xFF12325A) else PanelRaised,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(8.dp)) {
+                                Text(
+                                    if (isUser) "YOU" else "GRID // SIDE",
+                                    color = if (isUser) GridGreen else GridGreenDim,
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                                Text(
+                                    message.text,
+                                    color = OnSurface,
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp,
+                                )
+                            }
+                        }
+                    }
+                    if (busy) {
+                        item {
+                            Text(
+                                "Thinking about the thread\u2026",
+                                color = Muted,
+                                fontSize = 10.sp,
+                            )
+                        }
+                    }
+                }
+                if (error.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(error, color = Danger, fontSize = 10.sp)
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    OutlinedTextField(
+                        value = question,
+                        onValueChange = { question = it },
+                        modifier = Modifier.weight(1f),
+                        placeholder = {
+                            Text("Ask about this thread\u2026", color = Muted, fontSize = 11.sp)
+                        },
+                        maxLines = 3,
+                        textStyle = androidx.compose.ui.text.TextStyle(
+                            color = OnSurface,
+                            fontSize = 12.sp,
+                        ),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { submit() }),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Button(
+                        onClick = { submit() },
+                        enabled = !busy && question.isNotBlank(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = GridGreen,
+                            contentColor = Color.White,
+                        ),
+                    ) { Text("Send", fontSize = 11.sp) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = Muted) }
+        },
+    )
 }
 
 @Composable
@@ -2976,6 +3233,93 @@ private fun UserBubble(text: String) {
 }
 
 @Composable
+private fun MessageContent(text: String) {
+    val blocks = remember(text) { splitMessageBlocks(text) }
+    if (blocks.size == 1 && blocks[0] is MessageBlock.Text) {
+        Text(
+            (blocks[0] as MessageBlock.Text).text,
+            color = OnSurface,
+            modifier = Modifier.padding(end = 7.dp, top = 2.dp),
+            fontSize = 14.5.sp,
+            lineHeight = 21.sp,
+        )
+    } else {
+        Column(
+            Modifier.padding(end = 7.dp, top = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            blocks.forEach { block ->
+                when (block) {
+                    is MessageBlock.Text -> Text(
+                        block.text,
+                        color = OnSurface,
+                        fontSize = 14.5.sp,
+                        lineHeight = 21.sp,
+                    )
+                    is MessageBlock.Diff -> DiffBlockView(block.text)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiffBlockView(text: String) {
+    val lines = remember(text) { parseDiffLines(text) }
+    val scroll = rememberScrollState()
+    Surface(
+        color = Color(0xFF0B0B0D),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(scroll)
+                .padding(vertical = 4.dp)
+        ) {
+            lines.forEach { line ->
+                val background = when (line.kind) {
+                    DiffLineKind.Add -> GridGreen.copy(alpha = 0.12f)
+                    DiffLineKind.Del -> Danger.copy(alpha = 0.13f)
+                    DiffLineKind.Hunk -> GridGreenDim.copy(alpha = 0.10f)
+                    else -> Color.Transparent
+                }
+                val foreground = when (line.kind) {
+                    DiffLineKind.Add -> OnSurface
+                    DiffLineKind.Del -> Danger
+                    DiffLineKind.Hunk -> GridGreenDim
+                    DiffLineKind.Meta -> Muted
+                    DiffLineKind.Context -> OnSurface.copy(alpha = 0.88f)
+                    DiffLineKind.Empty -> Muted
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(background)
+                        .padding(horizontal = 8.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        line.sign,
+                        color = foreground.copy(alpha = 0.72f),
+                        fontSize = 9.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.width(16.dp),
+                    )
+                    Text(
+                        line.body.ifEmpty { " " },
+                        color = foreground,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AssistantBubble(
     text: String,
     durationMs: Long = 0,
@@ -2993,13 +3337,7 @@ private fun AssistantBubble(
                 Spacer(Modifier.weight(1f))
                 CopyButton(text)
             }
-            Text(
-                text.ifBlank { "…" },
-                color = OnSurface,
-                modifier = Modifier.padding(end = 7.dp, top = 2.dp),
-                fontSize = 14.5.sp,
-                lineHeight = 21.sp,
-            )
+            MessageContent(text.ifBlank { "\u2026" })
             if (durationMs > 0 || tokens > 0) {
                 Text(
                     "${formatDuration(durationMs)} · ${formatTokens(tokens)}" +
@@ -3065,6 +3403,8 @@ private fun ToolCard(item: GridItem.Tool) {
                             fontFamily = FontFamily.Monospace,
                         )
                     }
+                } else if (looksLikeUnifiedDiff(it)) {
+                    DiffBlockView(it)
                 } else {
                     Text(
                         it.take(1200),

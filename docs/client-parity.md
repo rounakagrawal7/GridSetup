@@ -69,6 +69,8 @@ GRID has four first-class clients. They should not all become the same app.
 - Host lifecycle, provider/model switching, pairing
 - Launch-on-demand defaults: no Startup shortcuts, tray or resident at install; closing Desktop stops a host it started; optional Life resident/tray are opt-in via `install_autostart.ps1` / `uninstall_autostart.ps1`
 - Native tool cards, tables, forms, approvals and artifacts
+- Native **Side chat** panel (`POST /api/v1/agent/side`), inline unified-diff rendering in assistant/tool cards, and Tab-to-accept next-prompt ghost suggestions (shared `clients/shared` helpers)
+- Focus-aware native tray notifications for approvals, finished runs and errors with a persisted sidebar toggle (`run/desktop_notifications.txt`)
 - Durable chat runs: auto-reconnect/resume with replay, mid-run steering from the composer (Enter), server-side cancel, active-run attach on startup
 - Light/dark theme with a shared palette
 - Chat and DNA attachments
@@ -81,6 +83,8 @@ GRID has four first-class clients. They should not all become the same app.
 - `/` autocomplete consumes the live `/api/v1/commands` catalog (host commands, tools, and 3-level subcommands)
 - Pairing and encrypted token storage
 - Chat, streaming, tool cards, approvals and history
+- Native **Side chat** dialog (`POST /api/v1/agent/side`), inline unified-diff blocks, and tap-to-accept next-prompt suggestions
+- Local notifications while backgrounded plus the WorkManager alert worker for DNA reviews, pending approvals and recently finished/failed runs (seen-state dedupe)
 - Durable chat runs: auto-reconnect/resume with replay, mid-run steering while busy, Stop cancels the host run, active-run attach on startup
 - Life: Start/Pause/Resume/Stop, Status/Goals/Diary
 - DNA: rooms, messages, gaps, proposals, generations, notifications
@@ -136,7 +140,7 @@ Android explicitly does **not** get:
 16. Done: channel adapter SDK + Home Assistant, iMessage bridge and Google Chat adapters
 17. Done: execution-backend SDK (host/docker/ssh/serverless contract) + serverless HTTP sandbox backend
 18. Done: Prompt Phase 3 (cache hints, structured/LLM checkpoints, tokenizer calibration, committed snapshots, native arg coercion, parallel safe reads) + MCP deferred-catalog unification
-19. Done: client polish — installable PWA/offline shell, browser notifications, Side chat, inline diffs and next-prompt ghost suggestions
+19. Done: client polish — installable PWA/offline shell + browser notifications, Side chat, inline diffs and next-prompt ghost suggestions on Web, with Desktop and Android parity (native side chat, diffs, ghost suggestions, tray/WorkManager notifications)
 20. Next: final installer/packages publication (tag release, verify EXE/SHA-256, PyPI/uv/Docker, code signing) — parked last and needs explicit go-ahead
 
 ## Definition of done

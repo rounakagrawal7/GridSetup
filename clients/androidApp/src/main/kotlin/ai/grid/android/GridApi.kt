@@ -1,5 +1,6 @@
 package ai.grid.android
 
+import ai.grid.shared.SideChatContextItem
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -10,6 +11,7 @@ import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
+import org.json.JSONArray
 import org.json.JSONObject
 
 private const val DISCOVERY_PORT = 8772
@@ -855,6 +857,81 @@ internal fun postAgentCancel(
     "/api/v1/agent/cancel",
     JSONObject().put("runId", runId),
 )
+
+/** One-shot side chat about the current thread (context only, no tools). */
+internal fun askSideChat(
+    baseUrl: String,
+    token: String,
+    question: String,
+    context: List<SideChatContextItem>,
+): String {
+    val items = JSONArray()
+    context.forEach { item ->
+        items.put(JSONObject().put("role", item.role).put("text", item.text))
+    }
+    val root = postJson(
+        baseUrl,
+        token,
+        "/api/v1/agent/side",
+        JSONObject().put("question", question).put("context", items),
+    )
+    return root.optString("answer")
+}
+
+internal data class PendingApprovalAlert(
+    val approvalId: String,
+    val tool: String,
+    val risk: String,
+)
+
+internal data class HostRunAlert(
+    val runId: String,
+    val status: String,
+    val prompt: String,
+    val displayPrompt: String,
+    val result: String,
+    val error: String,
+    val finishedAt: Double,
+    val pendingApprovals: List<PendingApprovalAlert>,
+)
+
+/** Recent host runs for background approval/finished notifications. */
+internal fun fetchHostRunAlerts(
+    baseUrl: String,
+    token: String,
+    limit: Int = 20,
+): List<HostRunAlert> {
+    val root = getJson(baseUrl, token, "/api/v1/agent/runs?limit=$limit")
+    val runs = root.optJSONArray("runs") ?: return emptyList()
+    return (0 until runs.length()).mapNotNull { index ->
+        val item = runs.optJSONObject(index) ?: return@mapNotNull null
+        val runId = item.optString("runId").ifBlank { item.optString("run_id") }
+        if (runId.isBlank()) return@mapNotNull null
+        val approvals = item.optJSONArray("pending_approvals")
+        val pending = if (approvals == null) emptyList() else {
+            (0 until approvals.length()).mapNotNull { approvalIndex ->
+                val approval = approvals.optJSONObject(approvalIndex) ?: return@mapNotNull null
+                val approvalId = approval.optString("approvalId")
+                if (approvalId.isBlank()) return@mapNotNull null
+                PendingApprovalAlert(
+                    approvalId = approvalId,
+                    tool = approval.optString("tool"),
+                    risk = approval.optString("risk"),
+                )
+            }
+        }
+        HostRunAlert(
+            runId = runId,
+            status = item.optString("status").lowercase(),
+            prompt = item.optString("prompt"),
+            displayPrompt = item.optString("displayPrompt").ifBlank { item.optString("display_prompt") },
+            result = item.optString("result"),
+            error = item.optString("error"),
+            finishedAt = item.optDouble("finished_at", 0.0),
+            pendingApprovals = pending,
+        )
+    }
+}
 
 private fun getJson(baseUrl: String, token: String, path: String): JSONObject {
     val connection = URL("$baseUrl$path").openConnection() as HttpURLConnection

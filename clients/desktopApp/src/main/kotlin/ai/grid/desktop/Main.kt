@@ -3,11 +3,19 @@
 
 package ai.grid.desktop
 
+import ai.grid.shared.DiffLineKind
 import ai.grid.shared.GridAgentClient
 import ai.grid.shared.GridEvent
 import ai.grid.shared.GridItem
+import ai.grid.shared.MessageBlock
+import ai.grid.shared.SideChatContextItem
+import ai.grid.shared.buildSideChatContext
 import ai.grid.shared.finishActivity
+import ai.grid.shared.looksLikeUnifiedDiff
+import ai.grid.shared.parseDiffLines
 import ai.grid.shared.reduceGridEvent
+import ai.grid.shared.splitMessageBlocks
+import ai.grid.shared.suggestNextPrompt
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.VerticalScrollbar
@@ -97,6 +105,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
@@ -104,9 +113,16 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import java.awt.Desktop
 import java.awt.FileDialog
+import java.awt.Font
 import java.awt.Frame
+import java.awt.RenderingHints
+import java.awt.SystemTray
 import java.awt.Toolkit
+import java.awt.TrayIcon
 import java.awt.datatransfer.StringSelection
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
+import java.awt.image.BufferedImage
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
@@ -129,6 +145,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -213,6 +230,7 @@ private val LightPalette = GridPalette(
 
 private var ActivePalette by mutableStateOf(DarkPalette)
 private var DarkMode by mutableStateOf(true)
+private var NotificationsEnabled by mutableStateOf(true)
 private var ThemeRoot: File? = null
 
 private val GridShapes = Shapes(
@@ -264,6 +282,81 @@ private fun loadDarkMode(root: File): Boolean {
         if (!file.isFile) true else file.readText().trim().lowercase() != "light"
     } catch (_: Exception) {
         true
+    }
+}
+
+private fun loadNotificationsEnabled(root: File): Boolean {
+    return try {
+        val file = File(root, "run/desktop_notifications.txt")
+        if (!file.isFile) true else file.readText().trim() != "0"
+    } catch (_: Exception) {
+        true
+    }
+}
+
+private fun applyNotificationsEnabled(enabled: Boolean, root: File? = ThemeRoot) {
+    NotificationsEnabled = enabled
+    root?.let { dir ->
+        try {
+            File(dir, "run").mkdirs()
+            File(dir, "run/desktop_notifications.txt").writeText(if (enabled) "1" else "0")
+        } catch (_: Exception) {
+            // Preference still applies for this session.
+        }
+    }
+}
+
+private object DesktopNotifier {
+    private var trayIcon: TrayIcon? = null
+    private var trayAttempted = false
+
+    private fun ensureTray(): TrayIcon? {
+        trayIcon?.let { return it }
+        if (trayAttempted) return null
+        trayAttempted = true
+        try {
+            if (!SystemTray.isSupported()) return null
+            val image = BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB)
+            val g = image.createGraphics()
+            try {
+                g.setRenderingHint(
+                    RenderingHints.KEY_ANTIALIASING,
+                    RenderingHints.VALUE_ANTIALIAS_ON,
+                )
+                g.color = java.awt.Color(0x0A, 0x84, 0xFF)
+                g.fillOval(1, 1, 14, 14)
+                g.color = java.awt.Color.WHITE
+                g.font = Font("SansSerif", Font.BOLD, 10)
+                g.drawString("G", 4, 12)
+            } finally {
+                g.dispose()
+            }
+            val icon = TrayIcon(image, "GRID")
+            icon.isImageAutoSize = true
+            SystemTray.getSystemTray().add(icon)
+            trayIcon = icon
+        } catch (_: Exception) {
+            trayIcon = null
+        }
+        return trayIcon
+    }
+
+    fun notify(title: String, body: String) {
+        val clean = body.trim().replace(Regex("\\s+"), " ").take(180).ifBlank { "GRID" }
+        val icon = ensureTray()
+        if (icon != null) {
+            try {
+                icon.displayMessage(title, clean, TrayIcon.MessageType.INFO)
+            } catch (_: Exception) {
+                // Tray notifications can be disabled by the OS.
+            }
+        } else {
+            try {
+                Toolkit.getDefaultToolkit().beep()
+            } catch (_: Exception) {
+                // No notification surface available.
+            }
+        }
     }
 }
 
@@ -586,6 +679,7 @@ fun main(args: Array<String>) {
         // externally (or was started from a terminal) is left alone.
         var hostOwnedByDesktop by remember { mutableStateOf(false) }
         var closeRequested by remember { mutableStateOf(false) }
+        var windowFocused by remember { mutableStateOf(true) }
         Window(
             onCloseRequest = {
                 if (hostOwnedByDesktop) {
@@ -597,6 +691,19 @@ fun main(args: Array<String>) {
             title = "GRID",
             state = rememberWindowState(width = 1180.dp, height = 820.dp),
         ) {
+            DisposableEffect(window) {
+                val listener = object : WindowAdapter() {
+                    override fun windowGainedFocus(e: WindowEvent?) {
+                        windowFocused = true
+                    }
+
+                    override fun windowLostFocus(e: WindowEvent?) {
+                        windowFocused = false
+                    }
+                }
+                window.addWindowFocusListener(listener)
+                onDispose { window.removeWindowFocusListener(listener) }
+            }
             val dark = DarkMode
             MaterialTheme(
                 colorScheme = if (dark) {
@@ -626,6 +733,7 @@ fun main(args: Array<String>) {
                     projectRoot,
                     initialDeck = startInDeck,
                     closeRequested = closeRequested,
+                    windowFocused = windowFocused,
                     onHostOwnedChanged = { hostOwnedByDesktop = it },
                     onExit = ::exitApplication,
                 )
@@ -641,6 +749,7 @@ private fun App(
     projectRoot: File?,
     initialDeck: Boolean = false,
     closeRequested: Boolean = false,
+    windowFocused: Boolean = true,
     onHostOwnedChanged: (Boolean) -> Unit = {},
     onExit: () -> Unit,
 ) {
@@ -668,6 +777,7 @@ private fun App(
     var showDna by remember { mutableStateOf(false) }
     var showLife by remember { mutableStateOf(false) }
     var showTools by remember { mutableStateOf(false) }
+    var showSideChat by remember { mutableStateOf(false) }
     var showDeck by remember { mutableStateOf(initialDeck) }
     var cefReady by remember { mutableStateOf(false) }
     var cefStarting by remember { mutableStateOf(false) }
@@ -680,6 +790,11 @@ private fun App(
     fun updateHostOwned(value: Boolean) {
         hostOwnedByDesktop = value
         onHostOwnedChanged(value)
+    }
+
+    LaunchedEffect(projectRoot) {
+        val root = projectRoot ?: return@LaunchedEffect
+        applyNotificationsEnabled(loadNotificationsEnabled(root), null)
     }
 
     LaunchedEffect(closeRequested) {
@@ -831,6 +946,31 @@ private fun App(
         effects.lastTokens?.let { lastTokens = it }
         if (effects.runCountDelta != 0) runCount += effects.runCountDelta
         if (effects.finished || effects.error) busy = false
+        if (!windowFocused && NotificationsEnabled) {
+            when (event) {
+                is GridEvent.ApprovalRequired -> DesktopNotifier.notify(
+                    "GRID needs approval",
+                    "${event.tool} \u00b7 ${event.risk}",
+                )
+                is GridEvent.RunFinished -> {
+                    val preview = items
+                        .filterIsInstance<GridItem.Assistant>()
+                        .lastOrNull()
+                        ?.text
+                        ?.trim()
+                        .orEmpty()
+                    DesktopNotifier.notify(
+                        "GRID finished",
+                        preview.ifBlank { "Run completed." },
+                    )
+                }
+                is GridEvent.Error -> DesktopNotifier.notify(
+                    "GRID run failed",
+                    event.message,
+                )
+                else -> Unit
+            }
+        }
         if (effects.finished) {
             scope.launch {
                 val list = withContext(Dispatchers.IO) {
@@ -1623,6 +1763,8 @@ private fun App(
             },
             darkMode = DarkMode,
             onToggleTheme = { applyDarkMode(!DarkMode) },
+            notificationsEnabled = NotificationsEnabled,
+            onToggleNotifications = { applyNotificationsEnabled(!NotificationsEnabled) },
         )
         if (showLife) {
             Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -1649,16 +1791,19 @@ private fun App(
                 )
             }
         } else {
-        Column(
-            Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .background(Background)
-                .padding(horizontal = 22.dp, vertical = 14.dp)
-        ) {
+            Row(Modifier.weight(1f).fillMaxHeight()) {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(Background)
+                    .padding(horizontal = 22.dp, vertical = 14.dp)
+            ) {
             Header(
                 status = status,
                 threadId = threadId,
+                sideChatOpen = showSideChat,
+                onToggleSideChat = { showSideChat = !showSideChat },
                 onOpenDeck = { showDeck = true },
             )
             Spacer(Modifier.height(12.dp))
@@ -1770,6 +1915,13 @@ private fun App(
                 )
             }
             Spacer(Modifier.height(10.dp))
+            val ghostSuggestion = suggestNextPrompt(
+                items = items,
+                input = input.text,
+                running = busy || commandBusy,
+                hasAttachments = attachmentPath.isNotBlank(),
+                paletteOpen = input.text.trimStart().startsWith("/"),
+            )
             Composer(
                 input = input,
                 busy = busy || commandBusy,
@@ -1778,6 +1930,13 @@ private fun App(
                 focusRequester = inputFocus,
                 hostCommands = hostCommands,
                 attachmentName = File(attachmentPath).name.takeIf { attachmentPath.isNotBlank() },
+                ghostSuggestion = ghostSuggestion,
+                onAcceptGhostSuggestion = {
+                    if (ghostSuggestion.isNotBlank()) {
+                        input = TextFieldValue(ghostSuggestion, TextRange(ghostSuggestion.length))
+                        inputFocus.requestFocus()
+                    }
+                },
                 onInput = { input = it },
                 onCommand = { handleSlashCommand(it) },
                 onSend = { send() },
@@ -1787,6 +1946,17 @@ private fun App(
                 },
                 onClearAttachment = { attachmentPath = "" },
             )
+            }
+            if (showSideChat) {
+                SideChatPanel(
+                    baseUrl = baseUrl,
+                    token = token,
+                    items = items,
+                    threadId = threadId,
+                    running = busy,
+                    onClose = { showSideChat = false },
+                )
+            }
         }
         }
     }
@@ -4062,6 +4232,8 @@ private fun Sidebar(
     onQuickPrompt: (String) -> Unit,
     darkMode: Boolean,
     onToggleTheme: () -> Unit,
+    notificationsEnabled: Boolean,
+    onToggleNotifications: () -> Unit,
 ) {
     var modelMenu by remember { mutableStateOf(false) }
     Column(
@@ -4291,6 +4463,13 @@ private fun Sidebar(
                 fillWidth = true,
             )
         }
+        Spacer(Modifier.height(6.dp))
+        GridPillButton(
+            label = if (notificationsEnabled) "Notifications on" else "Notifications off",
+            onClick = onToggleNotifications,
+            modifier = Modifier.fillMaxWidth(),
+            fillWidth = true,
+        )
         Spacer(Modifier.height(14.dp))
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -4514,8 +4693,247 @@ private fun GridPillButton(
     }
 }
 
+private data class SideChatMessage(
+    val id: String,
+    val role: String,
+    val text: String,
+)
+
 @Composable
-private fun Header(status: String, threadId: String, onOpenDeck: () -> Unit) {
+private fun SideChatPanel(
+    baseUrl: String,
+    token: String,
+    items: List<GridItem>,
+    threadId: String,
+    running: Boolean,
+    onClose: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val messages = remember { mutableStateListOf<SideChatMessage>() }
+    var question by remember { mutableStateOf(TextFieldValue("")) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(messages.size, busy) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+
+    fun submit() {
+        val text = question.text.trim()
+        if (text.isEmpty() || busy) return
+        busy = true
+        error = ""
+        question = TextFieldValue("")
+        messages.add(
+            SideChatMessage("side-u-${System.currentTimeMillis()}", "user", text)
+        )
+        val context = buildSideChatContext(items)
+        scope.launch {
+            try {
+                val answer = withContext(Dispatchers.IO) {
+                    askSideChat(baseUrl, token, text, context)
+                }
+                messages.add(
+                    SideChatMessage(
+                        "side-a-${System.currentTimeMillis()}",
+                        "assistant",
+                        answer.ifBlank { "(no answer)" },
+                    )
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error = connectionAwareMessage(failure, baseUrl)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    Column(
+        Modifier
+            .width(350.dp)
+            .fillMaxHeight()
+            .background(Panel)
+            .padding(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "SIDE CHAT // EPHEMERAL",
+                    color = GridGreen,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.2.sp,
+                )
+                Text(
+                    if (threadId.isBlank()) "Current thread" else threadId,
+                    color = OnSurface,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            GridPillButton(label = "Close", onClick = onClose)
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Ask about this thread without interrupting " +
+                "${if (running) "the active run" else "the conversation"}. " +
+                "Context only \u2014 no tools, files or memory are changed.",
+            color = Muted,
+            fontSize = 10.sp,
+            lineHeight = 15.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+        HorizontalDivider(color = PanelRaised)
+        Spacer(Modifier.height(8.dp))
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (messages.isEmpty() && !busy) {
+                item {
+                    Text(
+                        "Try \"What changed so far?\" or \"What is still open?\"",
+                        color = Muted,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                    )
+                }
+            }
+            itemsIndexed(messages) { _, message ->
+                val isUser = message.role == "user"
+                Surface(
+                    color = if (isUser) SelectedSurface else PanelRaised,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                        Text(
+                            if (isUser) "YOU" else "GRID // SIDE",
+                            color = if (isUser) GridGreen else GridGreenDim,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        SelectionContainer {
+                            Text(
+                                message.text,
+                                color = OnSurface,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                            )
+                        }
+                    }
+                }
+            }
+            if (busy) {
+                item {
+                    Surface(
+                        color = PanelRaised,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            "Thinking about the thread\u2026",
+                            color = Muted,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+        }
+        if (error.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(error, color = Danger, fontSize = 10.sp)
+        }
+        Spacer(Modifier.height(8.dp))
+        Surface(
+            color = ComposerSurface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, OnSurface.copy(alpha = 0.12f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                Modifier.padding(6.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Box(Modifier.weight(1f)) {
+                    if (question.text.isEmpty()) {
+                        Text(
+                            "Ask about this thread\u2026",
+                            color = Muted.copy(alpha = 0.78f),
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                        )
+                    }
+                    BasicTextField(
+                        value = question,
+                        onValueChange = { question = it },
+                        enabled = !busy,
+                        textStyle = TextStyle(
+                            color = OnSurface,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                        ),
+                        cursorBrush = SolidColor(GridGreen),
+                        maxLines = 4,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 36.dp, max = 110.dp)
+                            .focusRequester(focusRequester)
+                            .onPreviewKeyEvent { event ->
+                                if (
+                                    event.type == KeyEventType.KeyDown &&
+                                    event.key == Key.Enter &&
+                                    !event.isShiftPressed
+                                ) {
+                                    submit()
+                                    true
+                                } else {
+                                    false
+                                }
+                            },
+                        decorationBox = { innerTextField ->
+                            Box(Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
+                                innerTextField()
+                            }
+                        },
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Button(
+                    onClick = { submit() },
+                    enabled = !busy && question.text.isNotBlank(),
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = GridGreen,
+                        contentColor = OnAccent,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) { Text("Send", fontSize = 10.sp) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Header(
+    status: String,
+    threadId: String,
+    sideChatOpen: Boolean,
+    onToggleSideChat: () -> Unit,
+    onOpenDeck: () -> Unit,
+) {
     val statusIsError = status.startsWith("Error") ||
         status.contains("offline", ignoreCase = true) ||
         status.contains("failed", ignoreCase = true)
@@ -4562,6 +4980,12 @@ private fun Header(status: String, threadId: String, onOpenDeck: () -> Unit) {
             )
         }
         GridPillButton(
+            label = if (sideChatOpen) "Close side chat" else "Side chat",
+            accent = sideChatOpen,
+            onClick = onToggleSideChat,
+        )
+        Spacer(Modifier.width(8.dp))
+        GridPillButton(
             label = "Open workspace",
             onClick = onOpenDeck,
         )
@@ -4605,6 +5029,97 @@ private fun UserBubble(text: String) {
 }
 
 @Composable
+private fun MessageContent(
+    text: String,
+    color: Color = OnSurface,
+    fontSize: TextUnit = 14.5.sp,
+    lineHeight: TextUnit = 22.sp,
+) {
+    val blocks = remember(text) { splitMessageBlocks(text) }
+    if (blocks.size == 1 && blocks[0] is MessageBlock.Text) {
+        Text(
+            (blocks[0] as MessageBlock.Text).text,
+            color = color,
+            fontSize = fontSize,
+            lineHeight = lineHeight,
+        )
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            blocks.forEach { block ->
+                when (block) {
+                    is MessageBlock.Text -> Text(
+                        block.text,
+                        color = color,
+                        fontSize = fontSize,
+                        lineHeight = lineHeight,
+                    )
+                    is MessageBlock.Diff -> DiffBlockView(block.text)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiffBlockView(text: String) {
+    val lines = remember(text) { parseDiffLines(text) }
+    val scroll = rememberScrollState()
+    Surface(
+        color = ComposerSurface,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, GridGreen.copy(alpha = 0.18f)),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    ) {
+        SelectionContainer {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(scroll)
+                    .padding(vertical = 4.dp)
+            ) {
+                lines.forEach { line ->
+                    val background = when (line.kind) {
+                        DiffLineKind.Add -> GridGreen.copy(alpha = 0.12f)
+                        DiffLineKind.Del -> Danger.copy(alpha = 0.13f)
+                        DiffLineKind.Hunk -> GridGreenDim.copy(alpha = 0.10f)
+                        else -> Color.Transparent
+                    }
+                    val foreground = when (line.kind) {
+                        DiffLineKind.Add -> OnSurface
+                        DiffLineKind.Del -> Danger
+                        DiffLineKind.Hunk -> GridGreenDim
+                        DiffLineKind.Meta -> Muted
+                        DiffLineKind.Context -> OnSurface.copy(alpha = 0.88f)
+                        DiffLineKind.Empty -> Muted
+                    }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(background)
+                            .padding(horizontal = 8.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            line.sign,
+                            color = foreground.copy(alpha = 0.72f),
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.width(16.dp),
+                        )
+                        Text(
+                            line.body.ifEmpty { " " },
+                            color = foreground,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AssistantBubble(item: GridItem.Assistant) {
     Row(
         Modifier.fillMaxWidth(),
@@ -4627,12 +5142,7 @@ private fun AssistantBubble(item: GridItem.Assistant) {
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 SelectionContainer(Modifier.weight(1f)) {
-                    Text(
-                        item.text.ifBlank { "\u2026" },
-                        color = OnSurface,
-                        fontSize = 14.5.sp,
-                        lineHeight = 22.sp,
-                    )
+                    MessageContent(item.text.ifBlank { "\u2026" })
                 }
                 Spacer(Modifier.width(8.dp))
                 CopyButton(text = item.text)
@@ -4765,13 +5275,18 @@ private fun ToolCard(
                     Spacer(Modifier.height(9.dp))
                     HorizontalDivider(color = PanelRaised)
                     Spacer(Modifier.height(8.dp))
-                    SelectionContainer {
-                        Text(
-                            result.take(1600),
-                            color = OnSurface.copy(alpha = 0.86f),
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
-                        )
+                    // Unified diffs render with line-level add/del styling.
+                    if (looksLikeUnifiedDiff(result)) {
+                        DiffBlockView(result)
+                    } else {
+                        SelectionContainer {
+                            Text(
+                                result.take(1600),
+                                color = OnSurface.copy(alpha = 0.86f),
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
                     }
                 }
             }
@@ -5477,6 +5992,8 @@ private fun Composer(
     focusRequester: FocusRequester,
     hostCommands: List<SlashCommand>,
     attachmentName: String?,
+    ghostSuggestion: String = "",
+    onAcceptGhostSuggestion: () -> Unit = {},
     onInput: (TextFieldValue) -> Unit,
     onCommand: (String) -> Boolean,
     onSend: () -> Unit,
@@ -5514,6 +6031,35 @@ private fun Composer(
     }
 
     Column(Modifier.fillMaxWidth()) {
+        if (paletteData == null && ghostSuggestion.isNotBlank()) {
+            Surface(
+                color = Panel,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, GridGreen.copy(alpha = 0.24f)),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Next prompt:", color = Muted, fontSize = 10.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        ghostSuggestion,
+                        color = GridGreenDim,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onAcceptGhostSuggestion() },
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Tab", color = Muted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                }
+            }
+        }
         if (showSuggestions) {
             Surface(
                 color = Panel,
@@ -5704,6 +6250,13 @@ private fun Composer(
                                             }
                                             else -> false
                                         }
+                                    } else if (
+                                        event.key == Key.Tab &&
+                                        ghostSuggestion.isNotBlank() &&
+                                        !text.startsWith("/")
+                                    ) {
+                                        onAcceptGhostSuggestion()
+                                        true
                                     } else if (event.key == Key.Enter && !event.isShiftPressed) {
                                         val current = text.trim()
                                         if (current.startsWith("/")) {
@@ -7389,6 +7942,32 @@ private fun postAgentCancel(
     "/agent/cancel",
     buildJsonObject { put("runId", runId) },
 )
+
+private fun askSideChat(
+    baseUrl: String,
+    token: String,
+    question: String,
+    context: List<SideChatContextItem>,
+): String {
+    val payload = buildJsonObject {
+        put("question", question)
+        put(
+            "context",
+            buildJsonArray {
+                context.forEach { item ->
+                    add(
+                        buildJsonObject {
+                            put("role", item.role)
+                            put("text", item.text)
+                        }
+                    )
+                }
+            },
+        )
+    }
+    val root = postAgentJson(baseUrl, token, "/agent/side", payload)
+    return root["answer"]?.jsonPrimitive?.contentOrNull.orEmpty()
+}
 
 private fun postCommand(baseUrl: String, token: String, command: String): String {
     val connection = URI.create("$baseUrl/api/v1/command").toURL().openConnection() as HttpURLConnection
