@@ -335,14 +335,21 @@ New `ops` tool (`/ops ...`) and standalone `python grid_ops.py`:
 python grid_ops.py audit            # security/config audit findings
 python grid_ops.py audit --fix      # apply safe fixes and save config.json
 python grid_ops.py storage          # refs/logs/run/archive usage vs budgets
+python grid_ops.py briefing         # disk free space + budgets + largest files + trend
+python grid_ops.py briefing --no-record --days 7 --json
+python grid_ops.py briefing --path "C:\Users\me\Downloads"   # optional focus folder
 python grid_ops.py prune            # dry run (list what could be archived)
 python grid_ops.py prune --apply    # archive to run/archive/ and remove
 python grid_ops.py diagnostics [--output logs/diag.zip]
 ```
 
 Also available as `/security doctor [--fix]`, `/security storage`,
-`/security prune`, `/security diagnostics [path]` (classic CLI + host API) and
-subcommand metadata in TUI/Web.
+`/security briefing [options]`, `/security prune`, `/security diagnostics [path]`
+(classic CLI + host API) and subcommand metadata in TUI/Web. `ops briefing`
+never moves or deletes files; by default it records a small snapshot in
+`run/storage_history.json` (protected from prune) so the next briefing can show
+growth/shrinkage over the last 7 days. Use `--no-record` for a purely read-only
+report or `--json` for automation/scheduled briefings.
 
 - **Security audit** checks: open network allowlist, catch-all wildcard
   (`*`, `0.0.0.0/0`, …), unknown network mode, host sandbox mode, Docker absent
@@ -359,7 +366,15 @@ subcommand metadata in TUI/Web.
   archives over the archive budget. Protected paths are never touched:
   `refs/dna`, `refs/life`, `refs/rea`, `refs/uploads`, `refs/last30days`,
   transcript/user-model/nudge/skill-usage state, `run/subagent_jobs`,
-  `run/schedules.json`, tokens, canvas/threads and updates.
+  `run/schedules.json`, `run/storage_history.json`, tokens, canvas/threads and
+  updates.
+- **Storage briefing** (`ops briefing` / `storage_briefing` in
+  `grid_core/ops.py`): combines budget usage with device total/used/free space,
+  largest managed files, optional `--path` focus-folder scan (bounded, symlinks
+  skipped) and a 7-day trend from `run/storage_history.json` snapshots
+  (`--days N` changes the window). It is read-only except for the small history
+  snapshot, which `--no-record` disables; cleanup remains an explicit
+  `ops prune` approval.
 - **Diagnostics bundle**: zip with `summary.json` (version, Python/platform,
   tool/skill counts, storage stats, security findings, gateway channel
   enabled/configured flags, subagent job summaries), `config.redacted.json`

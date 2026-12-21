@@ -241,6 +241,7 @@ SUBCOMMANDS: Dict[str, List[Dict[str, Any]]] = {
         _cmd("trusted_local", "Open network + host shell override"),
         _cmd("doctor", "Security audit; add --fix for safe fixes: [--fix]", "doctor "),
         _cmd("storage", "Show storage usage vs budgets"),
+        _cmd("briefing", "Storage briefing with disk free space and trend: [options]", "briefing "),
         _cmd("prune", "Archive+remove oldest files over budgets"),
         _cmd("diagnostics", "Create a redacted diagnostics bundle: [path]", "diagnostics "),
         _cmd("allow", "Allow a host pattern: <host>", "allow "),
@@ -310,6 +311,7 @@ SUBCOMMANDS: Dict[str, List[Dict[str, Any]]] = {
     "ops": [
         _cmd("audit", "Security/config audit; add --fix for safe fixes: [--fix]", "audit "),
         _cmd("storage", "Show storage usage vs budgets"),
+        _cmd("briefing", "Storage briefing with disk free space and trend: [options]", "briefing "),
         _cmd("prune", "Archive+remove oldest files over budgets"),
         _cmd("diagnostics", "Create redacted diagnostics zip: [output path]", "diagnostics "),
         _cmd("help", "Show ops help"),

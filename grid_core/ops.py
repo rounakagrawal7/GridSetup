@@ -47,7 +47,12 @@ PROTECTED_RUN = {
     "canvas.json",
     "threads.json",
     "updates",
+    "storage_history.json",
 }
+STORAGE_HISTORY_NAME = "storage_history.json"
+DEFAULT_BRIEFING_DAYS = 7
+MAX_STORAGE_HISTORY = 365
+MAX_BRIEFING_SCAN_FILES = 20_000
 REDACT_KEY_RE = re.compile(
     r"(?i)(token|secret|password|passwd|api[_-]?key|webhook_url|authorization|url$|^endpoint$)"
 )
@@ -143,6 +148,412 @@ def storage_report_text(
     )
     lines.append(
         "  Run `ops prune` (approval) or `python grid_ops.py prune --apply` to prune."
+    )
+    return "\n".join(lines)
+
+
+def _storage_history_path(base: Path) -> Path:
+    return base / "run" / STORAGE_HISTORY_NAME
+
+
+def _load_storage_history(base: Path) -> List[Dict[str, Any]]:
+    path = _storage_history_path(base)
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if isinstance(data, dict):
+        data = data.get("entries")
+    if not isinstance(data, list):
+        return []
+    entries: List[Dict[str, Any]] = []
+    for item in data[-MAX_STORAGE_HISTORY:]:
+        if not isinstance(item, dict):
+            continue
+        stamp = str(item.get("at") or "").strip()
+        try:
+            total = int(item.get("total_bytes"))
+            files = int(item.get("files", 0))
+        except (TypeError, ValueError):
+            continue
+        if not stamp or total < 0:
+            continue
+        sections = item.get("sections") if isinstance(item.get("sections"), dict) else {}
+        entries.append(
+            {
+                "at": stamp,
+                "total_bytes": total,
+                "files": max(0, files),
+                "sections": {
+                    key: int(value)
+                    for key, value in sections.items()
+                    if isinstance(key, str) and isinstance(value, (int, float))
+                },
+            }
+        )
+    return entries[-MAX_STORAGE_HISTORY:]
+
+
+def _save_storage_history(base: Path, entries: List[Dict[str, Any]]) -> None:
+    path = _storage_history_path(base)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(
+        json.dumps(entries[-MAX_STORAGE_HISTORY:], indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    temp.replace(path)
+
+
+def _parse_iso_timestamp(value: str) -> Optional[float]:
+    try:
+        return datetime.fromisoformat(str(value)).timestamp()
+    except (TypeError, ValueError, OSError):
+        return None
+
+
+def _disk_usage_for(base: Path) -> Dict[str, Any]:
+    try:
+        usage = shutil.disk_usage(base if base.exists() else base.parent)
+    except OSError:
+        return {}
+    total = int(usage.total)
+    free = int(usage.free)
+    used = int(usage.used)
+    return {
+        "total_bytes": total,
+        "used_bytes": used,
+        "free_bytes": free,
+        "free_percent": round((100.0 * free / total), 1) if total else 0.0,
+    }
+
+
+def _scan_folder(
+    root: Path,
+    *,
+    max_files: int = MAX_BRIEFING_SCAN_FILES,
+    top_n: int = 5,
+) -> Dict[str, Any]:
+    """Bounded, read-only recursive size scan. Never follows symlinks."""
+    root = Path(root).expanduser()
+    if not root.exists():
+        raise ValueError(f"Path not found: {root}")
+    if not root.is_dir():
+        raise ValueError(f"Not a directory: {root}")
+    limit = max(1, int(max_files))
+    total_files = 0
+    total_bytes = 0
+    truncated = False
+    child_bytes: Dict[str, int] = {}
+    child_files: Dict[str, int] = {}
+    largest: List[Tuple[int, str]] = []
+    stack: List[Tuple[Path, str]] = [(root, "")]
+    while stack and not truncated:
+        current, prefix = stack.pop()
+        try:
+            entries = list(current.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if entry.is_symlink():
+                    continue
+                relative = entry.name if not prefix else f"{prefix}/{entry.name}"
+                if entry.is_dir():
+                    stack.append((entry, relative))
+                    continue
+                if not entry.is_file():
+                    continue
+                stat = entry.stat()
+            except OSError:
+                continue
+            size = int(stat.st_size)
+            total_files += 1
+            total_bytes += size
+            bucket = relative.split("/", 1)[0]
+            child_bytes[bucket] = child_bytes.get(bucket, 0) + size
+            child_files[bucket] = child_files.get(bucket, 0) + 1
+            largest.append((size, relative.replace("\\", "/")))
+            if total_files >= limit:
+                truncated = True
+                break
+    children = sorted(
+        (
+            {"name": name, "bytes": child_bytes[name], "files": child_files[name]}
+            for name in child_bytes
+        ),
+        key=lambda row: (-row["bytes"], row["name"]),
+    )[: max(1, int(top_n))]
+    largest.sort(key=lambda row: (-row[0], row[1]))
+    return {
+        "path": str(root),
+        "files": total_files,
+        "bytes": total_bytes,
+        "truncated": truncated,
+        "top_children": children,
+        "largest_files": [
+            {"path": path, "bytes": size} for size, path in largest[: max(1, int(top_n))]
+        ],
+    }
+
+
+def _managed_files_breakdown(
+    base: Path,
+    *,
+    max_files: int = MAX_BRIEFING_SCAN_FILES,
+    top_n: int = 5,
+) -> Dict[str, Any]:
+    largest: List[Tuple[int, str]] = []
+    truncated = False
+    remaining = max(1, int(max_files))
+    for section in ("refs", "logs", "run"):
+        root = base / section
+        if not root.is_dir():
+            continue
+        scanned = _scan_folder(root, max_files=remaining, top_n=top_n)
+        truncated = truncated or bool(scanned.get("truncated"))
+        remaining -= int(scanned.get("files") or 0)
+        for item in scanned.get("largest_files") or []:
+            largest.append(
+                (int(item.get("bytes") or 0), f"{section}/{item.get('path', '')}")
+            )
+        if remaining <= 0:
+            truncated = True
+            break
+    largest.sort(key=lambda row: (-row[0], row[1]))
+    return {
+        "truncated": truncated,
+        "largest_files": [
+            {"path": path, "bytes": size} for size, path in largest[: max(1, int(top_n))]
+        ],
+    }
+
+
+def storage_briefing(
+    config: Optional[Dict[str, Any]] = None,
+    base_dir: Optional[Path | str] = None,
+    *,
+    path: Optional[Path | str] = None,
+    record: bool = False,
+    history_days: int = DEFAULT_BRIEFING_DAYS,
+    now_ts: Optional[float] = None,
+    max_files: int = MAX_BRIEFING_SCAN_FILES,
+    top_n: int = 5,
+) -> Dict[str, Any]:
+    """Build a read-only storage briefing with optional trend history.
+
+    The only possible write is a small snapshot appended to
+    ``run/storage_history.json`` when ``record=True``. No files are moved,
+    renamed or deleted. An optional ``path`` adds a focus-folder breakdown.
+    """
+    base = Path(base_dir).expanduser() if base_dir else Path.cwd()
+    now = float(now_ts if now_ts is not None else datetime.now().timestamp())
+    policy = storage_policy(config)
+    stats = storage_stats(base)
+    sections: Dict[str, Dict[str, Any]] = {}
+    for key, budget_key, label in (
+        ("refs", "refs_mb", "refs"),
+        ("logs", "logs_mb", "logs"),
+        ("run", "run_mb", "run"),
+        ("run/archive", "archive_mb", "archive"),
+    ):
+        info = stats[key]
+        budget_bytes = int(policy[budget_key]) * 1024 * 1024
+        sections[key] = {
+            "label": label,
+            "files": int(info["files"]),
+            "bytes": int(info["bytes"]),
+            "budget_bytes": budget_bytes,
+            "budget_mb": int(policy[budget_key]),
+            "over_budget": int(info["bytes"]) > budget_bytes,
+            "percent": round(100.0 * int(info["bytes"]) / budget_bytes, 1)
+            if budget_bytes
+            else 0.0,
+        }
+    total_bytes = sum(int(stats[key]["bytes"]) for key in ("refs", "logs", "run"))
+    total_files = sum(int(stats[key]["files"]) for key in ("refs", "logs", "run"))
+    disk = _disk_usage_for(base)
+    warnings: List[str] = []
+    for key in ("refs", "logs", "run", "run/archive"):
+        if sections[key]["over_budget"]:
+            warnings.append(
+                f"{sections[key]['label']} is over budget "
+                f"({sections[key]['bytes']} > {sections[key]['budget_bytes']} bytes)."
+            )
+    low_disk = False
+    if disk:
+        free_percent = float(disk.get("free_percent") or 0.0)
+        if free_percent < 10.0 or int(disk.get("free_bytes") or 0) < 2 * 1024**3:
+            low_disk = True
+            warnings.append(
+                f"Low disk space: {_human_bytes(int(disk['free_bytes']))} free "
+                f"({free_percent:.1f}% of {_human_bytes(int(disk['total_bytes']))})."
+            )
+    managed = _managed_files_breakdown(base, max_files=max_files, top_n=top_n)
+    focus = None
+    if path:
+        focus = _scan_folder(path, max_files=max_files, top_n=top_n)
+    history_entries = _load_storage_history(base)
+    previous = history_entries[-1] if history_entries else None
+    cutoff = now - max(1, int(history_days)) * 86400
+    window = [
+        entry
+        for entry in history_entries
+        if (_parse_iso_timestamp(entry["at"]) or 0.0) >= cutoff
+    ]
+    baseline = window[0] if window else previous
+    delta_bytes: Optional[int] = None
+    delta_percent: Optional[float] = None
+    delta_days: Optional[float] = None
+    direction = "new"
+    if baseline is not None:
+        delta_bytes = total_bytes - int(baseline.get("total_bytes") or 0)
+        base_total = int(baseline.get("total_bytes") or 0)
+        delta_percent = (
+            round(100.0 * delta_bytes / base_total, 1) if base_total else None
+        )
+        baseline_ts = _parse_iso_timestamp(str(baseline.get("at") or ""))
+        if baseline_ts is not None:
+            delta_days = round(max(0.0, (now - baseline_ts) / 86400.0), 2)
+        direction = "growing" if delta_bytes > 0 else "shrinking" if delta_bytes < 0 else "stable"
+    snapshot = {
+        "at": datetime.fromtimestamp(now).isoformat(timespec="seconds"),
+        "total_bytes": total_bytes,
+        "files": total_files,
+        "sections": {
+            key: int(stats[key]["bytes"]) for key in ("refs", "logs", "run", "run/archive")
+        },
+    }
+    history_recorded = False
+    history_error = ""
+    if record:
+        candidate = (history_entries + [snapshot])[-MAX_STORAGE_HISTORY:]
+        try:
+            _save_storage_history(base, candidate)
+            history_entries = candidate
+            history_recorded = True
+        except OSError as exc:
+            history_error = str(exc)
+            warnings.append(f"Could not record storage history: {exc}")
+    report: Dict[str, Any] = {
+        "ok": True,
+        "generated_at": snapshot["at"],
+        "base_dir": str(base),
+        "total_bytes": total_bytes,
+        "total_files": total_files,
+        "sections": sections,
+        "disk": disk,
+        "low_disk": low_disk,
+        "largest_managed_files": managed["largest_files"],
+        "scan_truncated": bool(managed["truncated"]) or bool((focus or {}).get("truncated")),
+        "focus": focus,
+        "history": {
+            "path": str(_storage_history_path(base)),
+            "recorded": history_recorded,
+            "entries": len(history_entries),
+            "window_days": max(1, int(history_days)),
+            "baseline_at": baseline.get("at") if baseline else None,
+            "delta_bytes": delta_bytes,
+            "delta_percent": delta_percent,
+            "delta_days": delta_days,
+            "direction": direction,
+            "previous_at": previous.get("at") if previous else None,
+            "previous_delta_bytes": (
+                total_bytes - int(previous.get("total_bytes") or 0)
+                if previous is not None
+                else None
+            ),
+            "error": history_error,
+        },
+        "warnings": warnings,
+    }
+    return report
+
+
+def storage_briefing_text(report: Dict[str, Any]) -> str:
+    base = str(report.get("base_dir") or "")
+    lines = [f"GRID storage briefing ({base}):"]
+    disk = report.get("disk") if isinstance(report.get("disk"), dict) else {}
+    if disk:
+        status = "LOW" if report.get("low_disk") else "ok"
+        lines.append(
+            f"  Disk: {_human_bytes(int(disk.get('free_bytes') or 0))} free of "
+            f"{_human_bytes(int(disk.get('total_bytes') or 0))} "
+            f"({float(disk.get('free_percent') or 0):.1f}% free) [{status}]"
+        )
+    lines.append(
+        f"  GRID data: {_human_bytes(int(report.get('total_bytes') or 0))} across "
+        f"{int(report.get('total_files') or 0)} files (refs + logs + run)"
+    )
+    sections = report.get("sections") if isinstance(report.get("sections"), dict) else {}
+    for key in ("refs", "logs", "run", "run/archive"):
+        info = sections.get(key) or {}
+        if not info:
+            continue
+        status = "OVER BUDGET" if info.get("over_budget") else "ok"
+        lines.append(
+            f"  {str(info.get('label') or key):<8} "
+            f"{int(info.get('files') or 0):>5} files  "
+            f"{_human_bytes(int(info.get('bytes') or 0)):>10} / "
+            f"{int(info.get('budget_mb') or 0)} MB  [{status}]"
+        )
+    largest = report.get("largest_managed_files") or []
+    if largest:
+        lines.append("  Largest managed files:")
+        for item in largest[:5]:
+            lines.append(
+                f"    {item.get('path')}  ({_human_bytes(int(item.get('bytes') or 0))})"
+            )
+    focus = report.get("focus") if isinstance(report.get("focus"), dict) else None
+    if focus:
+        lines.append(
+            f"  Focus folder: {_human_bytes(int(focus.get('bytes') or 0))} across "
+            f"{int(focus.get('files') or 0)} files ({focus.get('path')})"
+        )
+        for child in (focus.get("top_children") or [])[:5]:
+            lines.append(
+                f"    {child.get('name')}  {_human_bytes(int(child.get('bytes') or 0))} "
+                f"({int(child.get('files') or 0)} files)"
+            )
+        for item in (focus.get("largest_files") or [])[:5]:
+            lines.append(
+                f"    largest: {item.get('path')}  "
+                f"({_human_bytes(int(item.get('bytes') or 0))})"
+            )
+    history = report.get("history") if isinstance(report.get("history"), dict) else {}
+    baseline_at = history.get("baseline_at")
+    if baseline_at and history.get("delta_bytes") is not None:
+        delta = int(history.get("delta_bytes") or 0)
+        sign = "+" if delta > 0 else "-" if delta < 0 else ""
+        delta_text = f"{sign}{_human_bytes(abs(delta))}" if delta else "0 B"
+        percent = history.get("delta_percent")
+        pct_text = f" ({float(percent):+.1f}%)" if percent is not None else ""
+        days = history.get("delta_days")
+        days_text = f" over {days} day(s)" if days is not None else ""
+        lines.append(
+            f"  Trend: {history.get('direction')} - {delta_text} "
+            f"since {baseline_at}{days_text}{pct_text}"
+        )
+    else:
+        lines.append("  Trend: no earlier snapshot yet; run again later to see change.")
+    if history.get("recorded"):
+        lines.append(
+            f"  History: recorded in {history.get('path')} "
+            f"({int(history.get('entries') or 0)} snapshot(s))."
+        )
+    else:
+        lines.append(
+            f"  History: not recorded (use `ops briefing` or add --record; "
+            f"{int(history.get('entries') or 0)} snapshot(s) on file)."
+        )
+    if report.get("scan_truncated"):
+        lines.append("  Note: scan hit the file cap; sizes are a lower bound.")
+    for warning in report.get("warnings") or []:
+        lines.append(f"  Warning: {warning}")
+    lines.append(
+        "  Read-only report: no files moved or deleted. Use `ops prune` (approval) for cleanup."
     )
     return "\n".join(lines)
 

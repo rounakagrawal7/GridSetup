@@ -3,6 +3,8 @@
 Tool usage (approval-gated in agent runs):
   ops audit [--fix]        Security/config audit; --fix applies safe fixes
   ops storage              Storage usage vs budgets
+  ops briefing [options]   Storage briefing with disk free space, largest files,
+                           optional --path DIR, and 7-day trend (records snapshot)
   ops prune                Archive + remove oldest files over storage budgets
   ops diagnostics [path]   Build a redacted diagnostics/support zip
   ops help
@@ -10,6 +12,7 @@ Tool usage (approval-gated in agent runs):
 Standalone CLI:
   python grid_ops.py audit [--fix]
   python grid_ops.py storage
+  python grid_ops.py briefing [--no-record] [--days N] [--json] [--path DIR]
   python grid_ops.py prune --apply
   python grid_ops.py diagnostics [--output logs/diag.zip]
 """
@@ -17,17 +20,21 @@ Standalone CLI:
 from __future__ import annotations
 
 import json
+import shlex
 import sys
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from grid_core.config import load_config
 from grid_core.ops import (
+    DEFAULT_BRIEFING_DAYS,
     audit_and_fix,
     audit_text,
     diagnostics_bundle,
     prune_report_text,
     prune_storage,
+    storage_briefing,
+    storage_briefing_text,
     storage_report_text,
 )
 
@@ -38,6 +45,11 @@ Usage:
                            (close open network allowlist, remove * wildcards,
                            reset host sandbox to docker/auto)
   ops storage              Show refs/logs/run/archive usage vs budgets
+  ops briefing [options]   Read-only storage briefing: disk free space, GRID
+                           budgets, largest files, optional focus folder and
+                           trend vs earlier snapshots. Records a lightweight
+                           snapshot by default; use --no-record to skip.
+                           Options: --json, --no-record, --days N, --path DIR
   ops prune                Archive+remove oldest files over budgets (approval)
   ops diagnostics [path]   Create redacted support zip (default logs/)
   ops help                 Show this help
@@ -47,8 +59,59 @@ Config (config.json "storage"):
   prune_min_age_hours (24), audit_tail_lines (200).
 
 Protected paths are never pruned: refs/dna, refs/life, refs/rea, refs/uploads,
-refs/last30days, refs soak/state files, and active run files.
+refs/last30days, refs soak/state files, run/storage_history.json, and active
+run files. `ops briefing` never moves or deletes files.
 """
+
+
+def _parse_briefing_args(rest: str) -> Dict[str, Any]:
+    try:
+        tokens = shlex.split(rest, posix=False)
+    except ValueError as exc:
+        raise ValueError(f"could not parse options: {exc}") from exc
+    tokens = [token.strip().strip('"').strip("'") for token in tokens]
+    options: Dict[str, Any] = {
+        "path": None,
+        "record": True,
+        "days": DEFAULT_BRIEFING_DAYS,
+        "json": False,
+    }
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token in ("--json",):
+            options["json"] = True
+        elif token in ("--no-record", "--read-only"):
+            options["record"] = False
+        elif token == "--record":
+            options["record"] = True
+        elif token in ("--days", "--path"):
+            if index + 1 >= len(tokens):
+                raise ValueError(f"{token} requires a value")
+            value = tokens[index + 1]
+            index += 1
+            if token == "--days":
+                try:
+                    options["days"] = max(1, min(365, int(value)))
+                except ValueError as exc:
+                    raise ValueError("--days must be an integer") from exc
+            else:
+                options["path"] = value
+        elif token.startswith("--days="):
+            try:
+                options["days"] = max(1, min(365, int(token.split("=", 1)[1])))
+            except ValueError as exc:
+                raise ValueError("--days must be an integer") from exc
+        elif token.startswith("--path="):
+            options["path"] = token.split("=", 1)[1]
+        elif token.startswith("--"):
+            raise ValueError(f"unknown briefing option: {token}")
+        elif options["path"] is None:
+            options["path"] = token
+        else:
+            raise ValueError(f"unexpected argument: {token}")
+        index += 1
+    return options
 
 
 def _base_dir() -> Path:
@@ -108,6 +171,21 @@ def _run_ops_command(
         return text
     if command == "storage":
         return storage_report_text(config, base)
+    if command == "briefing":
+        try:
+            options = _parse_briefing_args(rest)
+            report = storage_briefing(
+                config,
+                base,
+                path=options["path"],
+                record=bool(options["record"]),
+                history_days=int(options["days"]),
+            )
+        except (OSError, ValueError) as exc:
+            return f"Storage briefing failed: {exc}"
+        if options.get("json"):
+            return json.dumps(report, indent=2, ensure_ascii=False)
+        return storage_briefing_text(report)
     if command == "prune":
         if not allow_prune:
             report = prune_storage(config, base, apply=False)
@@ -136,7 +214,7 @@ def ops_main(input_str: str = "") -> str:
     rest = parts[1].strip() if len(parts) > 1 else ""
     if command in ("list", "status"):
         return _run_ops_command("storage", rest)
-    if command not in ("audit", "storage", "prune", "diagnostics"):
+    if command not in ("audit", "storage", "briefing", "prune", "diagnostics"):
         return f"Unknown ops command '{parts[0]}'. Use `ops help`."
     return _run_ops_command(command, rest)
 
@@ -153,6 +231,9 @@ def _cli_main(argv: Optional[list[str]] = None) -> int:
         return 0
     if command == "storage":
         print(_run_ops_command("storage", rest))
+        return 0
+    if command == "briefing":
+        print(_run_ops_command("briefing", rest))
         return 0
     if command == "prune":
         apply = "--apply" in args[1:] or "--yes" in args[1:]

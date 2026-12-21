@@ -31,7 +31,7 @@ SLASH_COMMANDS = {
     "/memory": "View, recall or clear layered memory",
     "/menu": "Return to main menu",
     "/model": "Switch LLM model (`/model <name>` or picker)",
-    "/ops": "Ops hygiene: audit --fix, storage, prune, diagnostics",
+    "/ops": "Ops hygiene: audit --fix, storage, briefing, prune, diagnostics",
     "/pb": "PocketBase: start/stop/install/sync",
     "/persona": "Set/view/clear your GRID identity",
     "/plan": "Toggle planner mode (step-by-step)",
@@ -52,7 +52,7 @@ SLASH_SUBCOMMANDS = {
     "/ctf": ["start", "status", "hint", "submit", "score", "list", "reset"],
     "/last30days": ["diagnose", "help"],
     "/machines": ["list", "info", "doctor", "run", "sandbox", "help"],
-    "/ops": ["audit", "storage", "prune", "diagnostics", "help"],
+    "/ops": ["audit", "storage", "briefing", "prune", "diagnostics", "help"],
     "/video": [
         "list", "doctor", "contract", "mcp", "probe", "cut", "fit", "join",
         "caption", "loudness", "silence", "audio", "export", "check", "verify",
@@ -74,8 +74,8 @@ SLASH_SUBCOMMANDS = {
         "clear-profile", "clear",
     ],
     "/security": [
-        "status", "safe", "trusted_local", "doctor", "storage", "prune",
-        "diagnostics", "allow", "deny", "remove",
+        "status", "safe", "trusted_local", "doctor", "storage", "briefing",
+        "prune", "diagnostics", "allow", "deny", "remove",
     ],
     "/subagents": ["status", "roles", "history", "run", "start", "jobs", "steer", "cancel", "resume"],
     "/browser": [

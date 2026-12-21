@@ -328,7 +328,11 @@ class CommandHandlersMixin:
         parts = str(args or "").strip().split(maxsplit=1)
         sub = parts[0].lower() if parts else "status"
         arg = parts[1].strip() if len(parts) > 1 else ""
-        if sub in ("doctor", "audit", "storage", "retention", "prune", "diagnostics"):
+        if sub in ("doctor", "audit", "storage", "retention", "briefing", "prune", "diagnostics"):
+            if sub == "briefing":
+                from grid_ops import ops_main
+
+                return str(ops_main(f"briefing {arg}".strip()))
             from grid_core.ops import (
                 audit_and_fix,
                 audit_text,

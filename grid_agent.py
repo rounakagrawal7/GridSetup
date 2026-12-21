@@ -2607,7 +2607,7 @@ def main(argv=None):
                         arg = sub_parts[1].strip() if len(sub_parts) > 1 else ""
                         cfg = load_config()
                         security = dict(cfg.get("security") or {})
-                        if action in ("doctor", "audit", "storage", "retention", "prune", "diagnostics"):
+                        if action in ("doctor", "audit", "storage", "retention", "briefing", "prune", "diagnostics"):
                             from grid_ops import ops_main
 
                             mapping = {
@@ -2615,13 +2615,14 @@ def main(argv=None):
                                 "audit": "audit",
                                 "storage": "storage",
                                 "retention": "storage",
+                                "briefing": "briefing",
                                 "prune": "prune",
                                 "diagnostics": "diagnostics",
                             }
                             ops_rest = arg
                             if mapping[action] == "audit" and "--fix" in sub.split()[1:]:
                                 ops_rest = "--fix"
-                            elif mapping[action] == "diagnostics":
+                            elif mapping[action] in ("diagnostics", "briefing"):
                                 ops_rest = arg
                             else:
                                 ops_rest = ""
