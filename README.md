@@ -113,7 +113,7 @@ One Python host owns the runtime, the database and the tool policy. Every client
 - **Subagents, browser automation, local TTS, Agent Skills, MCP client/server, OpenCode bridge.**
 - **Bundled ecosystem tools & skills** — offline local video editing (`video`, 42 FFmpeg tools), last-30-days social/web research (`last30days`), CLI-Anything harness catalog/runner for 100+ apps and CLIs (`cli_harness`), plus curated Claude-BugHunter and Superpowers Agent Skills — MIT/Apache/CC BY with notices pinned to upstream commits; see [docs/ECOSYSTEM_INTEGRATIONS.md](docs/ECOSYSTEM_INTEGRATIONS.md).
 - **Resilience, remote execution, learning loop & ops** - durable resumable/steerable main-chat runs (persisted event log, reconnect/replay, persistent approvals, mid-turn steering and queued follow-ups); fifteen messaging channels behind a channel adapter SDK (Feishu/Lark, LINE, SMS and IRC added; Home Assistant, iMessage bridge and Google Chat with local voice-note transcription); gateway durability persists conversation versions, Telegram polling offset, Matrix resume token and inbound dedupe across host restarts (`refs/rea/gateway/state.json` / `gateway.state_file`); pluggable execution-backend SDK with a serverless HTTP sandbox backend alongside local/Docker/SSH; retry-once schedules with job announcements and in-flight protection; per-role model/limit subagents with background checkpointed runs, steering and resume; named SSH/Docker `machines` with approval; usage-tracked skills, auto-drafted (human-approved) DNA proposals and a license-vetted `catalog`; `ops` security audit/fix, storage retention and redacted diagnostics - see [docs/RESILIENCE_AND_OPS.md](docs/RESILIENCE_AND_OPS.md).
-- **Extensive verification** - 955 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
+- **Extensive verification** - 959 Python tests, Kotlin client tests, 51/51 routing evals, desktop compile, Android debug APK and a Playwright-verified web client.
 - **Runs offline** — web bundle is prebuilt in `web/dist`; no Node.js needed to use the Web Command Deck.
 
 ---
@@ -260,7 +260,7 @@ On Linux/macOS use `.venv/bin/python` and `.venv/bin/pip`.
 | `--check` | Verify Python, imports, config, Ollama/Magnitude reachability (with a `magnitude serve` hint), model and tool registry; exits without starting anything |
 | `--no-input` | Use `config.json` without prompting for backend/model |
 | `--prompt-stats` | Print compact prompt token/budget stats and exit |
-| `--no-banner` | Skip the Matrix intro banner |
+| `--no-banner` | Skip the compact startup header |
 | `--install-missing` | Install optional Python packages (RTL-SDR, MiniGrid, UPnP, MarkItDown, etc.) |
 | `--api` | Run the AG-UI HTTP/SSE host (needed for Web/Desktop/Android clients) |
 | `--resident` | Run always-on GRID Life resident |
@@ -497,7 +497,7 @@ Useful modes:
 .\.venv\Scripts\python.exe grid_agent.py --no-input --autopilot "Map my home network"
 ```
 
-`grid_agent.py` remains the classic terminal and host; the TUI and clients are front-ends over the same runtime.
+`grid_agent.py` remains the classic terminal and host; it now uses a compact graphite prompt-first CLI (no Matrix banner or `1/2/3` menu) while the TUI and graphical clients are front-ends over the same runtime. Chat commands include `/help`, `/model`, `/tools`, `/history`, `/save`, `/export` and `/exit`.
 
 ---
 
@@ -1202,7 +1202,7 @@ cd clients
 .\gradlew.bat :shared:jvmTest :desktopApp:compileKotlin :androidApp:assembleDebug :androidApp:testDebugUnitTest
 ```
 
-Current suite: **955 tests** (including Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **22 Android tests**, **19 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart. Concurrency/scale coverage lives in `tests/test_scale_concurrency.py` (parallel API runs, SSE writes, pairing races, thread store and DuckDB writes); local load benchmarks live in `tools/bench_load.py` and `tests/test_load_benchmarks.py`.
+Current suite: **959 tests** (including Playwright browser tests that auto-skip when Playwright/Chrome is unavailable), **22 Android tests**, **19 shared Kotlin tests**, **51/51 routing evals**, desktop compile, Android debug APK, and an Android emulator smoke test (Pixel 8, API 36) covering pairing-only setup, LAN discovery, activity counters, first-run setup, streaming chat, tool cards, command/subcommand autocomplete, server-command routing, thread reset/replay, model switching, copy buttons, full-chat copy, token meter and token persistence across restart. Concurrency/scale coverage lives in `tests/test_scale_concurrency.py` (parallel API runs, SSE writes, pairing races, thread store and DuckDB writes); local load benchmarks live in `tools/bench_load.py` and `tests/test_load_benchmarks.py`.
 
 CI runs on every push and pull request: a Windows job (web build, syntax checks, secret scan, Python tests, routing evals, wheel with bundled web/skills, portable bundle) and an Ubuntu job (shared Kotlin tests, desktop compile, Android unit tests and debug APK).
 

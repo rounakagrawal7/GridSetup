@@ -1,0 +1,109 @@
+import io
+import os
+import re
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from rich.console import Console
+
+import grid_agent
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class CliPresentationTests(unittest.TestCase):
+    def test_graphite_palette_and_matrix_removed(self):
+        source = (ROOT / "grid_agent.py").read_text(encoding="utf-8")
+        self.assertIn('M = "#0a84ff"', source)
+        self.assertIn('C_TEXT = "#f5f5f7"', source)
+        self.assertIn('C_ERROR = "#ff453a"', source)
+        self.assertNotIn("#00FF00", source)
+        self.assertNotIn("_matrix_rain", source)
+        self.assertNotIn("_matrix_banner", source)
+        self.assertNotIn("Save & Exit", source)
+        self.assertNotIn("Returning to menu", source)
+        self.assertIn('help="skip the startup header"', source)
+        self.assertIn("def _print_turn(", source)
+        self.assertIn('if cmd == "/history":', source)
+        self.assertIn("groups are available with /tools", source)
+        self.assertIn('group_line = " | ".join', source)
+
+    def test_prompt_helpers_support_arrow_prompt(self):
+        self.assertEqual(
+            grid_agent._plain_prompt("[bold #0a84ff]\u203a[/]"),
+            "\u203a ",
+        )
+        self.assertEqual(grid_agent._plain_prompt("You"), "You: ")
+
+    def _render(self, buffer, *, no_color=False):
+        console = Console(
+            file=buffer,
+            force_terminal=True,
+            color_system=None if no_color else "truecolor",
+            width=100,
+            no_color=no_color,
+        )
+        return console
+
+    def test_banner_and_turn_render_cleanly_without_boxes(self):
+        buffer = io.StringIO()
+        console = self._render(buffer)
+        env = dict(os.environ)
+        env.pop("NO_COLOR", None)
+        env["TERM"] = "xterm-256color"
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(grid_agent, "console", console):
+            grid_agent._startup_banner("ollama", "qwen-test", 3)
+            grid_agent._print_turn(
+                "hello [world]",
+                "Answer with **bold** and [brackets].\n```python\nprint(1)\n```",
+                ["[tool] demo"],
+            )
+        raw_output = buffer.getvalue()
+        output = re.sub(r"\x1b\[[0-9;]*m", "", raw_output)
+        self.assertIn("GRID", output)
+        self.assertIn("ollama", output)
+        self.assertIn("qwen-test", output)
+        self.assertIn("3 past turn(s)", output)
+        self.assertIn("\u203a", output)
+        self.assertIn("hello [world]", output)
+        self.assertIn("Answer with bold and [brackets].", output)
+        self.assertIn("print(1)", output)
+        self.assertNotIn("```", output)
+        self.assertIn("[tool] demo", output)
+        self.assertNotIn("\u256d", output)  # no rounded panel borders
+        self.assertNotIn("\u2550", output)  # no heavy/legacy panel borders
+        self.assertIn("\x1b[", raw_output)
+
+    def test_no_color_mode_is_plain_and_preserves_brackets(self):
+        buffer = io.StringIO()
+        console = self._render(buffer, no_color=True)
+        env = dict(os.environ)
+        env["NO_COLOR"] = "1"
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(grid_agent, "console", console):
+            self.assertTrue(grid_agent._no_color())
+            grid_agent._startup_banner("ollama", "model", 1)
+            grid_agent._print_turn("question [x]", "reply [brackets]\n```python\nprint(2)\n```")
+            grid_agent._print_history(
+                mock.Mock(
+                    history=[
+                        {"content": "first question"},
+                        {"content": "first reply"},
+                    ]
+                )
+            )
+        output = buffer.getvalue()
+        self.assertIn("GRID v3 | ollama / model | 1 past turn(s)", output)
+        self.assertIn("reply [brackets]", output)
+        self.assertIn("print(2)", output)
+        self.assertNotIn("```", output)
+        self.assertIn("first question", output)
+        self.assertIn("first reply", output)
+        self.assertNotIn("\x1b[", output)
+
+
+if __name__ == "__main__":
+    unittest.main()

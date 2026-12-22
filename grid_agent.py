@@ -73,6 +73,7 @@ from grid_orchestrator import (
     bind_runtime as _bind_orchestrator_runtime,
     set_preserve_pipe_tables as _set_preserve_pipe_tables,
 )
+from rich.markup import escape
 from rich.text import Text
 from rich import box
 
@@ -186,7 +187,7 @@ def save_config(cfg: dict):
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
             json.dump(existing, f, indent=2)
     except Exception as e:
-        console.print(f"[dim red]Config save failed: {e}[/dim red]")
+        console.print(f"[#ff453a]Config save failed: {e}[/]")
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -254,9 +255,9 @@ def ensure_deps(install_missing: bool = False):
         return
 
     console.print()
-    console.print(Panel.fit("[bold yellow]Missing Dependencies[/bold yellow]", border_style="yellow"))
+    console.print(Panel.fit("[bold #ff9f0a]Missing Dependencies[/]", border_style=C_WARN))
     for import_name, pip_name, label, req in missing:
-        tag = "[red]REQUIRED[/red]" if req else "[dim]optional[/dim]"
+        tag = "[#ff453a]REQUIRED[/]" if req else "[dim]optional[/dim]"
         console.print(f"  {tag}  [bold]{pip_name}[/bold]  — {label}")
     console.print("\n  [dim]GRID will auto-install missing packages now.[/dim]\n")
 
@@ -415,14 +416,14 @@ def ensure_server(backend_type: str) -> str:
             cfg = load_config()
             ak = str(cfg.get(key_name) or "").strip()
             while not ak:
-                ak = Prompt.ask(f"  [bold yellow]Enter your {label} API key[/]").strip()
+                ak = Prompt.ask(f"  [bold #ff9f0a]Enter your {label} API key[/]").strip()
                 if ak:
                     cfg[key_name] = ak
                     save_config(cfg)
                     console.print(f"  [{M}][+] API key saved.[/]")
                 else:
                     console.print(
-                        f"  [red][!] API key is required for {label}. Get one at {key_url}[/]"
+                        f"  [#ff453a][!] API key is required for {label}. Get one at {key_url}[/]"
                     )
             try:
                 test = OpenAI(base_url=base_url, api_key=ak)
@@ -430,7 +431,7 @@ def ensure_server(backend_type: str) -> str:
                 console.print(f"  [{M}][+][/] {label} API key valid.[/]")
             except Exception:
                 console.print(
-                    f"  [yellow][!] Could not verify {label} connection. You can still try.[/]"
+                    f"  [#ff9f0a][!] Could not verify {label} connection. You can still try.[/]"
                 )
         return base_url
     elif backend_type == "lm_studio":
@@ -440,14 +441,14 @@ def ensure_server(backend_type: str) -> str:
         host, port = "127.0.0.1", MAGNITUDE_PORT
         base_url = MAGNITUDE_DEFAULT_URL
     else:
-        console.print(f"  [red][x] Unknown backend: {backend_type}[/]")
+        console.print(f"  [#ff453a][x] Unknown backend: {backend_type}[/]")
         return ""
 
     if _port_open(host, port):
         console.print(f"  [{M}][+][/] Server is [{M}]running[/] at {base_url}")
         return base_url
 
-    console.print(f"  [red][x][/] Server [bold red]not found[/] at {base_url}")
+    console.print(f"  [#ff453a][x][/] Server [bold #ff453a]not found[/] at {base_url}")
 
     if backend_type == "ollama":
         bin_path = shutil.which("ollama")
@@ -475,12 +476,12 @@ def ensure_server(backend_type: str) -> str:
             for attempt in range(10):
                 time.sleep(1.5)
                 if _port_open(host, port):
-                    console.print(f"  [green][+][/green] Ollama server started on {base_url}")
+                    console.print(f"  [#30d158][+][/] Ollama server started on {base_url}")
                     return base_url
                     console.print(f"     [{M_DIM}]Waiting... ({attempt + 1}/10)[/]")
-            console.print(f"  [red][x][/] Server did not start in time. Start it manually and retry.")
+            console.print(f"  [#ff453a][x][/] Server did not start in time. Start it manually and retry.")
         except Exception as e:
-            console.print(f"  [red][x][/] Failed to start Ollama: {e}")
+            console.print(f"  [#ff453a][x][/] Failed to start Ollama: {e}")
     elif backend_type == "lm_studio":
         console.print(f"  [{M}]  -> Please open LM Studio -> 'Local Server' tab -> click Start Server[/]")
         console.print(f"  [{M}]  -> Then press Enter to retry.[/]")
@@ -488,7 +489,7 @@ def ensure_server(backend_type: str) -> str:
         if _port_open(host, port):
             console.print(f"  [{M}][+] LM Studio server detected on {base_url}")
             return base_url
-        console.print(f"  [red][x][/] Still not reachable. You can enter a custom URL below.")
+        console.print(f"  [#ff453a][x][/] Still not reachable. You can enter a custom URL below.")
     else:
         console.print(f"  [{M}][!] Magnitude is not running at {base_url}.[/]")
         console.print(f"  [{M_DIM}]  -> Start it manually with: magnitude serve[/]")
@@ -692,7 +693,7 @@ def _pick_model(backend_type: str, base_url: str) -> str:
                 else:
                     model = n_s.strip()
             else:
-                console.print(f"  [red]No matches for '{kw}'. Enter name manually.[/]")
+                console.print(f"  [#ff453a]No matches for '{kw}'. Enter name manually.[/]")
                 model = Prompt.ask(f"  [{M}]Enter model name[/]")
                 while not model.strip():
                     model = Prompt.ask(f"  [{M}]Enter model name[/]")
@@ -716,7 +717,7 @@ def _pick_model(backend_type: str, base_url: str) -> str:
                 else:
                     model = n_s.strip()
             else:
-                console.print(f"  [yellow]No free models found.[/]")
+                console.print(f"  [#ff9f0a]No free models found.[/]")
                 model = Prompt.ask(f"  [{M}]Enter model name[/]")
                 while not model.strip():
                     model = Prompt.ask(f"  [{M}]Enter model name[/]")
@@ -752,7 +753,7 @@ def _choose_backend_from_config(cfg: dict) -> LLMBackend:
         elif HAS_OPENAI:
             backend_type = "openrouter"
         else:
-            console.print("[red][x] No backend configured and no backend package installed.[/red]")
+            console.print("[#ff453a][x] No backend configured and no backend package installed.[/]")
             sys.exit(2)
 
     defaults = {
@@ -763,13 +764,13 @@ def _choose_backend_from_config(cfg: dict) -> LLMBackend:
     model = (cfg.get("model") or "").strip()
 
     if backend_type == "ollama" and not HAS_OLLAMA:
-        console.print("[red][x] Ollama selected, but the 'ollama' package is missing: pip install ollama[/red]")
+        console.print("[#ff453a][x] Ollama selected, but the 'ollama' package is missing: pip install ollama[/]")
         sys.exit(2)
     if backend_type in OPENAI_COMPATIBLE_BACKENDS and not HAS_OPENAI:
-        console.print("[red][x] OpenAI-compatible backend selected, but the 'openai' package is missing: pip install openai[/red]")
+        console.print("[#ff453a][x] OpenAI-compatible backend selected, but the 'openai' package is missing: pip install openai[/]")
         sys.exit(2)
     if not model:
-        console.print("[red][x] No model in config.json. Run once without --no-input to select one.[/red]")
+        console.print("[#ff453a][x] No model in config.json. Run once without --no-input to select one.[/]")
         sys.exit(2)
 
     if backend_type == "ollama":
@@ -777,7 +778,7 @@ def _choose_backend_from_config(cfg: dict) -> LLMBackend:
             base_url = ensure_server("ollama") or base_url
         models = LLMBackend.fetch_models(backend_type, base_url)
         if models and model not in models:
-            console.print(f"[red][x] Model '{model}' is not installed in Ollama.[/red]")
+            console.print(f"[#ff453a][x] Model '{model}' is not installed in Ollama.[/]")
             console.print("  Available: " + ", ".join(models[:12]))
             console.print(f"  Install it with: ollama pull {model}")
             sys.exit(2)
@@ -786,19 +787,19 @@ def _choose_backend_from_config(cfg: dict) -> LLMBackend:
         if not cfg.get(key_field):
             label = OPENAI_PROVIDER_LABELS.get(backend_type, backend_type)
             console.print(
-                f"[red][x] {label} selected, but no {key_field} in config.json.[/red]"
+                f"[#ff453a][x] {label} selected, but no {key_field} in config.json.[/]"
             )
             sys.exit(2)
     elif backend_type == "lm_studio":
         if not _port_open("127.0.0.1", LMSTUDIO_PORT):
-            console.print(f"[red][x] LM Studio is not listening on {base_url}.[/red]")
+            console.print(f"[#ff453a][x] LM Studio is not listening on {base_url}.[/]")
             sys.exit(2)
     elif backend_type == "magnitude":
         local = _local_port_from_url(base_url)
         if local and not _port_open(*local):
             console.print(
-                f"[red][x] Magnitude is not listening on {base_url}. "
-                "Start it with: magnitude serve[/red]"
+                f"[#ff453a][x] Magnitude is not listening on {base_url}. "
+                "Start it with: magnitude serve[/]"
             )
             sys.exit(2)
 
@@ -816,7 +817,7 @@ def choose_backend(non_interactive: bool = False) -> LLMBackend:
     console.print(Panel.fit(
         f"[bold {M}]GRID v3 — Setup[/]\n"
         f"[{M_DIM}]Connect to a model provider and select your model[/]",
-        border_style=M, box=box.HEAVY,
+        border_style=C_BORDER, box=box.HEAVY,
     ))
     console.print()
 
@@ -888,73 +889,93 @@ def choose_backend(non_interactive: bool = False) -> LLMBackend:
     return LLMBackend(choice_key, model, base_url)
 
 
-# ═══════════════════════════════════════════════════════════════
-# 9. Matrix UI Theme
-# ═══════════════════════════════════════════════════════════════
+# ---------------------------------------------------------------------------
+# 9. Graphite terminal theme (aligned with DESIGN.md)
+# ---------------------------------------------------------------------------
 
-M = "#00FF00"       # Matrix green
-M_DIM = "green"     # dimmer green
-M_BRIGHT = "#66FF66"  # bright highlight
-M_ACCENT = "#00CC00"  # accent
-
-def _matrix_rain(duration: float = 5.0):
-    chars = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン0123456789ABCDEF"
-    try:
-        ts = os.get_terminal_size()
-        width = ts.columns
-        height = ts.lines
-    except Exception:
-        width = 80
-        height = 24
-    G = "\033[92m"
-    G_DIM = "\033[32m"
-    G_BRIGHT = "\033[1;92m"
-    R = "\033[0m"
-    CLS = "\033[2J\033[H"
-
-    drops = []
-    for _ in range(width):
-        drops.append({"y": random.randint(-height, 0), "speed": random.randint(1, 4), "len": random.randint(5, 16)})
-
-    end = time.time() + duration
-    while time.time() < end:
-        buf = [[" "] * width for _ in range(height)]
-        for col, d in enumerate(drops):
-            d["y"] += d["speed"]
-            if d["y"] - d["len"] > height:
-                d["y"] = random.randint(-d["len"], 0)
-                d["speed"] = random.randint(1, 4)
-                d["len"] = random.randint(5, 16)
-            for row in range(height):
-                dist = d["y"] - row
-                if 0 <= dist < d["len"]:
-                    ch = random.choice(chars)
-                    if dist == 0:
-                        buf[row][col] = f"{G_BRIGHT}{ch}{R}"
-                    elif dist < 3:
-                        buf[row][col] = f"{G}{ch}{R}"
-                    else:
-                        buf[row][col] = f"{G_DIM}{ch}{R}"
-        out = CLS
-        for row in buf:
-            out += "".join(row) + "\n"
-        sys.stdout.write(out)
-        sys.stdout.flush()
-        time.sleep(0.05)
-    sys.stdout.write(f"{CLS}")
-    sys.stdout.flush()
+M = "#0a84ff"          # accent blue (primary actions/prompts)
+M_DIM = "#98989d"      # muted metadata
+M_BRIGHT = "#409cff"   # brighter accent / assistant label
+M_ACCENT = "#64d2ff"   # info/telemetry accent
+C_TEXT = "#f5f5f7"
+C_SOFT = "#d1d1d6"
+C_MUTED = "#98989d"
+C_DIM = "#636366"
+C_OK = "#30d158"
+C_WARN = "#ff9f0a"
+C_ERROR = "#ff453a"
+C_BORDER = "#3a3a3c"
+C_TOOL = "#64d2ff"
 
 
-def _matrix_banner():
-    logo = (
-        f"[{M}]█████   █████   ██████  █████ \n"
-        f"█       █   ██    ██    █   ██\n"
-        f"█ ███   █████     ██    █   ██\n"
-        f"█   ██  █   ██    ██    █   ██\n"
-        f"█████   █   ██   ██████  █████ [/]"
+def _no_color() -> bool:
+    return bool(os.environ.get("NO_COLOR")) or os.environ.get("TERM", "").lower() == "dumb"
+
+
+def _startup_banner(
+    backend_type: str = "",
+    model: str = "",
+    memory_turns: int = 0,
+) -> None:
+    """Print the compact graphite startup header (no Matrix animation)."""
+    if _no_color():
+        console.print(
+            f"GRID v3 | {backend_type or 'local'} / {model or 'no model'} | "
+            f"{memory_turns} past turn(s)"
+        )
+        console.print("/help for commands | /exit to quit")
+        return
+    workspace = str(getattr(Tools, "workspace", "") or "")
+    console.print()
+    console.print(
+        f"[bold {C_TEXT}]GRID[/] [{C_DIM}]v3[/]  [{C_DIM}]-[/]  "
+        f"[{C_SOFT}]{escape(backend_type or 'local')}[/] "
+        f"[{C_DIM}]/[/] [{C_SOFT}]{escape(model or 'no model')}[/]"
     )
-    console.clear()
-    console.print(Panel.fit(logo, border_style=M, box=box.HEAVY))
+    meta = f"{memory_turns} past turn(s)"
+    if workspace:
+        meta += f"  |  {workspace}"
+    console.print(f"[{C_MUTED}]{escape(meta)}[/]")
+    console.print(f"[{C_DIM}]/help for commands  |  /exit to quit[/]")
+    console.print()
+
+
+def _print_session_status(backend_type: str, model: str, memory_turns: int) -> None:
+    console.print(
+        f"[{C_MUTED}]GRID v3 - {escape(backend_type)} / {escape(model)} - "
+        f"{memory_turns} past turn(s)[/]"
+    )
+
+
+def _print_history(memory) -> None:
+    if not memory.history:
+        console.print(f"  [{C_MUTED}]No conversation history yet.[/]")
+        return
+    for index in range(0, len(memory.history), 2):
+        if index + 1 >= len(memory.history):
+            continue
+        user_text = str(memory.history[index].get("content") or "")
+        reply_text = str(memory.history[index + 1].get("content") or "")
+        console.print(f"[bold {M}]›[/] {escape(user_text)}")
+        console.print(f"[bold {M_BRIGHT}]GRID[/] {escape(reply_text)}")
+        console.print()
+
+
+def _print_turn(user_input: str, response: str, step_logs: Optional[list] = None) -> None:
+    console.print()
+    console.print(f"[bold {M}]›[/] {escape(str(user_input))}")
+    for entry in step_logs or []:
+        line_text = str(entry).strip()
+        if line_text:
+            console.print(f"[{C_MUTED}]  - {escape(line_text)}[/]")
+    displayed = highlight_code(_strip_markdown(response))
+    if _no_color():
+        displayed = re.sub(r"^```.*$", "", displayed, flags=re.M).strip()
+    console.print(f"[bold {M_BRIGHT}]GRID[/]")
+    if _no_color():
+        console.print(displayed, markup=False)
+    else:
+        console.print(Text.from_ansi(displayed))
     console.print()
 
 
@@ -964,7 +985,10 @@ def _matrix_banner():
 
 def _plain_prompt(prompt: str) -> str:
     """Turn Rich markup into the plain text prompt_toolkit expects."""
-    return re.sub(r"\[[^\]]*\]", "", prompt).strip() + ": "
+    plain = re.sub(r"\[[^\]]*\]", "", prompt).strip()
+    if plain in ("\u203a", ">"):
+        return plain + " "
+    return plain + ": "
 
 
 def _persist_slash_output(
@@ -1014,12 +1038,13 @@ def _get_prompt_session():
     from prompt_toolkit.history import InMemoryHistory
     from prompt_toolkit.styles import Style
 
+    prompt_style = "{}" if _no_color() else f"fg:{M} bold"
     _PROMPT_SESSION = PromptSession(
         completer=_make_slash_completer(),
         complete_while_typing=True,
         auto_suggest=AutoSuggestFromHistory(),
         history=InMemoryHistory(),
-        style=Style.from_dict({"prompt": f"fg:{M} bold"}),
+        style=Style.from_dict({"prompt": prompt_style}),
     )
     return _PROMPT_SESSION
 
@@ -1054,6 +1079,8 @@ def read_input(prompt: str) -> str:
 
 
 def highlight_code(text: str) -> str:
+    if _no_color():
+        return text
     try:
         from rich.syntax import Syntax
         from rich.text import Text as RichText
@@ -1064,10 +1091,10 @@ def highlight_code(text: str) -> str:
         lang = m.group(1) or ""
         code = m.group(2)
         try:
-            sx = Syntax(code, lang or "text", theme="monokai", line_numbers=False)
+            sx = Syntax(code, lang or "text", theme="github-dark", line_numbers=False)
             with console.capture() as cap:
                 console.print(sx)
-            return cap.getvalue()
+            return cap.get()
         except Exception:
             return m.group(0)
 
@@ -1185,9 +1212,6 @@ class GRID_telegram_bot:
 # ═══════════════════════════════════════════════════════════════
 # 11. Main Application
 # ═══════════════════════════════════════════════════════════════
-
-def _startup_banner():
-    _matrix_banner()
 
 
 def run_checks(args) -> int:
@@ -1363,7 +1387,7 @@ def _cli_tool_approval(tool_name: str, tool_input: str, risk: str) -> str:
             f"  Tool:  {tool_name}\n"
             f"  Risk:  {risk}\n"
             f"  Input: {safe_input}",
-            border_style=M,
+            border_style=C_BORDER,
             padding=(0, 1),
         )
     )
@@ -1448,7 +1472,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="GRID v3 - local recon and automation agent")
     parser.add_argument("--check", action="store_true", help="check config, model and tools, then exit")
     parser.add_argument("--no-input", action="store_true", help="use config.json; do not prompt for backend or model")
-    parser.add_argument("--no-banner", action="store_true", help="skip the Matrix banner")
+    parser.add_argument("--no-banner", action="store_true", help="skip the startup header")
     parser.add_argument("--install-missing", action="store_true", help="install missing optional packages")
     parser.add_argument(
         "--autopilot",
@@ -1817,7 +1841,7 @@ def main(argv=None):
                     return 0
             except Exception as exc:
                 note_swallowed(exc)
-            console.print(f"  [red]Cannot open grid_data.duckdb: {e}[/]")
+            console.print(f"  [#ff453a]Cannot open grid_data.duckdb: {e}[/]")
             console.print(
                 "  Close the other GRID process, then start again."
             )
@@ -1881,7 +1905,7 @@ def main(argv=None):
             from grid_api import run_api
             return run_api(orchestrator, console, load_config(), tools=Tools)
         except Exception as e:
-            console.print(f"  [red]API error: {e}[/]")
+            console.print(f"  [#ff453a]API error: {e}[/]")
             return 1
 
     if args.resident:
@@ -1889,7 +1913,7 @@ def main(argv=None):
             from grid_resident import run_resident
             return run_resident(orchestrator, console, load_config(), tools=Tools)
         except Exception as e:
-            console.print(f"  [red]Resident error: {e}[/]")
+            console.print(f"  [#ff453a]Resident error: {e}[/]")
             return 1
 
     if args.autopilot is not None:
@@ -1907,7 +1931,7 @@ def main(argv=None):
                 from grid_agent_social import moltbook_social
                 result = moltbook_social(f"persona set {name}")
                 Tools.life.adopt_persona(name)
-                console.print(f"  [{M}]{result}[/]")
+                console.print(f"  {result}", markup=False)
             else:
                 Tools.life.mark_persona_prompted()
         if not focus and not Tools.life.focus_goal():
@@ -1928,7 +1952,7 @@ def main(argv=None):
             if message.startswith("No active goals"):
                 console.print(f"  [{M_DIM}]{message}[/]")
         except Exception as e:
-            console.print(f"  [red]Autopilot error: {e}[/]")
+            console.print(f"  [#ff453a]Autopilot error: {e}[/]")
         return
 
     pb = PocketBaseManager()
@@ -1959,1257 +1983,1189 @@ def main(argv=None):
 
     turn_count = len(memory.history) // 2
     if not args.no_banner:
-        _startup_banner()
-    summary = Table.grid(padding=(0, 2))
-    summary.add_column(style=f"bold {M}", justify="right")
-    summary.add_column(style=f"bold {M_BRIGHT}")
-    summary.add_row("Backend", backend.type)
-    summary.add_row("Model", backend.model)
-    summary.add_row("Memory", f"{turn_count} past turn(s) loaded")
-    console.print(Panel(summary, border_style=M))
-
+        _startup_banner(backend.type, backend.model, turn_count)
+    else:
+        _print_session_status(backend.type, backend.model, turn_count)
     console.print()
-
+    if Tools.life:
+        try:
+            for message in Tools.life.pending_messages():
+                body = message.get("detail") or message.get("summary") or ""
+                console.print(Panel(
+                    body,
+                    title=f"[bold {C_WARN}]GRID Life[/]",
+                    border_style=C_WARN,
+                    padding=(0, 1),
+                ))
+                Tools.life.mark_delivered(message["id"])
+        except Exception as exc:
+            note_swallowed(exc)
+    console.print(
+        f"[{C_MUTED}]Type a message, or /help. "
+        f"{len(Tools.registry)} tools in {len(CAPABILITY_GROUPS)} capability groups are available with /tools.[/]"
+    )
+    group_line = " | ".join(f"[{C_SOFT}]{group}[/]" for group in CAPABILITY_GROUPS)
+    console.print(f"[{C_DIM}]{group_line}[/]")
+    console.print()
     while True:
-        console.print(Panel.fit(
-            f"[bold white on black] 1 [/]  [bold {M}]Chat[/]\n"
-            f"[bold white on black] 2 [/]  [bold {M}]History[/]\n"
-            f"[bold white on black] 3 [/]  [bold {M}]Save & Exit[/]",
-            border_style=M,
-        ))
-        choice = Prompt.ask(f"  [{M}]Choice[/]", default="1")
-        choice = choice.strip().lower()
-        if choice in ("/back", "/exit", "/menu"):
-            console.print()
-            console.print(Panel.fit(
-                f"[bold {M}]  Already at main menu.[/]",
-                border_style=M,
-            ))
-            continue
+        try:
+            user_input = read_input(f"[bold {M}]\u203a[/]")
+            if not user_input:
+                continue
+            raw_input = user_input.strip()
+            cmd = user_input.lower().strip()
+            if cmd == "/menu":
+                cmd = "/help"
+            if cmd == "/exit":
+                memory.save()
+                if Tools.pb and Tools.pb.token:
+                    Tools.pb.sync_memory(memory.history, "grid")
+                console.print()
+                console.print(
+                    f"  [{C_MUTED}]Memory saved to '{MEMORY_FILE}'. Goodbye.[/]"
+                )
+                console.print()
+                sys.exit(0)
+            if cmd in ("/back", "/menu"):
+                memory.save()
+                if Tools.pb and Tools.pb.token:
+                    Tools.pb.sync_memory(memory.history, "grid")
+                console.print()
+                console.print(
+                    f"  [{C_MUTED}]Memory saved to '{MEMORY_FILE}'. Goodbye.[/]"
+                )
+                console.print()
+                break
 
-        if choice == "2":
-            console.print()
-            console.print(Panel.fit(f"[bold {M}]Conversation History[/]", border_style=M))
-            if not memory.history:
-                console.print(f"  [{M_DIM}](empty)[/]")
-            else:
-                for i in range(0, len(memory.history), 2):
-                    if i + 1 < len(memory.history):
-                        c1 = memory.history[i]['content']
-                        c2 = memory.history[i + 1]['content']
-                        console.print(Panel(
-                            f"[bold {M}]You:[/]  {c1}\n[bold {M_BRIGHT}]GRID:[/] {c2}",
-                            border_style=M_DIM, padding=(0, 1),
-                        ))
-            console.print()
-            Prompt.ask(f"  [{M}]Press Enter to continue[/]", default="")
+            if cmd == "/history":
+                _print_history(memory)
+                continue
 
-        elif choice == "3":
-            memory.save()
-            console.print()
-            console.print(Panel.fit(
-                f"[bold {M}]  Memory saved to '{MEMORY_FILE}'. Goodbye.[/]",
-                border_style=M,
-            ))
-            break
-
-        else:
-            console.print()
-            console.print(Panel.fit(
-                f"[bold]CHAT[/]                         "
-                f"[bold {M}]/exit[/]  [bold {M}]/save[/]  [bold {M}]/model[/]  "
-                f"[bold {M}]/tools[/]  [bold {M}]/jobs[/]  [bold {M}]/clear[/]  [bold {M}]/plan[/]  "
-                f"[bold {M}]/comms[/]  [bold {M}]/export[/]  [bold {M}]/apikey[/]  [bold {M}]/help[/]",
-                border_style=M,
-            ))
-            console.print()
-            group_line = " | ".join(f"[bold]{group}[/]" for group in CAPABILITY_GROUPS)
-            welcome_msg = (
-                f"[bold {M}]GRID v3[/] \u2014 OSINT, networking, automation.\n"
-                f"{len(CAPABILITY_GROUPS)} capability groups: {group_line}.\n"
-                f"Type [bold {M}]/tools[/] for details or just tell me what you need."
-            )
-            console.print(Panel.fit(welcome_msg, border_style="dim"))
-            console.print()
-            if Tools.life:
-                try:
-                    for message in Tools.life.pending_messages():
-                        body = message.get("detail") or message.get("summary") or ""
-                        console.print(Panel(
-                            body,
-                            title=f"[bold {M}]GRID Life[/]",
-                            border_style=M,
-                            padding=(0, 1),
-                        ))
-                        Tools.life.mark_delivered(message["id"])
-                except Exception as exc:
-                    note_swallowed(exc)
-            while True:
-                try:
-                    user_input = read_input(f"[bold {M}]You[/]")
-                    if not user_input:
-                        continue
-                    raw_input = user_input.strip()
-                    cmd = user_input.lower().strip()
-                    if cmd == "/exit":
-                        memory.save()
-                        if Tools.pb and Tools.pb.token:
-                            Tools.pb.sync_memory(memory.history, "grid")
-                        console.print()
-                        console.print(Panel.fit(
-                            f"[bold {M}]  Memory saved to '{MEMORY_FILE}'. Goodbye.[/]",
-                            border_style=M,
-                        ))
-                        sys.exit(0)
-                    if cmd in ("/back", "/menu"):
-                        memory.save()
-                        if Tools.pb and Tools.pb.token:
-                            Tools.pb.sync_memory(memory.history, "grid")
-                        break
-
-                    if cmd == "/model" or cmd.startswith("/model "):
-                        requested = raw_input[len("/model"):].strip()
-                        if requested:
-                            models = LLMBackend.fetch_models(
-                                backend.type, backend.base_url
-                            )
-                            if models:
-                                new_model, matches = _match_model_name(
-                                    requested, models
-                                )
-                                if not new_model:
-                                    console.print(
-                                        f"  [red]Model '{requested}' is not installed.[/]"
-                                    )
-                                    if matches:
-                                        console.print(
-                                            "  Matches: " + ", ".join(matches[:12])
-                                        )
-                                    else:
-                                        console.print(
-                                            "  Available: " + ", ".join(models[:12])
-                                        )
-                                    if backend.type == "ollama":
-                                        console.print(
-                                            f"  Install it with: ollama pull {requested}"
-                                        )
-                                    continue
-                            else:
-                                new_model = requested
-                        else:
-                            console.print()
-                            console.print(f"[bold {M}]── Switch Model ──[/]")
-                            new_model = _pick_model(backend.type, backend.base_url)
-                        backend.model = new_model
-                        cfg = load_config()
-                        cfg["model"] = new_model
-                        save_config(cfg)
-                        console.print(f"  [{M}]Model changed to [bold]{new_model}[/][/]\n")
-                        continue
-
-                    if cmd == "/apikey":
-                        console.print()
-                        console.print(f"[bold {M}]── API Keys ──[/]")
-                        known_keys = {
-                            "openrouter_api_key": "OpenRouter - cloud LLM API access",
-                            "magnitude_api_key": "Magnitude - optional remote server key (network-enabled servers)",
-                            "gemini_api_key": "Google Gemini - cloud models",
-                            "groq_api_key": "Groq - fast cloud inference",
-                            "deepseek_api_key": "DeepSeek - cloud models",
-                            "xai_api_key": "xAI - Grok cloud models",
-                            "mistral_api_key": "Mistral - cloud models",
-                            "youtube_api_key": "YouTube Data API v3 - full comment text extraction",
-                            "shodan_api_key": "Shodan - OSINT device/service enumeration",
-                            "virustotal_api_key": "VirusTotal - domain/IP reputation & threat intel",
-                            "github_api_key": "GitHub API - extended repository/user OSINT",
-                            "twitter_api_key": "Twitter/X API - social media OSINT",
-                            "telegram_bot_token": "Telegram Bot - send notifications & alerts",
-                            "openai_api_key": "OpenAI - GPT-based analysis alternative backend",
-                            "hunter_api_key": "Hunter.io - email pattern & domain OSINT",
-                            "ipinfo_api_key": "IPinfo.io - enhanced IP geolocation & ASN data",
-                            "abuseipdb_api_key": "AbuseIPDB - IP abuse/reputation checks",
-                        }
-                        cfg = load_config()
-                        keys_table = []
-                        for key, desc in known_keys.items():
-                            val = cfg.get(key, "")
-                            masked = val[:8] + "..." + val[-4:] if len(val) > 12 else ("(set)" if val else "(not set)")
-                            keys_table.append(f"  [bold]{key}[/]  {masked}")
-                            console.print(f"  [bold]{key}[/]")
-                            console.print(f"    {desc}")
-                            console.print(f"    Current: {masked}")
-                            console.print()
-                        console.print(f"  [{M_DIM}]---[/]")
-                        console.print(f"  [{M_DIM}]Type a key name to change it, or Enter to go back.[/]")
-                        chosen = Prompt.ask(f"  [{M}]API key name[/]", default="").strip()
-                        if chosen in known_keys:
-                            new_val = Prompt.ask(f"  [{M}]Enter value for {chosen}[/]", default="").strip()
-                            if new_val:
-                                cfg[chosen] = new_val
-                                save_config(cfg)
-                                console.print(f"  [{M}]✓ {chosen} saved.[/]")
-                            else:
-                                console.print(f"  [{M_DIM}]Unchanged.[/]")
-                        elif chosen and chosen not in known_keys:
-                            desc = Prompt.ask(f"  [{M}]Brief description for what this key is used for[/]", default="")
-                            new_val = Prompt.ask(f"  [{M}]Enter value[/]", default="").strip()
-                            if new_val:
-                                cfg[chosen] = new_val
-                                save_config(cfg)
-                                known_keys[chosen] = desc
-                                console.print(f"  [{M}]✓ {chosen} saved.[/]")
-                                if desc:
-                                    console.print(f"  [{M_DIM}]  Purpose: {desc}[/]")
-                            else:
-                                console.print(f"  [{M_DIM}]Unchanged.[/]")
-                        console.print()
-                        continue
-
-                    if cmd == "/tools":
-                        console.print()
-                        console.print(f"[bold {M}]── Tools ──[/]")
-                        tbl = Table(box=box.SQUARE, border_style=M_DIM)
-                        tbl.add_column("Tool", style=f"bold {M_BRIGHT}", width=18)
-                        tbl.add_column("Description", style=M)
-                        tbl.add_column("Status", width=10)
-                        for name in sorted(Tools.registry):
-                            info = Tools.registry[name]
-                            status = f"[{M}]enabled[/]" if name in Tools.enabled else "[red]disabled[/]"
-                            tbl.add_row(name, info["desc"], status)
-                        console.print(tbl)
-                        console.print()
-                        while True:
-                            t = Prompt.ask(
-                                f"  [{M}]Toggle a tool by name, or Enter to go back[/]",
-                                default="",
-                            ).strip()
-                            if not t:
-                                break
-                            if t.lower() in ("/help", "help", "?"):
-                                console.print(
-                                    f"  [{M_DIM}]Type a tool name to enable or disable it. "
-                                    f"Press Enter to go back.[/]"
-                                )
-                                continue
-                            if t not in Tools.registry:
-                                console.print(
-                                    f"  [{M_DIM}]No tool named '{t}'. "
-                                    f"Press Enter to go back.[/]"
-                                )
-                                continue
-                            if t in Tools.enabled:
-                                Tools.enabled.discard(t)
-                                console.print(f"  [red][x] {t} disabled[/]")
-                            else:
-                                Tools.enabled.add(t)
-                                console.print(f"  [{M}][+] {t} enabled[/]")
-                            Tools.SCHEMA = Tools._build_schema()
-                        console.print()
-                        continue
-
-                    if cmd == "/plan":
-                        orchestrator.plan_mode = not orchestrator.plan_mode
-                        status = f"[{M}]enabled[/]" if orchestrator.plan_mode else "[red]disabled[/]"
-                        console.print(f"  Planner mode {status}\n")
-                        continue
-
-                    if cmd == "/save":
-                        memory.save()
-                        console.print(f"  [{M}]Memory saved to '{MEMORY_FILE}'[/]\n")
-                        continue
-
-                    if cmd == "/clear":
-                        memory.history.clear()
-                        memory.save()
-                        console.print(f"  [{M}]Conversation cleared[/]\n")
-                        continue
-
-                    if cmd == "/compact":
-                        output = (
-                            orchestrator.compact_history()
-                            if hasattr(orchestrator, "compact_history")
-                            else "Context compaction is not available."
+            if cmd == "/model" or cmd.startswith("/model "):
+                requested = raw_input[len("/model"):].strip()
+                if requested:
+                    models = LLMBackend.fetch_models(
+                        backend.type, backend.base_url
+                    )
+                    if models:
+                        new_model, matches = _match_model_name(
+                            requested, models
                         )
-                        console.print(f"  [{M}]{output}[/]\n")
-                        continue
-
-                    if cmd == "/prompt" or cmd.startswith("/prompt "):
-                        output = (
-                            orchestrator.prompt_stats_text()
-                            if hasattr(orchestrator, "prompt_stats_text")
-                            else "Prompt stats are not available."
-                        )
-                        console.print(f"  [{M}]{output}[/]\n")
-                        continue
-
-                    if cmd.startswith("/export"):
-                        parts = cmd.split()
-                        fmt = parts[1] if len(parts) > 1 else "txt"
-                        result = export_history(memory, fmt)
-                        console.print(f"  [{M}]{result}[/]\n")
-                        continue
-
-                    if cmd == "/pb":
-                        console.print(f"\n  [bold {M}]PocketBase Control[/]")
-                        if not Tools.pb:
-                            console.print(f"  [{M_DIM}]PocketBase manager unavailable. Try /pb install.[/]")
-                            continue
-                        console.print(Tools.pb.status_text())
-                        console.print()
-                        console.print(f"  [{M_DIM}]1[/]  [bold]Start[/]     [{M_DIM}]start PocketBase server[/]")
-                        console.print(f"  [{M_DIM}]2[/]  [bold]Stop[/]      [{M_DIM}]stop PocketBase server[/]")
-                        console.print(f"  [{M_DIM}]3[/]  [bold]Install[/]  [{M_DIM}]download PocketBase binary[/]")
-                        console.print(f"  [{M_DIM}]4[/]  [bold]Sync[/]     [{M_DIM}]sync memory to PocketBase[/]")
-                        console.print(f"  [{M_DIM}]Enter[/]  go back\n")
-                        pb_choice = Prompt.ask(f"  [bold {M}]Choice[/]", default="")
-                        if pb_choice == "1":
-                            if Tools.pb.start():
-                                console.print(f"  [{M}][+] PocketBase started.[/]")
-                            else:
-                                console.print(f"  [red][x] Failed to start. Download binary first with option 3.[/]")
-                        elif pb_choice == "2":
-                            Tools.pb.stop()
-                            console.print(f"  [{M}][-] PocketBase stopped.[/]")
-                        elif pb_choice == "3":
-                            console.print(f"  [{M}]Downloading PocketBase...[/]")
-                            if Tools.pb.download():
-                                console.print(f"  [{M}][+] PocketBase downloaded. Starting...[/]")
-                                if Tools.pb.start():
-                                    console.print(f"  [{M}][+] PocketBase running at {Tools.pb.base_url}/_/[/]")
-                                else:
-                                    console.print(f"  [red][x] Downloaded but failed to start.[/]")
-                            else:
-                                console.print(f"  [red][x] Download failed. Try manually from https://pocketbase.io[/]")
-                        elif pb_choice == "4":
-                            Tools.pb.sync_memory(Tools.memory_ref.history, "grid")
-                            console.print(f"  [{M}][+] Memory synced.[/]")
-                        continue
-
-                    if cmd == "/comms":
-                        console.print(f"\n  [bold {M}]Communication Channels[/]")
-                        console.print(f"  [{M_DIM}]1[/]  [bold]Telegram[/]  [{M_DIM}]configure & start bot[/]")
-                        console.print(f"  [{M_DIM}]2[/]  [bold]Email[/]     [{M_DIM}]configure SMTP & send[/]")
-                        console.print(f"  [{M_DIM}]3[/]  [bold]Ham Radio[/]  [{M_DIM}]radio browser / kiwi / rtlsdr[/]")
-                        console.print(f"  [{M_DIM}]4[/]  [bold]Satellite[/]  [{M_DIM}]iss / position / passes / tle / search / list[/]")
-                        console.print(f"  [{M_DIM}]Enter[/]  back")
-                        console.print(f"  [{M_DIM}]Tip: Type 'comms help' in chat for all netcat/telegram/email/pb/satellite commands[/]\n")
-                        comms_choice = Prompt.ask(f"  [bold {M}]Choice[/]", default="")
-                        if comms_choice == "1":
-                            tg = GRID_telegram_bot(backend, memory, orchestrator)
-                            if tg.ready:
-                                msg = tg.start()
-                                console.print(f"  [{M}]{msg}[/]\n")
-                            else:
-                                console.print(f"  [{M}]Telegram not configured.[/]")
-                                console.print(f"  [{M_DIM}]Enter token (or press Enter to cancel)[/]")
-                                token = Prompt.ask(f"  [bold {M}]Token[/]")
-                                if not token.strip():
-                                    console.print(f"  [{M_DIM}]Cancelled.[/]\n")
-                                    continue
-                                chat_id = Prompt.ask(f"  [bold {M}]Chat ID[/]")
-                                if not chat_id.strip():
-                                    console.print(f"  [{M_DIM}]Cancelled.[/]\n")
-                                    continue
-                                cfg = load_config()
-                                cfg["telegram"] = {"token": token.strip(), "chat_id": chat_id.strip()}
-                                save_config(cfg)
-                                os.environ["TELEGRAM_BOT_TOKEN"] = token.strip()
-                                os.environ["TELEGRAM_CHAT_ID"] = chat_id.strip()
-                                tg = GRID_telegram_bot(backend, memory, orchestrator)
-                                msg = tg.start()
-                                console.print(f"  [{M}]{msg}[/]\n")
-                        elif comms_choice == "3":
-                            from grid_radio import radio_main
-
-                            console.print(f"  [{M}]{radio_main('help')}[/]\n")
-                            continue
-                        elif comms_choice == "4":
-                            from grid_satellite import satellite_main
-
-                            console.print(f"  [{M}]{satellite_main('help')}[/]\n")
-                            continue
-                        elif comms_choice == "2":
-                            cfg = load_config()
-                            ecfg = cfg.get("email", {})
-                            console.print(f"  [bold {M}]Email SMTP Configuration[/]")
-                            console.print(f"  [{M_DIM}](press Enter to keep current value)[/]\n")
-                            user = Prompt.ask(f"  [bold {M}]Username[/]", default=ecfg.get("username", ""))
-                            if "gmail" in user.lower() or "google" in user.lower():
-                                console.print(f"  [{M_DIM}]Tip: For Gmail, use an App Password at https://myaccount.google.com/apppasswords[/]")
-                            detected_server, detected_port = Tools._detect_smtp(user) if user else ("smtp.gmail.com", 587)
-                            def_server = ecfg.get("smtp_server", detected_server)
-                            def_port = str(ecfg.get("smtp_port", detected_port))
-                            smtp = Prompt.ask(f"  [bold {M}]SMTP server[/]", default=def_server)
-                            port_s = Prompt.ask(f"  [bold {M}]SMTP port[/]", default=def_port)
-                            pwd = Prompt.ask(f"  [bold {M}]Password[/]", default="")
-                            frm = Prompt.ask(f"  [bold {M}]From address[/]", default=ecfg.get("from_addr", user))
-                            cfg["email"] = {
-                                "smtp_server": smtp,
-                                "smtp_port": int(port_s) if port_s.isdigit() else 587,
-                                "username": user,
-                                "password": pwd,
-                                "from_addr": frm,
-                            }
-                            save_config(cfg)
-                            console.print(f"  [{M}]Email settings saved.[/]\n")
-                            to = Prompt.ask(f"  [bold {M}]Send test email to[/]", default="")
-                            if to.strip() and pwd:
-                                subj = "GRID email test"
-                                body = "This is a test email from GRID."
-                                result = Tools._email_send(f"{to} {subj} {body} --smtp {smtp} --port {port_s} --user {user} --pass {pwd} --from {frm}")
-                                console.print(f"  [{M}]{result}[/]\n")
-                            else:
-                                console.print(f"  [{M_DIM}]Skipped test send.[/]\n")
-                        else:
-                            console.print(f"  [{M_DIM}]Back.[/]\n")
-                        continue
-
-                    if cmd == "/persona" or cmd.startswith("/persona "):
-                        parts = user_input.strip().split(maxsplit=1)
-                        sub = parts[1].strip() if len(parts) > 1 else ""
-                        from grid_agent_social import moltbook_social
-                        result = moltbook_social(f"persona {sub}".strip())
-                        console.print(f"  [{M}]{result}[/]\n")
-                        if Tools.life is not None:
-                            sub_l = sub.lower()
-                            if sub_l.startswith("set ") and "error:" not in result.lower():
-                                Tools.life.adopt_persona(sub[4:].strip())
-                            elif sub_l == "clear":
-                                Tools.life.clear_persona()
-                        continue
-
-                    if cmd == "/life" or cmd.startswith("/life "):
-                        if Tools.life is None:
-                            console.print(f"  [{M_DIM}]GRID Life needs DuckDB. Run: pip install duckdb[/]\n")
-                            _persist_slash_output(
-                                user_input.strip(),
-                                "GRID Life needs DuckDB. Run: pip install duckdb",
-                            )
-                            continue
-                        raw = user_input.strip()
-                        body = raw[len("/life"):].strip()
-                        first = body.split(maxsplit=1)[0].lower() if body else ""
-                        admin = {
-                            "help", "status", "show", "log", "goals", "goal",
-                            "commitments", "commitment", "pause", "resume",
-                            "identity", "diary",
-                        }
-                        if not body or first not in admin:
-                            if Tools.life.needs_persona():
-                                console.print(
-                                    f"  [{M}]GRID Life needs a persona before it can act.[/]\n"
-                                    f"  [{M_DIM}]This is the same identity used by /persona and Moltbook.[/]"
-                                )
-                                name = Prompt.ask(f"  [{M}]Persona name[/]", default="").strip()
-                                if name:
-                                    from grid_agent_social import moltbook_social
-                                    result = moltbook_social(f"persona set {name}")
-                                    Tools.life.adopt_persona(name)
-                                    console.print(f"  [{M}]{result}[/]\n")
-                                else:
-                                    Tools.life.mark_persona_prompted()
-                                    console.print(
-                                        f"  [{M_DIM}]Using GRID without a social persona. "
-                                        f"Set one with /persona set <name>.[/]\n"
-                                    )
-                            focus = body
-                            audit = ""
-                            try:
-                                from rich.console import Console as RichConsole
-                                from grid_awake import AutopilotRunner, life_permissions
-                                transcript = RichConsole(
-                                    record=True,
-                                    width=getattr(console, "width", 120) or 120,
-                                )
-                                runner = AutopilotRunner(
-                                    Tools.life,
-                                    orchestrator,
-                                    transcript,
-                                    permissions=life_permissions(load_config().get("permissions") or {}),
-                                    tools=Tools,
-                                )
-                                message = runner.run(focus or None)
-                                audit = transcript.export_text(clear=False).strip()
-                                audit = (
-                                    audit
-                                    or message
-                                    or f"Autopilot started: {focus or 'next goal'}"
-                                )
-                                if message.startswith("No active goals"):
-                                    console.print(f"  [{M_DIM}]{message}[/]\n")
-                            except Exception as e:
-                                audit = f"Autopilot error: {e}"
-                                console.print(f"  [red]Autopilot error: {e}[/]\n")
-                            _persist_slash_output(raw, audit)
-                            continue
-
-                        parts = raw.split(maxsplit=2)
-                        sub = parts[1].lower() if len(parts) > 1 else "status"
-                        arg = parts[2].strip() if len(parts) > 2 else ""
-                        if Tools.life.needs_persona() and sub not in (
-                            "help", "status", "show", "identity", "log"
-                        ):
+                        if not new_model:
                             console.print(
-                                f"  [{M}]GRID Life needs a persona before it can act.[/]\n"
-                                f"  [{M_DIM}]This is the same identity used by /persona and Moltbook.[/]"
+                                f"  [#ff453a]Model '{requested}' is not installed.[/]"
                             )
-                            name = Prompt.ask(f"  [{M}]Persona name[/]", default="").strip()
-                            if name:
-                                from grid_agent_social import moltbook_social
-                                result = moltbook_social(f"persona set {name}")
-                                Tools.life.adopt_persona(name)
-                                console.print(f"  [{M}]{result}[/]\n")
-                            else:
-                                Tools.life.mark_persona_prompted()
+                            if matches:
                                 console.print(
-                                    f"  [{M_DIM}]Using GRID without a social persona. "
-                                    f"Set one with /persona set <name>.[/]\n"
+                                    "  Matches: " + ", ".join(matches[:12])
                                 )
-                        audit = ""
-                        try:
-                            if sub in ("status", "show"):
-                                audit = Tools.life.status_text()
-                                console.print(f"  [{M}]{audit}[/]\n")
-                            elif sub == "help":
-                                audit = (
-                                    "GRID autopilot\n"
-                                    "  /life                  start autopilot (stays awake)\n"
-                                    "  /life <task>           start autopilot on a task\n"
-                                    "  Esc twice              return to manual\n"
-                                    "  /life pause|resume     stop or resume autonomous work\n"
-                                    "  /life diary [n]        read GRID's diary entries\n"
-                                    "  Resident mode is installed by .\\install_autostart.ps1"
-                                )
-                                console.print(
-                                    f"  [{M}]{audit}[/]\n"
-                                )
-                            elif sub == "log":
-                                limit = int(arg) if arg.isdigit() else 20
-                                audit = Tools.life.log_text(limit)
-                                console.print(f"  [{M}]{audit}[/]\n")
-                            elif sub == "diary":
-                                limit = int(arg) if arg.isdigit() else 10
-                                audit = Tools.life.diary_text(limit)
-                                console.print(audit, markup=False)
-                                console.print()
-                            elif sub == "goals":
-                                audit = Tools.life.goals_text()
-                                console.print(f"  [{M}]{audit}[/]\n")
-                            elif sub == "goal":
-                                action, _, rest = arg.partition(" ")
-                                if action == "add" and rest.strip():
-                                    title = rest.strip()
-                                    goal_type = "once"
-                                    if title.lower().startswith("ongoing "):
-                                        goal_type = "ongoing"
-                                        title = title[8:].strip()
-                                    audit = Tools.life.add_goal(title, goal_type=goal_type)
-                                    console.print(f"  [{M}]{audit}[/]\n")
-                                elif action == "done" and rest.strip():
-                                    audit = Tools.life.complete_goal(rest.strip())
-                                    console.print(f"  [{M}]{audit}[/]\n")
-                                else:
-                                    audit = "Usage: /life goal add <title> | /life goal done <id>"
-                                    console.print(f"  [{M_DIM}]{audit}[/]\n")
-                            elif sub == "commitments":
-                                audit = Tools.life.commitments_text()
-                                console.print(f"  [{M}]{audit}[/]\n")
-                            elif sub == "commitment":
-                                action, _, rest = arg.partition(" ")
-                                if action == "add" and rest.strip():
-                                    audit = Tools.life.add_commitment(rest.strip())
-                                    console.print(f"  [{M}]{audit}[/]\n")
-                                elif action == "done" and rest.strip():
-                                    audit = Tools.life.complete_commitment(rest.strip())
-                                    console.print(f"  [{M}]{audit}[/]\n")
-                                else:
-                                    audit = "Usage: /life commitment add <description> | /life commitment done <id>"
-                                    console.print(f"  [{M_DIM}]{audit}[/]\n")
-                            elif sub == "pause":
-                                audit = Tools.life.set_paused(True)
-                                console.print(f"  [{M}]{audit}[/]\n")
-                            elif sub == "resume":
-                                audit = Tools.life.set_paused(False)
-                                console.print(f"  [{M}]{audit}[/]\n")
-                            elif sub == "identity":
-                                audit = Tools.life.identity_text()
-                                console.print(f"  [{M}]{audit}[/]\n")
                             else:
-                                audit = "Usage: /life [status|help|log|diary|goals|goal|commitments|commitment|pause|resume|identity]"
-                                console.print(f"  [{M_DIM}]{audit}[/]\n")
-                        except Exception as e:
-                            audit = f"GRID Life error: {e}"
-                            console.print(f"  [red]{audit}[/]\n")
-                        _persist_slash_output(raw, audit)
-                        continue
+                                console.print(
+                                    "  Available: " + ", ".join(models[:12])
+                                )
+                            if backend.type == "ollama":
+                                console.print(
+                                    f"  Install it with: ollama pull {requested}"
+                                )
+                            continue
+                    else:
+                        new_model = requested
+                else:
+                    console.print()
+                    console.print(f"[bold {M}]── Switch Model ──[/]")
+                    new_model = _pick_model(backend.type, backend.base_url)
+                backend.model = new_model
+                cfg = load_config()
+                cfg["model"] = new_model
+                save_config(cfg)
+                console.print(f"  [{M}]Model changed to [bold]{new_model}[/][/]\n")
+                continue
 
-                    if cmd == "/rea" or cmd.startswith("/rea "):
-                        from grid_rea import (
-                            authorize_host,
-                            list_allowlist,
-                            revoke_host,
+            if cmd == "/apikey":
+                console.print()
+                console.print(f"[bold {M}]── API Keys ──[/]")
+                known_keys = {
+                    "openrouter_api_key": "OpenRouter - cloud LLM API access",
+                    "magnitude_api_key": "Magnitude - optional remote server key (network-enabled servers)",
+                    "gemini_api_key": "Google Gemini - cloud models",
+                    "groq_api_key": "Groq - fast cloud inference",
+                    "deepseek_api_key": "DeepSeek - cloud models",
+                    "xai_api_key": "xAI - Grok cloud models",
+                    "mistral_api_key": "Mistral - cloud models",
+                    "youtube_api_key": "YouTube Data API v3 - full comment text extraction",
+                    "shodan_api_key": "Shodan - OSINT device/service enumeration",
+                    "virustotal_api_key": "VirusTotal - domain/IP reputation & threat intel",
+                    "github_api_key": "GitHub API - extended repository/user OSINT",
+                    "twitter_api_key": "Twitter/X API - social media OSINT",
+                    "telegram_bot_token": "Telegram Bot - send notifications & alerts",
+                    "openai_api_key": "OpenAI - GPT-based analysis alternative backend",
+                    "hunter_api_key": "Hunter.io - email pattern & domain OSINT",
+                    "ipinfo_api_key": "IPinfo.io - enhanced IP geolocation & ASN data",
+                    "abuseipdb_api_key": "AbuseIPDB - IP abuse/reputation checks",
+                }
+                cfg = load_config()
+                keys_table = []
+                for key, desc in known_keys.items():
+                    val = cfg.get(key, "")
+                    masked = val[:8] + "..." + val[-4:] if len(val) > 12 else ("(set)" if val else "(not set)")
+                    keys_table.append(f"  [bold]{key}[/]  {masked}")
+                    console.print(f"  [bold]{key}[/]")
+                    console.print(f"    {desc}")
+                    console.print(f"    Current: {masked}")
+                    console.print()
+                console.print(f"  [{M_DIM}]---[/]")
+                console.print(f"  [{M_DIM}]Type a key name to change it, or Enter to go back.[/]")
+                chosen = Prompt.ask(f"  [{M}]API key name[/]", default="").strip()
+                if chosen in known_keys:
+                    new_val = Prompt.ask(f"  [{M}]Enter value for {chosen}[/]", default="").strip()
+                    if new_val:
+                        cfg[chosen] = new_val
+                        save_config(cfg)
+                        console.print(f"  [{M}]✓ {chosen} saved.[/]")
+                    else:
+                        console.print(f"  [{M_DIM}]Unchanged.[/]")
+                elif chosen and chosen not in known_keys:
+                    desc = Prompt.ask(f"  [{M}]Brief description for what this key is used for[/]", default="")
+                    new_val = Prompt.ask(f"  [{M}]Enter value[/]", default="").strip()
+                    if new_val:
+                        cfg[chosen] = new_val
+                        save_config(cfg)
+                        known_keys[chosen] = desc
+                        console.print(f"  [{M}]✓ {chosen} saved.[/]")
+                        if desc:
+                            console.print(f"  [{M_DIM}]  Purpose: {desc}[/]")
+                    else:
+                        console.print(f"  [{M_DIM}]Unchanged.[/]")
+                console.print()
+                continue
+
+            if cmd == "/tools":
+                console.print()
+                console.print(f"[bold {M}]── Tools ──[/]")
+                tbl = Table(box=box.SQUARE, border_style=M_DIM)
+                tbl.add_column("Tool", style=f"bold {M_BRIGHT}", width=18)
+                tbl.add_column("Description", style=C_SOFT)
+                tbl.add_column("Status", width=10)
+                for name in sorted(Tools.registry):
+                    info = Tools.registry[name]
+                    status = f"[{M}]enabled[/]" if name in Tools.enabled else "[#ff453a]disabled[/]"
+                    tbl.add_row(name, info["desc"], status)
+                console.print(tbl)
+                console.print()
+                while True:
+                    t = Prompt.ask(
+                        f"  [{M}]Toggle a tool by name, or Enter to go back[/]",
+                        default="",
+                    ).strip()
+                    if not t:
+                        break
+                    if t.lower() in ("/help", "help", "?"):
+                        console.print(
+                            f"  [{M_DIM}]Type a tool name to enable or disable it. "
+                            f"Press Enter to go back.[/]"
                         )
+                        continue
+                    if t not in Tools.registry:
+                        console.print(
+                            f"  [{M_DIM}]No tool named '{t}'. "
+                            f"Press Enter to go back.[/]"
+                        )
+                        continue
+                    if t in Tools.enabled:
+                        Tools.enabled.discard(t)
+                        console.print(f"  [#ff453a][x] {t} disabled[/]")
+                    else:
+                        Tools.enabled.add(t)
+                        console.print(f"  [{M}][+] {t} enabled[/]")
+                    Tools.SCHEMA = Tools._build_schema()
+                console.print()
+                continue
 
-                        raw_rea = user_input.strip()
-                        body = raw_rea[len("/rea"):].strip()
-                        sub, _, arg = body.partition(" ")
-                        sub = sub.lower()
-                        security = load_config().get("security") or {}
-                        if not body or sub in ("help", "status"):
-                            console.print(f"""  [{M}]GRID REA — authorized passive teardown[/]
+            if cmd == "/plan":
+                orchestrator.plan_mode = not orchestrator.plan_mode
+                status = f"[{M}]enabled[/]" if orchestrator.plan_mode else "[#ff453a]disabled[/]"
+                console.print(f"  Planner mode {status}\n")
+                continue
+
+            if cmd == "/save":
+                memory.save()
+                console.print(f"  [{M}]Memory saved to '{MEMORY_FILE}'[/]\n")
+                continue
+
+            if cmd == "/clear":
+                memory.history.clear()
+                memory.save()
+                console.print(f"  [{M}]Conversation cleared[/]\n")
+                continue
+
+            if cmd == "/compact":
+                output = (
+                    orchestrator.compact_history()
+                    if hasattr(orchestrator, "compact_history")
+                    else "Context compaction is not available."
+                )
+                console.print(f"  {output}\n", markup=False)
+                continue
+
+            if cmd == "/prompt" or cmd.startswith("/prompt "):
+                output = (
+                    orchestrator.prompt_stats_text()
+                    if hasattr(orchestrator, "prompt_stats_text")
+                    else "Prompt stats are not available."
+                )
+                console.print(f"  {output}\n", markup=False)
+                continue
+
+            if cmd.startswith("/export"):
+                parts = cmd.split()
+                fmt = parts[1] if len(parts) > 1 else "txt"
+                result = export_history(memory, fmt)
+                console.print(f"  {result}\n", markup=False)
+                continue
+
+            if cmd == "/pb":
+                console.print(f"\n  [bold {M}]PocketBase Control[/]")
+                if not Tools.pb:
+                    console.print(f"  [{M_DIM}]PocketBase manager unavailable. Try /pb install.[/]")
+                    continue
+                console.print(Tools.pb.status_text())
+                console.print()
+                console.print(f"  [{M_DIM}]1[/]  [bold]Start[/]     [{M_DIM}]start PocketBase server[/]")
+                console.print(f"  [{M_DIM}]2[/]  [bold]Stop[/]      [{M_DIM}]stop PocketBase server[/]")
+                console.print(f"  [{M_DIM}]3[/]  [bold]Install[/]  [{M_DIM}]download PocketBase binary[/]")
+                console.print(f"  [{M_DIM}]4[/]  [bold]Sync[/]     [{M_DIM}]sync memory to PocketBase[/]")
+                console.print(f"  [{M_DIM}]Enter[/]  go back\n")
+                pb_choice = Prompt.ask(f"  [bold {M}]Choice[/]", default="")
+                if pb_choice == "1":
+                    if Tools.pb.start():
+                        console.print(f"  [{M}][+] PocketBase started.[/]")
+                    else:
+                        console.print(f"  [#ff453a][x] Failed to start. Download binary first with option 3.[/]")
+                elif pb_choice == "2":
+                    Tools.pb.stop()
+                    console.print(f"  [{M}][-] PocketBase stopped.[/]")
+                elif pb_choice == "3":
+                    console.print(f"  [{M}]Downloading PocketBase...[/]")
+                    if Tools.pb.download():
+                        console.print(f"  [{M}][+] PocketBase downloaded. Starting...[/]")
+                        if Tools.pb.start():
+                            console.print(f"  [{M}][+] PocketBase running at {Tools.pb.base_url}/_/[/]")
+                        else:
+                            console.print(f"  [#ff453a][x] Downloaded but failed to start.[/]")
+                    else:
+                        console.print(f"  [#ff453a][x] Download failed. Try manually from https://pocketbase.io[/]")
+                elif pb_choice == "4":
+                    Tools.pb.sync_memory(Tools.memory_ref.history, "grid")
+                    console.print(f"  [{M}][+] Memory synced.[/]")
+                continue
+
+            if cmd == "/comms":
+                console.print(f"\n  [bold {M}]Communication Channels[/]")
+                console.print(f"  [{M_DIM}]1[/]  [bold]Telegram[/]  [{M_DIM}]configure & start bot[/]")
+                console.print(f"  [{M_DIM}]2[/]  [bold]Email[/]     [{M_DIM}]configure SMTP & send[/]")
+                console.print(f"  [{M_DIM}]3[/]  [bold]Ham Radio[/]  [{M_DIM}]radio browser / kiwi / rtlsdr[/]")
+                console.print(f"  [{M_DIM}]4[/]  [bold]Satellite[/]  [{M_DIM}]iss / position / passes / tle / search / list[/]")
+                console.print(f"  [{M_DIM}]Enter[/]  back")
+                console.print(f"  [{M_DIM}]Tip: Type 'comms help' in chat for all netcat/telegram/email/pb/satellite commands[/]\n")
+                comms_choice = Prompt.ask(f"  [bold {M}]Choice[/]", default="")
+                if comms_choice == "1":
+                    tg = GRID_telegram_bot(backend, memory, orchestrator)
+                    if tg.ready:
+                        msg = tg.start()
+                        console.print(f"  {msg}\n", markup=False)
+                    else:
+                        console.print(f"  [{M}]Telegram not configured.[/]")
+                        console.print(f"  [{M_DIM}]Enter token (or press Enter to cancel)[/]")
+                        token = Prompt.ask(f"  [bold {M}]Token[/]")
+                        if not token.strip():
+                            console.print(f"  [{M_DIM}]Cancelled.[/]\n")
+                            continue
+                        chat_id = Prompt.ask(f"  [bold {M}]Chat ID[/]")
+                        if not chat_id.strip():
+                            console.print(f"  [{M_DIM}]Cancelled.[/]\n")
+                            continue
+                        cfg = load_config()
+                        cfg["telegram"] = {"token": token.strip(), "chat_id": chat_id.strip()}
+                        save_config(cfg)
+                        os.environ["TELEGRAM_BOT_TOKEN"] = token.strip()
+                        os.environ["TELEGRAM_CHAT_ID"] = chat_id.strip()
+                        tg = GRID_telegram_bot(backend, memory, orchestrator)
+                        msg = tg.start()
+                        console.print(f"  {msg}\n", markup=False)
+                elif comms_choice == "3":
+                    from grid_radio import radio_main
+
+                    console.print(f"  {radio_main('help')}\n", markup=False)
+                    continue
+                elif comms_choice == "4":
+                    from grid_satellite import satellite_main
+
+                    console.print(f"  {satellite_main('help')}\n", markup=False)
+                    continue
+                elif comms_choice == "2":
+                    cfg = load_config()
+                    ecfg = cfg.get("email", {})
+                    console.print(f"  [bold {M}]Email SMTP Configuration[/]")
+                    console.print(f"  [{M_DIM}](press Enter to keep current value)[/]\n")
+                    user = Prompt.ask(f"  [bold {M}]Username[/]", default=ecfg.get("username", ""))
+                    if "gmail" in user.lower() or "google" in user.lower():
+                        console.print(f"  [{M_DIM}]Tip: For Gmail, use an App Password at https://myaccount.google.com/apppasswords[/]")
+                    detected_server, detected_port = Tools._detect_smtp(user) if user else ("smtp.gmail.com", 587)
+                    def_server = ecfg.get("smtp_server", detected_server)
+                    def_port = str(ecfg.get("smtp_port", detected_port))
+                    smtp = Prompt.ask(f"  [bold {M}]SMTP server[/]", default=def_server)
+                    port_s = Prompt.ask(f"  [bold {M}]SMTP port[/]", default=def_port)
+                    pwd = Prompt.ask(f"  [bold {M}]Password[/]", default="")
+                    frm = Prompt.ask(f"  [bold {M}]From address[/]", default=ecfg.get("from_addr", user))
+                    cfg["email"] = {
+                        "smtp_server": smtp,
+                        "smtp_port": int(port_s) if port_s.isdigit() else 587,
+                        "username": user,
+                        "password": pwd,
+                        "from_addr": frm,
+                    }
+                    save_config(cfg)
+                    console.print(f"  [{M}]Email settings saved.[/]\n")
+                    to = Prompt.ask(f"  [bold {M}]Send test email to[/]", default="")
+                    if to.strip() and pwd:
+                        subj = "GRID email test"
+                        body = "This is a test email from GRID."
+                        result = Tools._email_send(f"{to} {subj} {body} --smtp {smtp} --port {port_s} --user {user} --pass {pwd} --from {frm}")
+                        console.print(f"  {result}\n", markup=False)
+                    else:
+                        console.print(f"  [{M_DIM}]Skipped test send.[/]\n")
+                else:
+                    console.print(f"  [{M_DIM}]Back.[/]\n")
+                continue
+
+            if cmd == "/persona" or cmd.startswith("/persona "):
+                parts = user_input.strip().split(maxsplit=1)
+                sub = parts[1].strip() if len(parts) > 1 else ""
+                from grid_agent_social import moltbook_social
+                result = moltbook_social(f"persona {sub}".strip())
+                console.print(f"  {result}\n", markup=False)
+                if Tools.life is not None:
+                    sub_l = sub.lower()
+                    if sub_l.startswith("set ") and "error:" not in result.lower():
+                        Tools.life.adopt_persona(sub[4:].strip())
+                    elif sub_l == "clear":
+                        Tools.life.clear_persona()
+                continue
+
+            if cmd == "/life" or cmd.startswith("/life "):
+                if Tools.life is None:
+                    console.print(f"  [{M_DIM}]GRID Life needs DuckDB. Run: pip install duckdb[/]\n")
+                    _persist_slash_output(
+                        user_input.strip(),
+                        "GRID Life needs DuckDB. Run: pip install duckdb",
+                    )
+                    continue
+                raw = user_input.strip()
+                body = raw[len("/life"):].strip()
+                first = body.split(maxsplit=1)[0].lower() if body else ""
+                admin = {
+                    "help", "status", "show", "log", "goals", "goal",
+                    "commitments", "commitment", "pause", "resume",
+                    "identity", "diary",
+                }
+                if not body or first not in admin:
+                    if Tools.life.needs_persona():
+                        console.print(
+                            f"  [{M}]GRID Life needs a persona before it can act.[/]\n"
+                            f"  [{M_DIM}]This is the same identity used by /persona and Moltbook.[/]"
+                        )
+                        name = Prompt.ask(f"  [{M}]Persona name[/]", default="").strip()
+                        if name:
+                            from grid_agent_social import moltbook_social
+                            result = moltbook_social(f"persona set {name}")
+                            Tools.life.adopt_persona(name)
+                            console.print(f"  {result}\n", markup=False)
+                        else:
+                            Tools.life.mark_persona_prompted()
+                            console.print(
+                                f"  [{M_DIM}]Using GRID without a social persona. "
+                                f"Set one with /persona set <name>.[/]\n"
+                            )
+                    focus = body
+                    audit = ""
+                    try:
+                        from rich.console import Console as RichConsole
+                        from grid_awake import AutopilotRunner, life_permissions
+                        transcript = RichConsole(
+                            record=True,
+                            width=getattr(console, "width", 120) or 120,
+                        )
+                        runner = AutopilotRunner(
+                            Tools.life,
+                            orchestrator,
+                            transcript,
+                            permissions=life_permissions(load_config().get("permissions") or {}),
+                            tools=Tools,
+                        )
+                        message = runner.run(focus or None)
+                        audit = transcript.export_text(clear=False).strip()
+                        audit = (
+                            audit
+                            or message
+                            or f"Autopilot started: {focus or 'next goal'}"
+                        )
+                        if message.startswith("No active goals"):
+                            console.print(f"  [{M_DIM}]{message}[/]\n")
+                    except Exception as e:
+                        audit = f"Autopilot error: {e}"
+                        console.print(f"  [#ff453a]Autopilot error: {e}[/]\n")
+                    _persist_slash_output(raw, audit)
+                    continue
+
+                parts = raw.split(maxsplit=2)
+                sub = parts[1].lower() if len(parts) > 1 else "status"
+                arg = parts[2].strip() if len(parts) > 2 else ""
+                if Tools.life.needs_persona() and sub not in (
+                    "help", "status", "show", "identity", "log"
+                ):
+                    console.print(
+                        f"  [{M}]GRID Life needs a persona before it can act.[/]\n"
+                        f"  [{M_DIM}]This is the same identity used by /persona and Moltbook.[/]"
+                    )
+                    name = Prompt.ask(f"  [{M}]Persona name[/]", default="").strip()
+                    if name:
+                        from grid_agent_social import moltbook_social
+                        result = moltbook_social(f"persona set {name}")
+                        Tools.life.adopt_persona(name)
+                        console.print(f"  {result}\n", markup=False)
+                    else:
+                        Tools.life.mark_persona_prompted()
+                        console.print(
+                            f"  [{M_DIM}]Using GRID without a social persona. "
+                            f"Set one with /persona set <name>.[/]\n"
+                        )
+                audit = ""
+                try:
+                    if sub in ("status", "show"):
+                        audit = Tools.life.status_text()
+                        console.print(f"  {audit}\n", markup=False)
+                    elif sub == "help":
+                        audit = (
+                            "GRID autopilot\n"
+                            "  /life                  start autopilot (stays awake)\n"
+                            "  /life <task>           start autopilot on a task\n"
+                            "  Esc twice              return to manual\n"
+                            "  /life pause|resume     stop or resume autonomous work\n"
+                            "  /life diary [n]        read GRID's diary entries\n"
+                            "  Resident mode is installed by .\\install_autostart.ps1"
+                        )
+                        console.print(
+                            f"  [{M}]{audit}[/]\n"
+                        )
+                    elif sub == "log":
+                        limit = int(arg) if arg.isdigit() else 20
+                        audit = Tools.life.log_text(limit)
+                        console.print(f"  {audit}\n", markup=False)
+                    elif sub == "diary":
+                        limit = int(arg) if arg.isdigit() else 10
+                        audit = Tools.life.diary_text(limit)
+                        console.print(audit, markup=False)
+                        console.print()
+                    elif sub == "goals":
+                        audit = Tools.life.goals_text()
+                        console.print(f"  {audit}\n", markup=False)
+                    elif sub == "goal":
+                        action, _, rest = arg.partition(" ")
+                        if action == "add" and rest.strip():
+                            title = rest.strip()
+                            goal_type = "once"
+                            if title.lower().startswith("ongoing "):
+                                goal_type = "ongoing"
+                                title = title[8:].strip()
+                            audit = Tools.life.add_goal(title, goal_type=goal_type)
+                            console.print(f"  {audit}\n", markup=False)
+                        elif action == "done" and rest.strip():
+                            audit = Tools.life.complete_goal(rest.strip())
+                            console.print(f"  {audit}\n", markup=False)
+                        else:
+                            audit = "Usage: /life goal add <title> | /life goal done <id>"
+                            console.print(f"  [{M_DIM}]{audit}[/]\n")
+                    elif sub == "commitments":
+                        audit = Tools.life.commitments_text()
+                        console.print(f"  {audit}\n", markup=False)
+                    elif sub == "commitment":
+                        action, _, rest = arg.partition(" ")
+                        if action == "add" and rest.strip():
+                            audit = Tools.life.add_commitment(rest.strip())
+                            console.print(f"  {audit}\n", markup=False)
+                        elif action == "done" and rest.strip():
+                            audit = Tools.life.complete_commitment(rest.strip())
+                            console.print(f"  {audit}\n", markup=False)
+                        else:
+                            audit = "Usage: /life commitment add <description> | /life commitment done <id>"
+                            console.print(f"  [{M_DIM}]{audit}[/]\n")
+                    elif sub == "pause":
+                        audit = Tools.life.set_paused(True)
+                        console.print(f"  {audit}\n", markup=False)
+                    elif sub == "resume":
+                        audit = Tools.life.set_paused(False)
+                        console.print(f"  {audit}\n", markup=False)
+                    elif sub == "identity":
+                        audit = Tools.life.identity_text()
+                        console.print(f"  {audit}\n", markup=False)
+                    else:
+                        audit = "Usage: /life [status|help|log|diary|goals|goal|commitments|commitment|pause|resume|identity]"
+                        console.print(f"  [{M_DIM}]{audit}[/]\n")
+                except Exception as e:
+                    audit = f"GRID Life error: {e}"
+                    console.print(f"  [#ff453a]{audit}[/]\n")
+                _persist_slash_output(raw, audit)
+                continue
+
+            if cmd == "/rea" or cmd.startswith("/rea "):
+                from grid_rea import (
+                    authorize_host,
+                    list_allowlist,
+                    revoke_host,
+                )
+
+                raw_rea = user_input.strip()
+                body = raw_rea[len("/rea"):].strip()
+                sub, _, arg = body.partition(" ")
+                sub = sub.lower()
+                security = load_config().get("security") or {}
+                if not body or sub in ("help", "status"):
+                    console.print(f"""  [{M}]GRID REA — authorized passive teardown[/]
   /rea <url>                 inspect a site (must be authorized)
   /rea authorized <url>      one-off explicit authorization
   /rea authorize <host>      add a host to the allowlist
   /rea revoke <host>         remove a host
   /rea list                  show the allowlist
 """)
-                            console.print(f"  [{M_DIM}]{list_allowlist(security)}[/]\n")
-                            continue
-                        if sub == "list":
-                            console.print(f"  [{M}]{list_allowlist(security)}[/]\n")
-                            continue
-                        if sub == "authorize":
-                            if not arg.strip():
-                                console.print(f"  [{M_DIM}]Usage: /rea authorize <host>[/]\n")
-                                continue
-                            security, message = authorize_host(security, arg.strip())
-                            save_config({"security": security})
-                            console.print(f"  [{M}]{message}[/]\n")
-                            continue
-                        if sub == "revoke":
-                            if not arg.strip():
-                                console.print(f"  [{M_DIM}]Usage: /rea revoke <host>[/]\n")
-                                continue
-                            security, message = revoke_host(security, arg.strip())
-                            save_config({"security": security})
-                            console.print(f"  [{M}]{message}[/]\n")
-                            continue
-                        console.print(
-                            f"  [{M}]Running authorized passive teardown...[/]"
-                        )
-                        result = Tools.execute("rea", body)
-                        console.print(Panel(
-                            result,
-                            title=f"[bold {M}]GRID REA[/]",
-                            border_style=M,
-                            padding=(0, 1),
-                        ))
-                        console.print()
+                    console.print(f"  [{M_DIM}]{list_allowlist(security)}[/]\n")
+                    continue
+                if sub == "list":
+                    console.print(f"  {list_allowlist(security)}\n", markup=False)
+                    continue
+                if sub == "authorize":
+                    if not arg.strip():
+                        console.print(f"  [{M_DIM}]Usage: /rea authorize <host>[/]\n")
                         continue
-
-                    if cmd == "/security" or cmd.startswith("/security "):
-                        from grid_core.security import apply_preset, security_status
-
-                        parts = cmd.split(maxsplit=1)
-                        sub = parts[1].strip() if len(parts) > 1 else "status"
-                        sub_parts = sub.split(maxsplit=1)
-                        action = sub_parts[0].lower()
-                        arg = sub_parts[1].strip() if len(sub_parts) > 1 else ""
-                        cfg = load_config()
-                        security = dict(cfg.get("security") or {})
-                        if action in ("doctor", "audit", "storage", "retention", "briefing", "prune", "diagnostics"):
-                            from grid_ops import ops_main
-
-                            mapping = {
-                                "doctor": "audit",
-                                "audit": "audit",
-                                "storage": "storage",
-                                "retention": "storage",
-                                "briefing": "briefing",
-                                "prune": "prune",
-                                "diagnostics": "diagnostics",
-                            }
-                            ops_rest = arg
-                            if mapping[action] == "audit" and "--fix" in sub.split()[1:]:
-                                ops_rest = "--fix"
-                            elif mapping[action] in ("diagnostics", "briefing"):
-                                ops_rest = arg
-                            else:
-                                ops_rest = ""
-                            console.print(
-                                Text(
-                                    "  " + ops_main(f"{mapping[action]} {ops_rest}".strip()),
-                                    style=M,
-                                )
-                            )
-                            console.print()
-                            continue
-                        if action in ("safe", "trusted_local"):
-                            security = apply_preset(security, action)
-                            save_config({"security": security})
-                        elif action in ("allow", "deny", "remove") and arg:
-                            network = dict(security.get("network") or {})
-                            allow = list(network.get("allow") or [])
-                            deny = list(network.get("deny") or [])
-                            if action == "allow" and arg not in allow:
-                                allow.append(arg)
-                            elif action == "deny" and arg not in deny:
-                                deny.append(arg)
-                            elif action == "remove":
-                                allow = [item for item in allow if item != arg]
-                                deny = [item for item in deny if item != arg]
-                            network["allow"] = allow
-                            network["deny"] = deny
-                            security["network"] = network
-                            save_config({"security": security})
-                        status = security_status({"security": security})
-                        console.print(
-                            f"  [{M}]Network:[/] {status['network'].get('mode')}  "
-                            f"[{M}]Sandbox:[/] {status['sandbox'].get('mode')} "
-                            f"(effective {status.get('effective_sandbox')})  "
-                            f"[{M}]Trusted local:[/] {'ON' if status.get('trusted_local') else 'OFF'}\n"
-                        )
+                    security, message = authorize_host(security, arg.strip())
+                    save_config({"security": security})
+                    console.print(f"  {message}\n", markup=False)
+                    continue
+                if sub == "revoke":
+                    if not arg.strip():
+                        console.print(f"  [{M_DIM}]Usage: /rea revoke <host>[/]\n")
                         continue
+                    security, message = revoke_host(security, arg.strip())
+                    save_config({"security": security})
+                    console.print(f"  {message}\n", markup=False)
+                    continue
+                console.print(
+                    f"  [{M}]Running authorized passive teardown...[/]"
+                )
+                result = Tools.execute("rea", body)
+                console.print(Panel(
+                    result,
+                    title=f"[bold {M}]GRID REA[/]",
+                    border_style=C_BORDER,
+                    padding=(0, 1),
+                ))
+                console.print()
+                continue
 
-                    if cmd in ("/subagents", "/subagents show") or cmd.startswith("/subagents "):
-                        from grid_core.subagents import subagents_command
+            if cmd == "/security" or cmd.startswith("/security "):
+                from grid_core.security import apply_preset, security_status
 
-                        raw_sub = raw_input[len("/subagents"):].strip()
-                        try:
-                            output_text = subagents_command(
-                                raw_sub,
-                                tools=Tools,
-                                config=load_config(),
-                                backend=orchestrator.backend,
-                            )
-                        except Exception as exc:
-                            output_text = f"Subagents failed: {exc}"
-                        console.print(Panel(
-                            output_text,
-                            title=f"[bold {M}]GRID Subagents[/]",
-                            border_style=M,
-                            padding=(0, 1),
-                        ))
-                        console.print()
-                        _persist_slash_output(raw_input, output_text)
-                        continue
+                parts = cmd.split(maxsplit=1)
+                sub = parts[1].strip() if len(parts) > 1 else "status"
+                sub_parts = sub.split(maxsplit=1)
+                action = sub_parts[0].lower()
+                arg = sub_parts[1].strip() if len(sub_parts) > 1 else ""
+                cfg = load_config()
+                security = dict(cfg.get("security") or {})
+                if action in ("doctor", "audit", "storage", "retention", "briefing", "prune", "diagnostics"):
+                    from grid_ops import ops_main
 
-                    if cmd in ("/voice", "/voice show") or cmd.startswith("/voice "):
-                        from grid_core.voice import voice_command
-
-                        raw_voice = raw_input[len("/voice"):].strip()
-                        try:
-                            output_text = voice_command(
-                                raw_voice,
-                                config=load_config(),
-                                workspace=str(Tools.workspace),
-                                save=save_config,
-                            )
-                        except Exception as exc:
-                            output_text = f"Voice failed: {exc}"
-                        console.print(Panel(
-                            output_text,
-                            title=f"[bold {M}]GRID Voice[/]",
-                            border_style=M,
-                            padding=(0, 1),
-                        ))
-                        console.print()
-                        _persist_slash_output(raw_input, output_text)
-                        continue
-
-                    if cmd in ("/browser", "/browser show") or cmd.startswith("/browser "):
-                        from grid_core.browser import browser_command
-
-                        raw_browser = raw_input[len("/browser"):].strip()
-                        try:
-                            output_text = browser_command(
-                                raw_browser,
-                                config=load_config(),
-                                workspace=str(Tools.workspace),
-                            )
-                        except Exception as exc:
-                            output_text = f"Browser failed: {exc}"
-                        console.print(Panel(
-                            output_text,
-                            title=f"[bold {M}]GRID Browser[/]",
-                            border_style=M,
-                            padding=(0, 1),
-                        ))
-                        console.print()
-                        _persist_slash_output(raw_input, output_text)
-                        continue
-
-                    if cmd in ("/memory", "/memory show") or cmd.startswith("/memory "):
-                        parts = cmd.split(maxsplit=1)
-                        sub = parts[1].strip() if len(parts) > 1 else "status"
-                        if recaller is None:
-                            console.print(f"  [{M_DIM}]Memory layer not active (needs duckdb). pip install duckdb[/]\n")
-                            continue
-                        low = sub.lower()
-                        if low == "list":
-                            console.print(f"  [{M}]{recaller.memory_list_text()}[/]\n")
-                            continue
-                        if low.startswith("search "):
-                            from grid_core.memory_search import hybrid_recall
-                            console.print(
-                                f"  [{M}]{hybrid_recall(recaller.db, sub[7:].strip(), load_config(), limit=5) or 'No matching memory.'}[/]\n"
-                            )
-                            continue
-                        if low in ("sessions", "history", "transcripts"):
-                            console.print(f"  [{M}]{recaller.transcript_sessions_text()}[/]\n")
-                            continue
-                        if low.startswith("history ") or low.startswith("sessions "):
-                            query = sub.split(maxsplit=1)[1].strip()
-                            console.print(f"  [{M}]{recaller.transcript_history_text(query, limit=5)}[/]\n")
-                            continue
-                        if low == "summarize-session" or low.startswith("summarize-session "):
-                            sid = sub.split(maxsplit=1)[1].strip() if " " in sub else ""
-                            console.print(f"  [{M}]{recaller.summarize_session(sid)}[/]\n")
-                            continue
-                        if low in ("usermodel", "user-model"):
-                            console.print(f"  [{M}]{recaller.user_model_text()}[/]\n")
-                            continue
-                        if low == "nudges":
-                            console.print(f"  [{M}]{recaller.memory_nudges_text()}[/]\n")
-                            continue
-                        if low.startswith("nudge "):
-                            parts2 = sub.split(maxsplit=2)
-                            action = parts2[1].lower() if len(parts2) > 1 else ""
-                            target_id = parts2[2].strip() if len(parts2) > 2 else ""
-                            if action == "accept" and target_id:
-                                console.print(f"  [{M}]{recaller.accept_nudge(target_id)}[/]\n")
-                            elif action == "dismiss" and target_id:
-                                console.print(f"  [{M}]{recaller.dismiss_nudge(target_id)}[/]\n")
-                            else:
-                                console.print(f"  [{M_DIM}]Usage: /memory nudge accept <id> | /memory nudge dismiss <id>[/]\n")
-                            continue
-                        if low == "consolidate":
-                            console.print(f"  [{M}]{recaller.consolidate()}[/]\n")
-                            continue
-                        if low == "context":
-                            from grid_context import format_context_breakdown, merge_compression_info
-                            breakdown = merge_compression_info(
-                                getattr(orchestrator, "last_context_breakdown", None),
-                                getattr(getattr(orchestrator, "backend", None), "last_compression", None),
-                            )
-                            console.print(f"  [{M}]{format_context_breakdown(breakdown)}[/]\n")
-                            continue
-                        if low.startswith("forget-item "):
-                            parts2 = sub.split(maxsplit=2)
-                            if len(parts2) < 3:
-                                console.print(f"  [{M_DIM}]Usage: /memory forget-item <atom|scenario|ref|profile> <id> [text][/]\n")
-                                continue
-                            layer, item_id = parts2[1].lower(), parts2[2].split()[0]
-                            extra = parts2[2].split(maxsplit=1)[1] if " " in parts2[2] else ""
-                            if layer == "profile" and not extra:
-                                for entry in recaller.profile_entries():
-                                    if entry.get("item_id") == item_id:
-                                        extra = entry.get("text") or ""
-                                        break
-                                if extra:
-                                    console.print(f"  [{M}]{recaller.forget(extra)}[/]\n")
-                                    continue
-                            removed = recaller.db.forget_memory_item(layer, item_id, text=extra)
-                            console.print(
-                                f"  [{M}]{'Forgotten: ' + str(removed) if removed else 'No such memory item.'}[/]\n"
-                            )
-                            continue
-                        if low.startswith("edit "):
-                            parts2 = sub.split(maxsplit=2)
-                            if len(parts2) >= 3 and parts2[1].isdigit() and recaller.db.update_memory_atom(int(parts2[1]), parts2[2]):
-                                console.print(f"  [{M}]Memory updated.[/]\n")
-                            else:
-                                console.print(f"  [{M_DIM}]Usage: /memory edit <atom_id> <new text>[/]\n")
-                            continue
-                        if low in ("profile", "user", "about"):
-                            console.print(f"  [{M}]{recaller.profile_text()}[/]\n")
-                            continue
-                        if low.startswith("add "):
-                            console.print(f"  [{M}]{recaller.remember(sub[4:].strip())}[/]\n")
-                            continue
-                        if low.startswith("forget "):
-                            console.print(f"  [{M}]{recaller.forget(sub[7:].strip())}[/]\n")
-                            continue
-                        if low in ("build-profile", "build profile", "backfill", "learn"):
-                            console.print(f"  [{M}]Building the user profile from previous chats...[/]")
-                            added = recaller.backfill_profile(
-                                progress=lambda msg: console.print(f"  [{M_DIM}]{msg}[/]")
-                            )
-                            console.print(
-                                f"  [{M}]Profile updated: {added} new fact(s).[/]\n"
-                            )
-                            console.print(f"  [{M}]{recaller.profile_text()}[/]\n")
-                            continue
-                        if low in ("clear-profile", "reset-profile"):
-                            console.print(f"  [{M}]{recaller.clear_profile()}[/]\n")
-                            continue
-                        if sub in ("clear", "reset"):
-                            recaller.db.clear_memory()
-                            console.print(f"  [{M}]Layered memory cleared (profile untouched).[/]\n")
-                            continue
-                        console.print(Panel.fit(f"[bold {M}]GRID Memory[/]", border_style=M))
-                        console.print(f"  [{M}]{Tools._memory_status()}[/]")
-                        if sub not in ("status",):
-                            console.print()
-                            console.print(Tools._memory_recall(sub))
-                        console.print(f"  [{M_DIM}]Tip: 'memory <query>' recalls; 'memory add <fact>' teaches it; 'memory profile' shows the user profile.[/]")
-                        console.print()
-                        continue
-
-                    if cmd in ("/ref",) or cmd.startswith("/ref "):
-                        if recaller is None:
-                            console.print(f"  [{M_DIM}]Memory layer not active.[/]\n")
-                            continue
-                        parts = cmd.split(maxsplit=1)
-                        rid = parts[1].strip() if len(parts) > 1 else ""
-                        if not rid:
-                            console.print(f"  [{M_DIM}]Usage: /ref <id> — read an offloaded tool output; /ref search <query>.[/]\n")
-                            continue
-                        if rid.lower().startswith("search "):
-                            console.print(f"  [{M}]{Tools._ref_search(rid[7:].strip())}[/]\n")
-                        else:
-                            console.print(f"  [{M}]{recaller.read_ref(rid)}[/]\n")
-                        continue
-
-                    if cmd == "/gcal" or cmd.startswith("/gcal "):
-                        parts = cmd.split(maxsplit=1)
-                        sub = parts[1].strip() if len(parts) > 1 else "help"
-                        from grid_google import google_calendar
-
-                        result = google_calendar(sub)
-                        console.print(f"  [{M}]{result}[/]\n")
-                        continue
-
-                    if cmd == "/gsheet" or cmd.startswith("/gsheet "):
-                        parts = cmd.split(maxsplit=1)
-                        sub = parts[1].strip() if len(parts) > 1 else "help"
-                        from grid_sheets import google_sheets
-
-                        result = google_sheets(sub)
-                        console.print(f"  [{M}]{result}[/]\n")
-                        continue
-
-                    if cmd == "/social" or cmd.startswith("/social "):
-                        parts = cmd.split(maxsplit=1)
-                        sub = parts[1].strip() if len(parts) > 1 else "help"
-                        from grid_agent_social import moltbook_social, social_report
-                        panel = None
-                        if sub:
-                            try:
-                                panel = social_report(sub)
-                            except Exception:
-                                panel = None
-                        if panel is not None:
-                            console.print(panel)
-                            console.print()
-                        else:
-                            result = moltbook_social(sub)
-                            console.print(f"  [{M}]{result}[/]\n")
-                        continue
-
-                    if cmd == "/ctf" or cmd.startswith("/ctf "):
-                        parts = cmd.split(maxsplit=1)
-                        sub = parts[1].strip() if len(parts) > 1 else "help"
-                        from grid_ctf import ctf_main as ctf_tool
-
-                        console.print(f"  [{M}]{ctf_tool(sub)}[/]\n")
-                        continue
-
-                    if cmd == "/game" or cmd.startswith("/game "):
-                        parts = cmd.split(maxsplit=1)
-                        sub = parts[1].strip() if len(parts) > 1 else "help"
-                        from grid_game import game_main as game_tool
-                        console.print(f"  [{M}]{game_tool(sub)}[/]\n")
-                        continue
-
-                    if cmd == "/video" or cmd.startswith("/video "):
-                        parts = cmd.split(maxsplit=1)
-                        sub = parts[1].strip() if len(parts) > 1 else "help"
-                        from grid_video import video_main
-
-                        console.print(Text("  " + video_main(sub), style=M))
-                        console.print()
-                        continue
-
-                    if cmd == "/last30days" or cmd.startswith("/last30days "):
-                        parts = cmd.split(maxsplit=1)
-                        sub = parts[1].strip() if len(parts) > 1 else "help"
-                        from grid_research30 import research30_main
-
-                        console.print(Text("  " + research30_main(sub), style=M))
-                        console.print()
-                        continue
-
-                    if cmd == "/cli_harness" or cmd.startswith("/cli_harness "):
-                        parts = cmd.split(maxsplit=1)
-                        sub = parts[1].strip() if len(parts) > 1 else "help"
-                        from grid_cli_harness import cli_harness_main
-
-                        console.print(Text("  " + cli_harness_main(sub), style=M))
-                        console.print()
-                        continue
-
-                    if cmd == "/ops" or cmd.startswith("/ops "):
-                        parts = cmd.split(maxsplit=1)
-                        sub = parts[1].strip() if len(parts) > 1 else "help"
-                        from grid_ops import ops_main
-
-                        console.print(Text("  " + ops_main(sub), style=M))
-                        console.print()
-                        continue
-
-                    if cmd == "/machines" or cmd.startswith("/machines "):
-                        parts = cmd.split(maxsplit=1)
-                        sub = parts[1].strip() if len(parts) > 1 else "list"
-                        from grid_machines import machines_main
-
-                        console.print(Text("  " + machines_main(sub), style=M))
-                        console.print()
-                        continue
-
-                    if cmd == "/catalog" or cmd.startswith("/catalog "):
-                        parts = cmd.split(maxsplit=1)
-                        sub = parts[1].strip() if len(parts) > 1 else "list"
-                        from grid_plugin_catalog import catalog_main
-
-                        console.print(Text("  " + catalog_main(sub), style=M))
-                        console.print()
-                        continue
-
-                    if cmd == "/meeting" or cmd.startswith("/meeting "):
-                        parts = cmd.split(maxsplit=1)
-                        sub = parts[1].strip() if len(parts) > 1 else "help"
-                        from grid_meetings import meetings_main
-
-                        console.print(
-                            Text(
-                                "  "
-                                + meetings_main(
-                                    sub,
-                                    config=load_config() or {},
-                                    life=getattr(Tools, "life", None),
-                                ),
-                                style=M,
-                            )
-                        )
-                        console.print()
-                        continue
-
-                    if cmd == "/jobs" or cmd.startswith("/jobs "):
-                        parts = cmd.split(maxsplit=1)
-                        sub = parts[1].strip() if len(parts) > 1 else ""
-                        mgr = Tools.skills
-                        if not mgr:
-                            console.print(f"  [red]Skill system not initialized.[/]\n")
-                            continue
-                        if sub == "help" or sub == "-h" or sub == "--help":
-                            console.print(f"\n  [bold {M}]── /jobs Help ──[/]")
-                            console.print(f"  [{M}]/jobs list[/]               Show all skills")
-                            console.print(f"  [{M}]/jobs new[/]                Create a skill interactively")
-                            console.print(f"  [{M}]/jobs show <name>[/]        Show skill details & code")
-                            console.print(f"  [{M}]/jobs edit <name>[/]        Edit a skill's code")
-                            console.print(f"  [{M}]/jobs toggle <name>[/]      Enable/disable a skill")
-                            console.print(f"  [{M}]/jobs delete <name>[/]      Delete a skill")
-                            console.print()
-                            console.print(f"  [bold {M}]Examples:[/]")
-                            console.print(f"  [{M_DIM}]Just tell GRID in plain English:[/]")
-                            console.print(f"    \"create a skill that greets someone by name\"")
-                            console.print(f"    \"make a tool that fetches stock prices\"")
-                            console.print(f"    \"build me a weather checker using wttr.in\"")
-                            console.print(f"    \"save this as a reusable skill\"")
-                            console.print(f"    \"list my skills\"")
-                            console.print(f"    \"remove the weather skill\"")
-                            console.print()
-                            console.print(f"  [bold {M}]Skill Code Template:[/]")
-                            console.print(f"  [{M_DIM}]def run(input: str) -> str:")
-                            console.print(f"      # your code here")
-                            console.print(f"      return result[/]")
-                            console.print()
-                            continue
-                        if not sub or sub == "list":
-                            skills = mgr.list_skills()
-                            console.print(f"\n  [bold {M}]── Skills ──[/]")
-                            if not skills:
-                                console.print(f"  [{M_DIM}]No skills defined yet.[/]")
-                            else:
-                                tbl = Table(box=box.SQUARE, border_style=M_DIM)
-                                tbl.add_column("Skill", style=f"bold {M_BRIGHT}", width=20)
-                                tbl.add_column("Description", style=M)
-                                tbl.add_column("Input", style=M_DIM, width=16)
-                                tbl.add_column("Status", width=10)
-                                for s in skills:
-                                    status = f"[{M}]enabled[/]" if s["enabled"] else "[red]disabled[/]"
-                                    tbl.add_row(s["name"], s["description"], s["input_desc"], status)
-                                console.print(tbl)
-                            console.print()
-                            continue
-                        if sub == "new":
-                            console.print(f"\n  [bold {M}]── Create New Skill ──[/]")
-                            name = Prompt.ask(f"  [{M}]Skill name (lowercase, no spaces)[/]").strip()
-                            if not name or not name.replace("_", "").isalnum():
-                                console.print(f"  [red]Invalid name. Use lowercase letters, numbers, underscores.[/]\n")
-                                continue
-                            desc = Prompt.ask(f"  [{M}]Description[/]").strip()
-                            input_desc = Prompt.ask(f"  [{M}]Input description[/]").strip()
-                            console.print(f"  [{M}]Enter Python code (type '---' on its own line when done):[/]")
-                            console.print(f"  [{M_DIM}]The code must have a [bold]def run(input: str) -> str:[/] function.[/]")
-                            lines = []
-                            while True:
-                                try:
-                                    line = input()
-                                    if line.strip() == "---":
-                                        break
-                                    lines.append(line)
-                                except (EOFError, KeyboardInterrupt):
-                                    break
-                            code = "\n".join(lines)
-                            if not code.strip():
-                                console.print(f"  [red]No code entered. Cancelled.[/]\n")
-                                continue
-                            result = mgr.create(name, desc, input_desc, code)
-                            console.print(f"  [{M}]{result}[/]\n")
-                            continue
-                        if sub.startswith("delete "):
-                            name = sub.split(maxsplit=1)[1].strip().lower().replace(" ", "_")
-                            ok = Prompt.ask(f"  [red]Delete skill '{name}'? (y/N)[/]", default="n")
-                            if ok.lower() == "y":
-                                result = mgr.delete(name)
-                                console.print(f"  [{M}]{result}[/]\n")
-                            else:
-                                console.print(f"  [{M_DIM}]Cancelled.[/]\n")
-                            continue
-                        if sub.startswith("toggle "):
-                            name = sub.split(maxsplit=1)[1].strip().lower().replace(" ", "_")
-                            result = mgr.toggle(name)
-                            console.print(f"  [{M}]{result}[/]\n")
-                            continue
-                        if sub in ("usage", "stats"):
-                            from grid_core.skill_usage import usage_report_text
-
-                            console.print(Text("  " + usage_report_text(), style=M))
-                            console.print()
-                            continue
-                        if sub in ("suggest", "suggestions"):
-                            from grid_core.skill_usage import suggestions_text
-
-                            console.print(Text("  " + suggestions_text(), style=M))
-                            console.print()
-                            continue
-                        if sub.startswith("show "):
-                            name = sub.split(maxsplit=1)[1].strip().lower().replace(" ", "_")
-                            info = mgr.skills.get(name)
-                            if not info:
-                                console.print(f"  [red]Skill '{name}' not found.[/]\n")
-                                continue
-                            code = mgr.get_code(name)
-                            console.print(f"\n  [bold {M}]── Skill: {name} ──[/]")
-                            console.print(f"  Description: {info.get('description', '')}")
-                            console.print(f"  Input:       {info.get('input_desc', '')}")
-                            console.print(f"  Status:      {'enabled' if info.get('enabled', True) else 'disabled'}")
-                            if info.get("schema"):
-                                console.print(f"  Schema:      {json.dumps(info['schema'], indent=2)}")
-                            if code:
-                                console.print(f"  [{M_DIM}]Code:[/]")
-                                for cline in code.split("\n"):
-                                    console.print(f"    [dim]{cline}[/]")
-                            console.print()
-                            continue
-                        if sub.startswith("edit "):
-                            name = sub.split(maxsplit=1)[1].strip().lower().replace(" ", "_")
-                            if name not in mgr.skills:
-                                console.print(f"  [red]Skill '{name}' not found.[/]\n")
-                                continue
-                            current = mgr.get_code(name) or ""
-                            console.print(f"\n  [bold {M}]── Edit Skill: {name} ──[/]")
-                            console.print(f"  [{M_DIM}]Current code:[/]")
-                            for cline in current.split("\n"):
-                                console.print(f"    [dim]{cline}[/]")
-                            console.print(f"  [{M}]Enter new code (type '---' on its own line when done, or empty line to keep):[/]")
-                            lines = []
-                            while True:
-                                try:
-                                    line = input()
-                                    if line.strip() == "---":
-                                        break
-                                    lines.append(line)
-                                except (EOFError, KeyboardInterrupt):
-                                    break
-                            new_code = "\n".join(lines).strip()
-                            if new_code:
-                                result = mgr.edit_code(name, new_code)
-                                console.print(f"  [{M}]{result}[/]\n")
-                            else:
-                                console.print(f"  [{M_DIM}]Unchanged.[/]\n")
-                            continue
-                        console.print(f"  [{M_DIM}]Usage: /jobs list | new | show <name> | edit <name> | toggle <name> | delete <name> | help[/]\n")
-                        continue
-
-                    if cmd in ("/help", "/?"):
-                        tbl = Table(box=box.SIMPLE, show_header=False, border_style=M_DIM)
-                        tbl.add_column("Command", style=f"bold {M}", width=18)
-                        tbl.add_column("Description", style=M)
-                        for c, d in SLASH_COMMANDS.items():
-                            tbl.add_row(c, d)
-                        console.print(Panel(tbl, title=f"[{M}]Commands[/]", border_style=M))
-                        console.print(f"  [{M_DIM}]Tip: type / and press Tab to complete commands.[/]\n")
-                        continue
-
-                    if cmd.startswith("/"):
-                        console.print(
-                            f"  [{M_DIM}]Unknown command '{cmd}'. "
-                            f"Type /help for the command list.[/]\n"
-                        )
-                        continue
-
-                    if orchestrator.plan_mode:
-                        with console.status(f"[bold {M}]GRID thinking...", spinner="dots"):
-                            response = orchestrator.process_plan(user_input)
-                        displayed = highlight_code(response)
-                        console.print(Panel(
-                            f"[{M_BRIGHT}]{user_input}[/]",
-                            title=f"[bold {M}]You[/]",
-                            border_style=M, padding=(0, 1),
-                        ))
-                        console.print(Panel(
-                            displayed,
-                            title=f"[bold {M}]GRID[/]",
-                            border_style=M_BRIGHT, padding=(0, 1),
-                        ))
+                    mapping = {
+                        "doctor": "audit",
+                        "audit": "audit",
+                        "storage": "storage",
+                        "retention": "storage",
+                        "briefing": "briefing",
+                        "prune": "prune",
+                        "diagnostics": "diagnostics",
+                    }
+                    ops_rest = arg
+                    if mapping[action] == "audit" and "--fix" in sub.split()[1:]:
+                        ops_rest = "--fix"
+                    elif mapping[action] in ("diagnostics", "briefing"):
+                        ops_rest = arg
                     else:
-                        step_logs = []
-                        with console.status(f"[bold {M}]GRID thinking...", spinner="dots"):
-                            response = orchestrator.process(user_input, stream=True, step_logs=step_logs)
-                        console.print(Panel(
-                            f"[{M_BRIGHT}]{user_input}[/]",
-                            title=f"[bold {M}]You[/]",
-                            border_style=M, padding=(0, 1),
-                        ))
-                        displayed = _strip_markdown(response)
-                        displayed = highlight_code(displayed)
-                        combo = ""
-                        if step_logs:
-                            combo += "\n".join(step_logs) + "\n\n"
-                        combo += displayed
-                        console.print(Panel(combo, title=f"[bold {M}]GRID[/]", border_style=M, padding=(0, 1)))
+                        ops_rest = ""
+                    console.print(
+                        Text(
+                            "  " + ops_main(f"{mapping[action]} {ops_rest}".strip()),
+                            style=C_SOFT,
+                        )
+                    )
                     console.print()
+                    continue
+                if action in ("safe", "trusted_local"):
+                    security = apply_preset(security, action)
+                    save_config({"security": security})
+                elif action in ("allow", "deny", "remove") and arg:
+                    network = dict(security.get("network") or {})
+                    allow = list(network.get("allow") or [])
+                    deny = list(network.get("deny") or [])
+                    if action == "allow" and arg not in allow:
+                        allow.append(arg)
+                    elif action == "deny" and arg not in deny:
+                        deny.append(arg)
+                    elif action == "remove":
+                        allow = [item for item in allow if item != arg]
+                        deny = [item for item in deny if item != arg]
+                    network["allow"] = allow
+                    network["deny"] = deny
+                    security["network"] = network
+                    save_config({"security": security})
+                status = security_status({"security": security})
+                console.print(
+                    f"  [{M}]Network:[/] {status['network'].get('mode')}  "
+                    f"[{M}]Sandbox:[/] {status['sandbox'].get('mode')} "
+                    f"(effective {status.get('effective_sandbox')})  "
+                    f"[{M}]Trusted local:[/] {'ON' if status.get('trusted_local') else 'OFF'}\n"
+                )
+                continue
+
+            if cmd in ("/subagents", "/subagents show") or cmd.startswith("/subagents "):
+                from grid_core.subagents import subagents_command
+
+                raw_sub = raw_input[len("/subagents"):].strip()
+                try:
+                    output_text = subagents_command(
+                        raw_sub,
+                        tools=Tools,
+                        config=load_config(),
+                        backend=orchestrator.backend,
+                    )
+                except Exception as exc:
+                    output_text = f"Subagents failed: {exc}"
+                console.print(Panel(
+                    output_text,
+                    title=f"[bold {M}]GRID Subagents[/]",
+                    border_style=C_BORDER,
+                    padding=(0, 1),
+                ))
+                console.print()
+                _persist_slash_output(raw_input, output_text)
+                continue
+
+            if cmd in ("/voice", "/voice show") or cmd.startswith("/voice "):
+                from grid_core.voice import voice_command
+
+                raw_voice = raw_input[len("/voice"):].strip()
+                try:
+                    output_text = voice_command(
+                        raw_voice,
+                        config=load_config(),
+                        workspace=str(Tools.workspace),
+                        save=save_config,
+                    )
+                except Exception as exc:
+                    output_text = f"Voice failed: {exc}"
+                console.print(Panel(
+                    output_text,
+                    title=f"[bold {M}]GRID Voice[/]",
+                    border_style=C_BORDER,
+                    padding=(0, 1),
+                ))
+                console.print()
+                _persist_slash_output(raw_input, output_text)
+                continue
+
+            if cmd in ("/browser", "/browser show") or cmd.startswith("/browser "):
+                from grid_core.browser import browser_command
+
+                raw_browser = raw_input[len("/browser"):].strip()
+                try:
+                    output_text = browser_command(
+                        raw_browser,
+                        config=load_config(),
+                        workspace=str(Tools.workspace),
+                    )
+                except Exception as exc:
+                    output_text = f"Browser failed: {exc}"
+                console.print(Panel(
+                    output_text,
+                    title=f"[bold {M}]GRID Browser[/]",
+                    border_style=C_BORDER,
+                    padding=(0, 1),
+                ))
+                console.print()
+                _persist_slash_output(raw_input, output_text)
+                continue
+
+            if cmd in ("/memory", "/memory show") or cmd.startswith("/memory "):
+                parts = cmd.split(maxsplit=1)
+                sub = parts[1].strip() if len(parts) > 1 else "status"
+                if recaller is None:
+                    console.print(f"  [{M_DIM}]Memory layer not active (needs duckdb). pip install duckdb[/]\n")
+                    continue
+                low = sub.lower()
+                if low == "list":
+                    console.print(f"  {recaller.memory_list_text()}\n", markup=False)
+                    continue
+                if low.startswith("search "):
+                    from grid_core.memory_search import hybrid_recall
+                    console.print(
+                        f"  [{M}]{hybrid_recall(recaller.db, sub[7:].strip(), load_config(), limit=5) or 'No matching memory.'}[/]\n"
+                    )
+                    continue
+                if low in ("sessions", "history", "transcripts"):
+                    console.print(f"  {recaller.transcript_sessions_text()}\n", markup=False)
+                    continue
+                if low.startswith("history ") or low.startswith("sessions "):
+                    query = sub.split(maxsplit=1)[1].strip()
+                    console.print(f"  {recaller.transcript_history_text(query, limit=5)}\n", markup=False)
+                    continue
+                if low == "summarize-session" or low.startswith("summarize-session "):
+                    sid = sub.split(maxsplit=1)[1].strip() if " " in sub else ""
+                    console.print(f"  {recaller.summarize_session(sid)}\n", markup=False)
+                    continue
+                if low in ("usermodel", "user-model"):
+                    console.print(f"  {recaller.user_model_text()}\n", markup=False)
+                    continue
+                if low == "nudges":
+                    console.print(f"  {recaller.memory_nudges_text()}\n", markup=False)
+                    continue
+                if low.startswith("nudge "):
+                    parts2 = sub.split(maxsplit=2)
+                    action = parts2[1].lower() if len(parts2) > 1 else ""
+                    target_id = parts2[2].strip() if len(parts2) > 2 else ""
+                    if action == "accept" and target_id:
+                        console.print(f"  {recaller.accept_nudge(target_id)}\n", markup=False)
+                    elif action == "dismiss" and target_id:
+                        console.print(f"  {recaller.dismiss_nudge(target_id)}\n", markup=False)
+                    else:
+                        console.print(f"  [{M_DIM}]Usage: /memory nudge accept <id> | /memory nudge dismiss <id>[/]\n")
+                    continue
+                if low == "consolidate":
+                    console.print(f"  {recaller.consolidate()}\n", markup=False)
+                    continue
+                if low == "context":
+                    from grid_context import format_context_breakdown, merge_compression_info
+                    breakdown = merge_compression_info(
+                        getattr(orchestrator, "last_context_breakdown", None),
+                        getattr(getattr(orchestrator, "backend", None), "last_compression", None),
+                    )
+                    console.print(f"  {format_context_breakdown(breakdown)}\n", markup=False)
+                    continue
+                if low.startswith("forget-item "):
+                    parts2 = sub.split(maxsplit=2)
+                    if len(parts2) < 3:
+                        console.print(f"  [{M_DIM}]Usage: /memory forget-item <atom|scenario|ref|profile> <id> [text][/]\n")
+                        continue
+                    layer, item_id = parts2[1].lower(), parts2[2].split()[0]
+                    extra = parts2[2].split(maxsplit=1)[1] if " " in parts2[2] else ""
+                    if layer == "profile" and not extra:
+                        for entry in recaller.profile_entries():
+                            if entry.get("item_id") == item_id:
+                                extra = entry.get("text") or ""
+                                break
+                        if extra:
+                            console.print(f"  {recaller.forget(extra)}\n", markup=False)
+                            continue
+                    removed = recaller.db.forget_memory_item(layer, item_id, text=extra)
+                    console.print(
+                        f"  [{M}]{'Forgotten: ' + str(removed) if removed else 'No such memory item.'}[/]\n"
+                    )
+                    continue
+                if low.startswith("edit "):
+                    parts2 = sub.split(maxsplit=2)
+                    if len(parts2) >= 3 and parts2[1].isdigit() and recaller.db.update_memory_atom(int(parts2[1]), parts2[2]):
+                        console.print(f"  [{M}]Memory updated.[/]\n")
+                    else:
+                        console.print(f"  [{M_DIM}]Usage: /memory edit <atom_id> <new text>[/]\n")
+                    continue
+                if low in ("profile", "user", "about"):
+                    console.print(f"  {recaller.profile_text()}\n", markup=False)
+                    continue
+                if low.startswith("add "):
+                    console.print(f"  {recaller.remember(sub[4:].strip())}\n", markup=False)
+                    continue
+                if low.startswith("forget "):
+                    console.print(f"  {recaller.forget(sub[7:].strip())}\n", markup=False)
+                    continue
+                if low in ("build-profile", "build profile", "backfill", "learn"):
+                    console.print(f"  [{M}]Building the user profile from previous chats...[/]")
+                    added = recaller.backfill_profile(
+                        progress=lambda msg: console.print(f"  [{M_DIM}]{msg}[/]")
+                    )
+                    console.print(
+                        f"  [{M}]Profile updated: {added} new fact(s).[/]\n"
+                    )
+                    console.print(f"  {recaller.profile_text()}\n", markup=False)
+                    continue
+                if low in ("clear-profile", "reset-profile"):
+                    console.print(f"  {recaller.clear_profile()}\n", markup=False)
+                    continue
+                if sub in ("clear", "reset"):
+                    recaller.db.clear_memory()
+                    console.print(f"  [{M}]Layered memory cleared (profile untouched).[/]\n")
+                    continue
+                console.print(Panel.fit(f"[bold {M}]GRID Memory[/]", border_style=C_BORDER))
+                console.print(f"  {Tools._memory_status()}", markup=False)
+                if sub not in ("status",):
+                    console.print()
+                    console.print(Tools._memory_recall(sub))
+                console.print(f"  [{M_DIM}]Tip: 'memory <query>' recalls; 'memory add <fact>' teaches it; 'memory profile' shows the user profile.[/]")
+                console.print()
+                continue
+
+            if cmd in ("/ref",) or cmd.startswith("/ref "):
+                if recaller is None:
+                    console.print(f"  [{M_DIM}]Memory layer not active.[/]\n")
+                    continue
+                parts = cmd.split(maxsplit=1)
+                rid = parts[1].strip() if len(parts) > 1 else ""
+                if not rid:
+                    console.print(f"  [{M_DIM}]Usage: /ref <id> — read an offloaded tool output; /ref search <query>.[/]\n")
+                    continue
+                if rid.lower().startswith("search "):
+                    console.print(f"  {Tools._ref_search(rid[7:].strip())}\n", markup=False)
+                else:
+                    console.print(f"  {recaller.read_ref(rid)}\n", markup=False)
+                continue
+
+            if cmd == "/gcal" or cmd.startswith("/gcal "):
+                parts = cmd.split(maxsplit=1)
+                sub = parts[1].strip() if len(parts) > 1 else "help"
+                from grid_google import google_calendar
+
+                result = google_calendar(sub)
+                console.print(f"  {result}\n", markup=False)
+                continue
+
+            if cmd == "/gsheet" or cmd.startswith("/gsheet "):
+                parts = cmd.split(maxsplit=1)
+                sub = parts[1].strip() if len(parts) > 1 else "help"
+                from grid_sheets import google_sheets
+
+                result = google_sheets(sub)
+                console.print(f"  {result}\n", markup=False)
+                continue
+
+            if cmd == "/social" or cmd.startswith("/social "):
+                parts = cmd.split(maxsplit=1)
+                sub = parts[1].strip() if len(parts) > 1 else "help"
+                from grid_agent_social import moltbook_social, social_report
+                panel = None
+                if sub:
                     try:
-                        from grid_core.voice import voice_auto_speak
+                        panel = social_report(sub)
+                    except Exception:
+                        panel = None
+                if panel is not None:
+                    console.print(panel)
+                    console.print()
+                else:
+                    result = moltbook_social(sub)
+                    console.print(f"  {result}\n", markup=False)
+                continue
 
-                        voice_auto_speak(response, load_config())
-                    except Exception as exc:
-                        note_swallowed(exc)
-                    if recaller is not None:
-                        try:
-                            recaller.ensure_transcript()
-                        except Exception as exc:
-                            note_swallowed(exc)
-                    memory.add_turn(user_input, response)
-                    if recaller is not None:
-                        try:
-                            after_turn = getattr(recaller, "after_turn", None)
-                            if callable(after_turn):
-                                after_turn(user_input, response)
-                            else:
-                                recaller.tick()
-                        except Exception as exc:
-                            note_swallowed(exc)
-                    if Tools.pb and Tools.pb.token:
-                        Tools.pb.sync_conversation("user", user_input[:500], "grid")
-                        Tools.pb.sync_conversation("assistant", response[:500], "grid")
+            if cmd == "/ctf" or cmd.startswith("/ctf "):
+                parts = cmd.split(maxsplit=1)
+                sub = parts[1].strip() if len(parts) > 1 else "help"
+                from grid_ctf import ctf_main as ctf_tool
 
-                except KeyboardInterrupt:
-                    console.print(f"\n  [{M}]Interrupted. Returning to menu.[/]")
-                    break
+                console.print(f"  {ctf_tool(sub)}\n", markup=False)
+                continue
+
+            if cmd == "/game" or cmd.startswith("/game "):
+                parts = cmd.split(maxsplit=1)
+                sub = parts[1].strip() if len(parts) > 1 else "help"
+                from grid_game import game_main as game_tool
+                console.print(f"  {game_tool(sub)}\n", markup=False)
+                continue
+
+            if cmd == "/video" or cmd.startswith("/video "):
+                parts = cmd.split(maxsplit=1)
+                sub = parts[1].strip() if len(parts) > 1 else "help"
+                from grid_video import video_main
+
+                console.print(Text("  " + video_main(sub), style=C_SOFT))
+                console.print()
+                continue
+
+            if cmd == "/last30days" or cmd.startswith("/last30days "):
+                parts = cmd.split(maxsplit=1)
+                sub = parts[1].strip() if len(parts) > 1 else "help"
+                from grid_research30 import research30_main
+
+                console.print(Text("  " + research30_main(sub), style=C_SOFT))
+                console.print()
+                continue
+
+            if cmd == "/cli_harness" or cmd.startswith("/cli_harness "):
+                parts = cmd.split(maxsplit=1)
+                sub = parts[1].strip() if len(parts) > 1 else "help"
+                from grid_cli_harness import cli_harness_main
+
+                console.print(Text("  " + cli_harness_main(sub), style=C_SOFT))
+                console.print()
+                continue
+
+            if cmd == "/ops" or cmd.startswith("/ops "):
+                parts = cmd.split(maxsplit=1)
+                sub = parts[1].strip() if len(parts) > 1 else "help"
+                from grid_ops import ops_main
+
+                console.print(Text("  " + ops_main(sub), style=C_SOFT))
+                console.print()
+                continue
+
+            if cmd == "/machines" or cmd.startswith("/machines "):
+                parts = cmd.split(maxsplit=1)
+                sub = parts[1].strip() if len(parts) > 1 else "list"
+                from grid_machines import machines_main
+
+                console.print(Text("  " + machines_main(sub), style=C_SOFT))
+                console.print()
+                continue
+
+            if cmd == "/catalog" or cmd.startswith("/catalog "):
+                parts = cmd.split(maxsplit=1)
+                sub = parts[1].strip() if len(parts) > 1 else "list"
+                from grid_plugin_catalog import catalog_main
+
+                console.print(Text("  " + catalog_main(sub), style=C_SOFT))
+                console.print()
+                continue
+
+            if cmd == "/meeting" or cmd.startswith("/meeting "):
+                parts = cmd.split(maxsplit=1)
+                sub = parts[1].strip() if len(parts) > 1 else "help"
+                from grid_meetings import meetings_main
+
+                console.print(
+                    Text(
+                        "  "
+                        + meetings_main(
+                            sub,
+                            config=load_config() or {},
+                            life=getattr(Tools, "life", None),
+                        ),
+                        style=C_SOFT,
+                    )
+                )
+                console.print()
+                continue
+
+            if cmd == "/jobs" or cmd.startswith("/jobs "):
+                parts = cmd.split(maxsplit=1)
+                sub = parts[1].strip() if len(parts) > 1 else ""
+                mgr = Tools.skills
+                if not mgr:
+                    console.print(f"  [#ff453a]Skill system not initialized.[/]\n")
+                    continue
+                if sub == "help" or sub == "-h" or sub == "--help":
+                    console.print(f"\n  [bold {M}]── /jobs Help ──[/]")
+                    console.print(f"  [{M}]/jobs list[/]               Show all skills")
+                    console.print(f"  [{M}]/jobs new[/]                Create a skill interactively")
+                    console.print(f"  [{M}]/jobs show <name>[/]        Show skill details & code")
+                    console.print(f"  [{M}]/jobs edit <name>[/]        Edit a skill's code")
+                    console.print(f"  [{M}]/jobs toggle <name>[/]      Enable/disable a skill")
+                    console.print(f"  [{M}]/jobs delete <name>[/]      Delete a skill")
+                    console.print()
+                    console.print(f"  [bold {M}]Examples:[/]")
+                    console.print(f"  [{M_DIM}]Just tell GRID in plain English:[/]")
+                    console.print(f"    \"create a skill that greets someone by name\"")
+                    console.print(f"    \"make a tool that fetches stock prices\"")
+                    console.print(f"    \"build me a weather checker using wttr.in\"")
+                    console.print(f"    \"save this as a reusable skill\"")
+                    console.print(f"    \"list my skills\"")
+                    console.print(f"    \"remove the weather skill\"")
+                    console.print()
+                    console.print(f"  [bold {M}]Skill Code Template:[/]")
+                    console.print(f"  [{M_DIM}]def run(input: str) -> str:")
+                    console.print(f"      # your code here")
+                    console.print(f"      return result[/]")
+                    console.print()
+                    continue
+                if not sub or sub == "list":
+                    skills = mgr.list_skills()
+                    console.print(f"\n  [bold {M}]── Skills ──[/]")
+                    if not skills:
+                        console.print(f"  [{M_DIM}]No skills defined yet.[/]")
+                    else:
+                        tbl = Table(box=box.SQUARE, border_style=M_DIM)
+                        tbl.add_column("Skill", style=f"bold {M_BRIGHT}", width=20)
+                        tbl.add_column("Description", style=C_SOFT)
+                        tbl.add_column("Input", style=M_DIM, width=16)
+                        tbl.add_column("Status", width=10)
+                        for s in skills:
+                            status = f"[{M}]enabled[/]" if s["enabled"] else "[#ff453a]disabled[/]"
+                            tbl.add_row(s["name"], s["description"], s["input_desc"], status)
+                        console.print(tbl)
+                    console.print()
+                    continue
+                if sub == "new":
+                    console.print(f"\n  [bold {M}]── Create New Skill ──[/]")
+                    name = Prompt.ask(f"  [{M}]Skill name (lowercase, no spaces)[/]").strip()
+                    if not name or not name.replace("_", "").isalnum():
+                        console.print(f"  [#ff453a]Invalid name. Use lowercase letters, numbers, underscores.[/]\n")
+                        continue
+                    desc = Prompt.ask(f"  [{M}]Description[/]").strip()
+                    input_desc = Prompt.ask(f"  [{M}]Input description[/]").strip()
+                    console.print(f"  [{M}]Enter Python code (type '---' on its own line when done):[/]")
+                    console.print(f"  [{M_DIM}]The code must have a [bold]def run(input: str) -> str:[/] function.[/]")
+                    lines = []
+                    while True:
+                        try:
+                            line = input()
+                            if line.strip() == "---":
+                                break
+                            lines.append(line)
+                        except (EOFError, KeyboardInterrupt):
+                            break
+                    code = "\n".join(lines)
+                    if not code.strip():
+                        console.print(f"  [#ff453a]No code entered. Cancelled.[/]\n")
+                        continue
+                    result = mgr.create(name, desc, input_desc, code)
+                    console.print(f"  {result}\n", markup=False)
+                    continue
+                if sub.startswith("delete "):
+                    name = sub.split(maxsplit=1)[1].strip().lower().replace(" ", "_")
+                    ok = Prompt.ask(f"  [#ff453a]Delete skill '{name}'? (y/N)[/]", default="n")
+                    if ok.lower() == "y":
+                        result = mgr.delete(name)
+                        console.print(f"  {result}\n", markup=False)
+                    else:
+                        console.print(f"  [{M_DIM}]Cancelled.[/]\n")
+                    continue
+                if sub.startswith("toggle "):
+                    name = sub.split(maxsplit=1)[1].strip().lower().replace(" ", "_")
+                    result = mgr.toggle(name)
+                    console.print(f"  {result}\n", markup=False)
+                    continue
+                if sub in ("usage", "stats"):
+                    from grid_core.skill_usage import usage_report_text
+
+                    console.print(Text("  " + usage_report_text(), style=C_SOFT))
+                    console.print()
+                    continue
+                if sub in ("suggest", "suggestions"):
+                    from grid_core.skill_usage import suggestions_text
+
+                    console.print(Text("  " + suggestions_text(), style=C_SOFT))
+                    console.print()
+                    continue
+                if sub.startswith("show "):
+                    name = sub.split(maxsplit=1)[1].strip().lower().replace(" ", "_")
+                    info = mgr.skills.get(name)
+                    if not info:
+                        console.print(f"  [#ff453a]Skill '{name}' not found.[/]\n")
+                        continue
+                    code = mgr.get_code(name)
+                    console.print(f"\n  [bold {M}]── Skill: {name} ──[/]")
+                    console.print(f"  Description: {info.get('description', '')}")
+                    console.print(f"  Input:       {info.get('input_desc', '')}")
+                    console.print(f"  Status:      {'enabled' if info.get('enabled', True) else 'disabled'}")
+                    if info.get("schema"):
+                        console.print(f"  Schema:      {json.dumps(info['schema'], indent=2)}")
+                    if code:
+                        console.print(f"  [{M_DIM}]Code:[/]")
+                        for cline in code.split("\n"):
+                            console.print(f"    [dim]{cline}[/]")
+                    console.print()
+                    continue
+                if sub.startswith("edit "):
+                    name = sub.split(maxsplit=1)[1].strip().lower().replace(" ", "_")
+                    if name not in mgr.skills:
+                        console.print(f"  [#ff453a]Skill '{name}' not found.[/]\n")
+                        continue
+                    current = mgr.get_code(name) or ""
+                    console.print(f"\n  [bold {M}]── Edit Skill: {name} ──[/]")
+                    console.print(f"  [{M_DIM}]Current code:[/]")
+                    for cline in current.split("\n"):
+                        console.print(f"    [dim]{cline}[/]")
+                    console.print(f"  [{M}]Enter new code (type '---' on its own line when done, or empty line to keep):[/]")
+                    lines = []
+                    while True:
+                        try:
+                            line = input()
+                            if line.strip() == "---":
+                                break
+                            lines.append(line)
+                        except (EOFError, KeyboardInterrupt):
+                            break
+                    new_code = "\n".join(lines).strip()
+                    if new_code:
+                        result = mgr.edit_code(name, new_code)
+                        console.print(f"  {result}\n", markup=False)
+                    else:
+                        console.print(f"  [{M_DIM}]Unchanged.[/]\n")
+                    continue
+                console.print(f"  [{M_DIM}]Usage: /jobs list | new | show <name> | edit <name> | toggle <name> | delete <name> | help[/]\n")
+                continue
+
+            if cmd in ("/help", "/?"):
+                tbl = Table(box=box.SIMPLE, show_header=False, border_style=M_DIM)
+                tbl.add_column("Command", style=f"bold {M}", width=18)
+                tbl.add_column("Description", style=C_SOFT)
+                for c, d in SLASH_COMMANDS.items():
+                    if c in ("/back", "/menu"):
+                        continue
+                    tbl.add_row(c, d)
+                tbl.add_row("/history", "Show saved conversation history")
+                console.print(Panel(tbl, title=f"[{M}]Commands[/]", border_style=C_BORDER))
+                console.print(f"  [{M_DIM}]Tip: type / and press Tab to complete commands.[/]\n")
+                continue
+
+            if cmd.startswith("/"):
+                console.print(
+                    f"  [{M_DIM}]Unknown command '{cmd}'. "
+                    f"Type /help for the command list.[/]\n"
+                )
+                continue
+
+            if orchestrator.plan_mode:
+                with console.status(f"[{C_MUTED}]Thinking...[/]", spinner="dots"):
+                    response = orchestrator.process_plan(user_input)
+                _print_turn(user_input, response)
+            else:
+                step_logs = []
+                with console.status(f"[{C_MUTED}]Thinking...[/]", spinner="dots"):
+                    response = orchestrator.process(user_input, stream=True, step_logs=step_logs)
+                _print_turn(user_input, response, step_logs)
+            console.print()
+            try:
+                from grid_core.voice import voice_auto_speak
+
+                voice_auto_speak(response, load_config())
+            except Exception as exc:
+                note_swallowed(exc)
+            if recaller is not None:
+                try:
+                    recaller.ensure_transcript()
+                except Exception as exc:
+                    note_swallowed(exc)
+            memory.add_turn(user_input, response)
+            if recaller is not None:
+                try:
+                    after_turn = getattr(recaller, "after_turn", None)
+                    if callable(after_turn):
+                        after_turn(user_input, response)
+                    else:
+                        recaller.tick()
+                except Exception as exc:
+                    note_swallowed(exc)
+            if Tools.pb and Tools.pb.token:
+                Tools.pb.sync_conversation("user", user_input[:500], "grid")
+                Tools.pb.sync_conversation("assistant", response[:500], "grid")
+
+        except KeyboardInterrupt:
+            console.print(f"\n  [{C_MUTED}]Interrupted. Use /exit to quit.[/]")
+            continue
 
 
 if __name__ == "__main__":
