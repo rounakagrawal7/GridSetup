@@ -10,6 +10,8 @@ deferred discovery catalog as ``mcp__<server>__<tool>``.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import base64
 import hashlib
 import json
@@ -197,8 +199,8 @@ class MCPClient:
                 self._stderr.append(line.rstrip())
                 if len(self._stderr) > 20:
                     self._stderr.pop(0)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_mcp.MCPClient._read_stderr")
 
     def _send(self, payload: Dict[str, Any]) -> None:
         if self.proc is None or self.proc.stdin is None or not self.is_alive():
@@ -320,14 +322,14 @@ class MCPClient:
         except Exception:
             try:
                 proc.kill()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_mcp.MCPClient.close")
         for stream in (proc.stdin, proc.stdout, proc.stderr):
             try:
                 if stream is not None:
                     stream.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_mcp.MCPClient.close")
         self.proc = None
         self._started = False
         with self._condition:
@@ -942,8 +944,8 @@ class MCPHttpClient:
                 {"jsonrpc": "2.0", "method": "notifications/initialized"},
                 expect_response=False,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_mcp.MCPHttpClient.start")
         return self
 
     def list_tools(self) -> List[MCPTool]:

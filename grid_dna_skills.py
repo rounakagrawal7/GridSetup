@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import ast
 import hashlib
 import json
@@ -114,13 +116,13 @@ def remove_applied(
     if tools is not None and getattr(tools, "skills", None):
         try:
             tools.skills.delete(name)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_dna_skills.remove_applied")
     if tools is not None and getattr(tools, "skilldocs", None) is not None:
         try:
             tools.skilldocs.discover()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_dna_skills.remove_applied")
 
 
 
@@ -418,14 +420,14 @@ def apply_package(
             from grid_core.skill_usage import record_skill_usage
 
             record_skill_usage(name, "dna_applied")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_dna_skills.apply_package")
     except Exception:
         if created_tool and tools is not None and getattr(tools, "skills", None):
             try:
                 tools.skills.delete(name)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_dna_skills.apply_package")
         if dest.exists():
             shutil.rmtree(dest, ignore_errors=True)
         raise

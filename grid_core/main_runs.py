@@ -9,6 +9,8 @@ with the run so a restarted host can resume waiting or interrupted work.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import copy
 import json
 import os
@@ -343,8 +345,8 @@ class MainRunManager:
         for subscriber in list(self._subscribers.get(run_id, [])):
             try:
                 subscriber.put_nowait(copy.deepcopy(event))
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "main_runs.MainRunManager._broadcast_locked")
 
     def emit(self, run_id: str, event: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         with self._lock:
@@ -456,8 +458,8 @@ class MainRunManager:
                         run_id,
                         {"type": "STEP_FINISHED", "stepName": "agent"},
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc, "main_runs.MainRunManager._worker")
                 self.finish_run(
                     run_id,
                     status="error",
@@ -477,8 +479,8 @@ class MainRunManager:
                 for q in list(self._subscribers.get(run_id, [])):
                     try:
                         q.put_nowait({"type": "_WAKE", "internal": True})
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        note_swallowed(exc, "main_runs.MainRunManager._worker")
 
     def set_status(self, run_id: str, status: str, **fields: Any) -> Optional[Dict[str, Any]]:
         def mutate(run: Dict[str, Any]) -> None:
@@ -1089,8 +1091,8 @@ class MainRunManager:
             for run_id in active_ids:
                 try:
                     self.cancel_run(run_id)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc, "main_runs.MainRunManager.shutdown")
         with self._lock:
             self._subscribers.clear()
             self._waiters.clear()

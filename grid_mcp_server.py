@@ -11,6 +11,8 @@ Read-only GRID-specific helpers (``memory_search``, ``storage_briefing``,
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import json
 import sys
 from pathlib import Path
@@ -213,8 +215,8 @@ def _memory_search_text(query: str, limit: int = 5, base_dir: Path | None = None
                 params,
             ).fetchall():
                 rows.append(f"[atom] {str(fact)[:500]}")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_mcp_server._memory_search_text")
         if len(rows) < limit:
             clauses = " OR ".join(
                 "(lower(title) LIKE ? OR lower(body) LIKE ?)" for _ in tokens
@@ -231,8 +233,8 @@ def _memory_search_text(query: str, limit: int = 5, base_dir: Path | None = None
                 ).fetchall():
                     snippet = " ".join(str(body or "").split())[:500]
                     rows.append(f"[scenario] {str(title or '')}: {snippet}")
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_mcp_server._memory_search_text")
         if len(rows) < limit:
             clauses = " OR ".join(
                 "(lower(preview) LIKE ? OR lower(target) LIKE ?)" for _ in tokens
@@ -251,15 +253,15 @@ def _memory_search_text(query: str, limit: int = 5, base_dir: Path | None = None
                         f"[ref {ref_id}] {source or ''} {target or ''}: "
                         f"{' '.join(str(preview or '').split())[:400]}"
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_mcp_server._memory_search_text")
     except Exception as exc:
         return f"Memory search failed: {exc}"
     finally:
         try:
             conn.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_mcp_server._memory_search_text")
     if not rows:
         return f"No local memory matches for '{query}'."
     return f"Local memory matches for '{query}':\n" + "\n".join(
@@ -315,8 +317,8 @@ def _life_status_text(base_dir: Path | None = None) -> str:
     finally:
         try:
             conn.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_mcp_server._life_status_text")
 
 
 def _skills_list_text() -> str:

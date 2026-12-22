@@ -8,6 +8,8 @@ or automatic memory capture; the parent receives only their final summary.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import contextvars
 import json
 import re
@@ -571,8 +573,8 @@ def _default_executor(
                 getattr(_LiveTools, "safe_execute", None)
             ):
                 return _LiveTools.safe_execute(name, value)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "subagents._default_executor.execute")
         fn = info.get("fn")
         if not callable(fn):
             return f"Error: tool '{name}' has no callable handler"
@@ -708,8 +710,8 @@ def run_subagent(
                             "turns": turns,
                         }
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc, "subagents.run_subagent.emit")
 
             messages = []
             if initial_messages:
@@ -951,8 +953,8 @@ def handle_subagent_request(
                 result.duration_ms,
                 depth=result.depth,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "subagents.handle_subagent_request")
     return result.render()
 
 
@@ -1022,8 +1024,8 @@ def subagents_status_text(db: Any = None, config: Optional[Dict[str, Any]] = Non
                 f"completed={counts.get('completed', 0)} "
                 f"failed={counts.get('failed', 0)}"
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "subagents.subagents_status_text")
     return "\n".join(lines)
 
 
@@ -1060,8 +1062,8 @@ def subagents_command(
             jobs = list_jobs(job_dir, limit=10, workspace=workspace)
             if jobs:
                 text += "\n" + format_jobs_text(jobs)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "subagents.subagents_command")
         return text
     if sub in ("roles", "role", "list"):
         return roles_text(subagent_policy(config))
@@ -1085,8 +1087,8 @@ def subagents_command(
         if backend is not None:
             try:
                 tools.backend = backend
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "subagents.subagents_command")
         return str(tools.safe_execute("subagent", arg))
     if sub in ("start", "bg", "background-start"):
         if not arg:
@@ -1096,8 +1098,8 @@ def subagents_command(
         if backend is not None:
             try:
                 tools.backend = backend
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "subagents.subagents_command")
         from grid_core.subagent_jobs import start_background_subagent
 
         result = start_background_subagent(
@@ -1149,8 +1151,8 @@ def subagents_command(
         if backend is not None:
             try:
                 tools.backend = backend
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "subagents.subagents_command")
         from grid_core.subagent_jobs import resume_job, resume_pending_jobs
 
         common = dict(

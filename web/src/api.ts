@@ -2,6 +2,9 @@ import type {
   AgentRunSummary,
   ApiKeyInfo,
   CanvasDocument,
+  DesignDecision,
+  DesignSession,
+  DesignSummary,
   DnaDiffFile,
   DnaGeneration,
   DnaMessage,
@@ -18,6 +21,14 @@ import type {
   ProviderInfo,
   ProviderModelsResult,
   GatewayStatus,
+  FleetDoctor,
+  FleetSession,
+  FleetSummary,
+  MeetingRecord,
+  MeetingSummary,
+  PilotAuditEvent,
+  PilotSession,
+  PilotSessionSummary,
   ReaReportSummary,
   ScheduleListResult,
   SchedulerStatus,
@@ -936,4 +947,204 @@ export function scheduleAction(
     method: "POST",
     body: JSON.stringify({ wait }),
   });
+}
+
+// -- Meeting Notes ---------------------------------------------------------
+
+export function getMeetings(
+  query = "",
+  limit = 50,
+): Promise<{ ok: boolean; meetings: MeetingSummary[]; local_only: boolean; query?: string }> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (query.trim()) params.set("q", query.trim());
+  return request(`/meetings?${params.toString()}`);
+}
+
+export function createMeeting(payload: {
+  title: string;
+  transcript: string;
+  attendees?: string[];
+  tags?: string[];
+  started_at?: string;
+}): Promise<{ ok: boolean; meeting: MeetingRecord }> {
+  return request("/meetings", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getMeeting(
+  id: string,
+): Promise<{ ok: boolean; meeting: MeetingRecord; markdown: string }> {
+  return request(`/meetings/${encodeURIComponent(id)}`);
+}
+
+export function applyMeetingToLife(
+  id: string,
+  createGoal = false,
+): Promise<{
+  ok: boolean;
+  meeting_id: string;
+  commitments_created: string[];
+  commitments_skipped: number;
+  goal_created: string;
+  commitment_ids: string[];
+  goal_id: string;
+}> {
+  return request(`/meetings/${encodeURIComponent(id)}/life`, {
+    method: "POST",
+    body: JSON.stringify({ goal: createGoal }),
+  });
+}
+
+export function exportMeetingCalendar(id: string): Promise<{
+  ok: boolean;
+  path: string;
+  events: number;
+  bytes: number;
+  ics: string;
+}> {
+  return request(`/meetings/${encodeURIComponent(id)}/calendar`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+// -- Pilot Mode ------------------------------------------------------------
+
+export function getPilotSessions(): Promise<{
+  ok: boolean;
+  sessions: PilotSessionSummary[];
+  local_only: boolean;
+  driver_available: boolean;
+}> {
+  return request("/pilot/sessions");
+}
+
+export function createPilotSession(payload: {
+  title: string;
+  goal?: string;
+  actions: unknown[];
+  dry_run?: boolean;
+  driver?: string;
+}): Promise<{ ok: boolean; session: PilotSession }> {
+  return request("/pilot/sessions", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getPilotSession(
+  id: string,
+): Promise<PilotSession> {
+  return request(`/pilot/sessions/${encodeURIComponent(id)}`);
+}
+
+export function pilotAction(
+  id: string,
+  body: Record<string, unknown>,
+): Promise<Record<string, unknown> & { ok: boolean }> {
+  return request(`/pilot/sessions/${encodeURIComponent(id)}/action`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function getPilotAudit(id: string): Promise<{
+  ok: boolean;
+  session_id: string;
+  events: PilotAuditEvent[];
+}> {
+  return request(`/pilot/sessions/${encodeURIComponent(id)}/audit`);
+}
+
+// -- Design Review ---------------------------------------------------------
+
+export function getDesignReviews(limit = 30): Promise<{
+  ok: boolean;
+  sessions: DesignSummary[];
+  local_only: boolean;
+}> {
+  return request(`/design-reviews?limit=${limit}`);
+}
+
+export function createDesignReview(payload: {
+  title: string;
+  brief?: string;
+  context?: string;
+  variants: unknown[];
+}): Promise<{ ok: boolean; session: DesignSession }> {
+  return request("/design-reviews", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getDesignReview(id: string): Promise<{
+  ok: boolean;
+  session: DesignSession;
+  decision: DesignDecision | null;
+  local_only: boolean;
+}> {
+  return request(`/design-reviews/${encodeURIComponent(id)}`);
+}
+
+export function designReviewAction(
+  id: string,
+  body: Record<string, unknown>,
+): Promise<
+  Record<string, unknown> & { ok: boolean; session?: DesignSession }
+> {
+  return request(`/design-reviews/${encodeURIComponent(id)}/action`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+// -- Coding Fleet ----------------------------------------------------------
+
+export function getFleetSessions(limit = 50): Promise<{
+  ok: boolean;
+  sessions: FleetSummary[];
+  doctor: FleetDoctor;
+  local_only: boolean;
+}> {
+  return request(`/fleet/sessions?limit=${limit}`);
+}
+
+export function createFleetSession(payload: {
+  title: string;
+  base_ref?: string;
+  agent?: string;
+  prompt?: string;
+}): Promise<{ ok: boolean; session: FleetSession }> {
+  return request("/fleet/sessions", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getFleetSession(id: string): Promise<{
+  ok: boolean;
+  session: FleetSession;
+  card_md: string;
+  local_only: boolean;
+}> {
+  return request(`/fleet/sessions/${encodeURIComponent(id)}`);
+}
+
+export function fleetAction(
+  id: string,
+  body: Record<string, unknown>,
+): Promise<
+  Record<string, unknown> & { ok: boolean; session?: FleetSession }
+> {
+  return request(`/fleet/sessions/${encodeURIComponent(id)}/action`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function fleetScreenshotUrl(sessionId: string, name: string): string {
+  return `${API_ROOT}/fleet/sessions/${encodeURIComponent(sessionId)}/screenshots/${encodeURIComponent(name)}`;
 }

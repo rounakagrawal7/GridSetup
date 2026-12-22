@@ -7,6 +7,8 @@ foreground: background/tray delivery is the next slice.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import json
 import os
 import platform
@@ -209,8 +211,8 @@ class DoubleEscapeWatcher:
             import keyboard
 
             keyboard.unhook(self._hook)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_awake.DoubleEscapeWatcher.stop")
         self._hook = None
 
 
@@ -290,8 +292,8 @@ class LiveStepLog(list):
                     f"  [{M_DIM}]Running tool: {match.group(1)}...[/]"
                 )
             self.console.print(item)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_awake.LiveStepLog.append")
 
 
 def _dna_block(base_dir: Path) -> str:
@@ -314,8 +316,8 @@ def _dna_block(base_dir: Path) -> str:
             sender = str(item.get("sender") or "?")
             content = str(item.get("content") or "").replace("\n", " ")[:140]
             recent.append(f"  - {sender}: {content}")
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "grid_awake._dna_block")
     head = (
         f"DNA room '{room.get('title') or room.get('id')}' "
         f"(status {room.get('status', '?')}, generation {room.get('generation', '?')}, "
@@ -359,8 +361,8 @@ def build_local_context(orchestrator, life, tools=None, base_dir=None) -> str:
             profile = str(profile_fn() or "").strip()
             if profile:
                 parts.append("User profile:\n" + _redact(profile)[:1200])
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_awake.build_local_context")
 
     catalog = _tool_catalog(tools)
     if catalog:
@@ -380,8 +382,8 @@ def build_local_context(orchestrator, life, tools=None, base_dir=None) -> str:
             log = str(log_text(6) or "").strip()
             if log:
                 parts.append("Recent life events:\n" + _redact(log)[:1200])
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_awake.build_local_context")
 
     diary_text = getattr(life, "diary_text", None)
     if callable(diary_text):
@@ -389,8 +391,8 @@ def build_local_context(orchestrator, life, tools=None, base_dir=None) -> str:
             diary = str(diary_text(3) or "").strip()
             if diary and "(empty)" not in diary:
                 parts.append("Recent diary:\n" + _redact(diary)[:1500])
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_awake.build_local_context")
 
     db = getattr(life, "db", None)
     conn = getattr(db, "conn", None)
@@ -456,8 +458,8 @@ def build_local_context(orchestrator, life, tools=None, base_dir=None) -> str:
                         f"  - {item['description']}" for item in commitments[:5]
                     )
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_awake.build_local_context")
 
         counts = []
         for label, table in (
@@ -1218,10 +1220,10 @@ class AutopilotRunner(AwakeRunner):
         except TypeError:
             try:
                 add(title, body[:1200])
-            except Exception:
-                pass
-        except Exception:
-            pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_awake.AutopilotRunner._write_diary")
+        except Exception as exc:
+            note_swallowed(exc, "grid_awake.AutopilotRunner._write_diary")
 
     def _report_gap(
         self,
@@ -1286,8 +1288,8 @@ class AutopilotRunner(AwakeRunner):
                 },
                 timeout=5,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_awake.AutopilotRunner._report_gap")
 
     @staticmethod
     def _wants_self_direction(text: str) -> bool:
@@ -1325,18 +1327,18 @@ class AutopilotRunner(AwakeRunner):
             if callable(ensure):
                 try:
                     ensure()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc, "grid_awake.AutopilotRunner._chat_reply")
             try:
                 add_turn(text, reply)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_awake.AutopilotRunner._chat_reply")
             after_turn = getattr(recaller, "after_turn", None)
             if callable(after_turn):
                 try:
                     after_turn(text, reply)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc, "grid_awake.AutopilotRunner._chat_reply")
         return reply
 
     # -- work ------------------------------------------------------------
@@ -1491,8 +1493,8 @@ class AutopilotRunner(AwakeRunner):
                         title = (goal or {}).get("title") or ""
                         if title and title not in titles:
                             titles.append(title)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc, "grid_awake.AutopilotRunner._recent_goal_titles")
         return titles[-12:]
 
     def _propose_goal(self, fallback: bool = False) -> bool:
@@ -1982,8 +1984,8 @@ class ResidentAutopilot(AutopilotRunner):
         if self.log:
             try:
                 self.log(text)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_awake.ResidentAutopilot._log")
 
     def _ask_user(self, question: str, title: str = "GRID asks") -> str:
         self._log(f"[ask] {question}")
@@ -2025,8 +2027,8 @@ class ResidentAutopilot(AutopilotRunner):
         if callable(save):
             try:
                 save()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_awake.ResidentAutopilot._stop")
 
     def _should_stop(self) -> bool:
         return (
@@ -2059,8 +2061,8 @@ class ResidentAutopilot(AutopilotRunner):
                 self._log(f"[sleep] quiet hours: resting {seconds}s")
                 try:
                     self.life.record_event("rest", "Resident sleeping (quiet hours)")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc, "grid_awake.ResidentAutopilot._rest_if_needed")
                 self._logged_quiet = True
             self.console.print(
                 f"  Quiet hours: sleeping {max(1, seconds // 60)} min."

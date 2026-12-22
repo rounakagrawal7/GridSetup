@@ -8,6 +8,8 @@ IDs, dates and file paths.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import hashlib
 import math
 import re
@@ -277,8 +279,8 @@ def hybrid_search_memory(
     if policy["enabled"] and ensure_index:
         try:
             ensure_embeddings(db, config, embedder=embedder)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "memory_search.hybrid_search_memory")
     from grid_core.memory_quality import rank_memory_rows, resolve_project
 
     scope = resolve_project(config, project)

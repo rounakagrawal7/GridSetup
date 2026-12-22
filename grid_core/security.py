@@ -10,6 +10,8 @@ smuggle a request into link-local/private ranges.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import contextlib
 import contextvars
 import fnmatch
@@ -485,8 +487,8 @@ def safe_request(
         session = requests_module.Session()
         try:
             session.trust_env = False
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "security.safe_request")
         session.mount("http://", adapter)
         session.mount("https://", adapter)
         request_kwargs.pop("proxies", None)
@@ -550,8 +552,8 @@ def safe_request(
         if session is not None:
             try:
                 session.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "security.safe_request")
 
 
 def apply_preset(security: Optional[Dict[str, Any]], preset: str) -> Dict[str, Any]:
@@ -586,8 +588,8 @@ def security_status(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         from grid_core.execution import execution_backend_schema
 
         execution_backends = execution_backend_schema()
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "security.security_status")
     landlock = {}
     try:
         from grid_core.landlock import landlock_status

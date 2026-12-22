@@ -6,6 +6,8 @@ starts autopilot in a new console. It never runs tools itself.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import subprocess
 import sys
 from pathlib import Path
@@ -56,15 +58,15 @@ def main() -> int:
         try:
             from grid_resident import request_pause
             request_pause(True)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_tray.main.pause_life")
 
     def resume_life(icon=None, item=None):
         try:
             from grid_resident import request_pause
             request_pause(False)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_tray.main.resume_life")
 
     def quit_tray(icon, item=None):
         icon.stop()

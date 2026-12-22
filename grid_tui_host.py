@@ -7,6 +7,8 @@ in-process mode does not depend on HTTP.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import json
 import os
 import threading
@@ -423,8 +425,8 @@ class HostClient:
                 self._active = None
             try:
                 response.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_tui_host.HostClient._stream_resume")
         state["last_seq"] = last_seq
         return state
 
@@ -505,8 +507,8 @@ class HostClient:
                 self._active = None
             try:
                 response.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_tui_host.HostClient.run")
         # Connection dropped mid-run: the host keeps the durable run alive;
         # replay missed events and continue streaming until it finishes.
         attempts = 0
@@ -548,8 +550,8 @@ class HostClient:
         if response is not None:
             try:
                 response.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_tui_host.HostClient.disconnect")
 
     def cancel(self, run_id: Optional[str] = None) -> None:
         self._cancelled.set()
@@ -558,8 +560,8 @@ class HostClient:
         if response is not None:
             try:
                 response.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_tui_host.HostClient.cancel")
         target = str(run_id or self.active_run_id or "").strip()
         if target:
             try:
@@ -569,5 +571,5 @@ class HostClient:
                     {"runId": target},
                     timeout=2.0,
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_tui_host.HostClient.cancel")

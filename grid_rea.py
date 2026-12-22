@@ -15,6 +15,8 @@ https://github.com/morluto/rea
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import base64
 import ipaddress
 import json
@@ -600,8 +602,8 @@ def _parse_rea(data: Dict[str, Any], target: Target, report_dir: Path) -> Tuple[
                     path = report_dir / "screenshot.png"
                     path.write_bytes(base64.b64decode(encoded))
                     screenshot_path = str(path)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc, "grid_rea._parse_rea")
 
     page = PageData(url=target.url, final_url=final_url, html=html)
     if html:

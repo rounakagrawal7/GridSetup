@@ -12,6 +12,8 @@ and native tool schemas.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import hashlib
 import json
 import re
@@ -682,8 +684,8 @@ def prompt_cache_plan(
         try:
             if estimate_tokens(system_text) < min_prefix:
                 apply = False
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "prompt.prompt_cache_plan")
     key = str(cache.get("key") or "").strip()
     if apply and not key:
         digest = hashlib.sha256(
@@ -847,8 +849,8 @@ def build_skill_policy(skilldocs: Any = None, index_mode: str = "none") -> str:
                 body.append(skilldocs.index_text(max_description=160))
             else:
                 body.append(skilldocs.summary(limit=60, max_description=160))
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "prompt.build_skill_policy")
     return "\n".join(body).strip()
 
 
@@ -1180,8 +1182,8 @@ def parse_dispatch_input(spec: Any) -> Tuple[str, str]:
             if not isinstance(inner, str):
                 inner = json.dumps(inner, ensure_ascii=False)
             return tool, inner
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "prompt.parse_dispatch_input")
     first, _, rest = text.partition("\n")
     first = first.strip()
     if not first:

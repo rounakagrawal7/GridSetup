@@ -26,14 +26,13 @@ Examples:
   python3 multicam.py camA.mp4 camB.mp4 --auto 8 -o edit.mp4              # alternate cameras every 8 s
 """
 import argparse
-import json
 import math
 import os
 import sys
 from typing import Dict, List, Optional, Tuple
 
 from _common import guard_sidecar, write_sidecar, mix_color_chains, video_args, aac_args, add_common, apply_common, default_output, die, emit, ffmpeg_base, info, time_arg, probe, run, X264_PRESETS, fmt_secs, decode_pcm_mono, rms_envelope, STATE, fps_value
-from _common.emit import note, record_fallback, record_skip, warn
+from _common.emit import json_text, note, record_fallback, record_skip, warn
 from _common.decision import KEEP_TOP_BAND, av_trim, conform_output_t, conform_to_length, rebase_project_paths
 from _common.probe import display_size, square_pixels, square_pixels_note
 from _common.emit import input_length
@@ -138,7 +137,7 @@ def main() -> int:
     ap.add_argument("--switch", help="switch list START-END:CAM,... on the reference timeline, or "
                                      "the literal 'energy' to auto-switch to whichever camera is "
                                      "loudest at each moment (respecting --min-shot)")
-    ap.add_argument("--auto", type=float, help="no switch list: alternate through the cameras every N seconds")
+    ap.add_argument("--auto", type=float, help="no switch list: next camera every N seconds, > 0")
     ap.add_argument("--min-shot", type=float, default=1.5,
                     help="--switch energy: never cut to a new camera for less than this many "
                          "seconds (default 1.5)")
@@ -154,11 +153,11 @@ def main() -> int:
                                             "output above is still written as usual.")
     ap.add_argument("--audio", type=int, default=0, help="input index to take audio from (default 0 = reference)")
     ap.add_argument("--offsets-only", action="store_true", help="print the measured offsets and exit")
-    ap.add_argument("--max-offset", type=float, default=30.0, help="largest offset to search in seconds (default 30)")
-    ap.add_argument("--analyze-seconds", type=float, default=120.0, help="how much audio to analyse from each file (default 120, at most 900)")
+    ap.add_argument("--max-offset", type=float, default=30.0, help="largest offset searched in seconds, > 0 (default 30)")
+    ap.add_argument("--analyze-seconds", type=float, default=120.0, help="seconds of audio read per file, > 0 (default 120, at most 900)")
     ap.add_argument("--fix-drift", action="store_true", help="also correct clock drift of each source (long recordings)")
-    ap.add_argument("--width", type=int, help="output width (default: reference)")
-    ap.add_argument("--height", type=int, help="output height (default: reference)")
+    ap.add_argument("--width", type=int, help="output width, > 0 (default: reference)")
+    ap.add_argument("--height", type=int, help="output height, > 0 (default: reference)")
     ap.add_argument("--fps", type=fps_value, help="output fps (default: reference)")
     ap.set_defaults(crf=18)  # --quality's default (the --crf alias was removed in 2.0)
     ap.add_argument("--preset", default="medium", choices=X264_PRESETS, help="x264 preset")
@@ -259,8 +258,6 @@ def main() -> int:
     elif args.switch:
         cuts = parse_switch(args.switch, n)
     elif args.auto:
-        if args.auto <= 0:
-            die(f"--auto must be a positive number of seconds, got {args.auto:g}")
         cams = [i for i, m in enumerate(metas) if m.get("video")]
         cuts, t, k = [], 0.0, 0
         while t < ref_dur:
@@ -396,7 +393,7 @@ def main() -> int:
         info(f"wrote {args.edl}")
     if args.write_project:
         if not STATE.dry_run:
-            write_sidecar(args.write_project, json.dumps(project, indent=2) + "\n")
+            write_sidecar(args.write_project, json_text(project, indent=2) + "\n")
         info(f"wrote {args.write_project}")
     r = probe(output, role="output")
     info(f"wrote {output} ({fmt_secs(r['duration'])}, {len(filled)} cuts, audio from input {a})")

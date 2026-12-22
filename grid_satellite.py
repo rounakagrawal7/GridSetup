@@ -3,6 +3,8 @@ GRID Satellite Module — Free open-source satellite tracking & data
 Celestrak TLE + wheretheiss.at + Open Notify — no API keys required
 """
 
+from grid_core.errors import note_swallowed
+
 import json
 import re
 import urllib.request
@@ -305,8 +307,8 @@ def _cmd_tle(norad_id: str) -> str:
         try:
             alt_km = (6378.137 * (mean_motion / 86400 * 86400)**(2/3)) - 6378.137  # rough
             result.append(f"    Approx Altitude: {alt_km:.0f} km")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_satellite._cmd_tle")
     except (IndexError, ValueError) as e:
         result.append(f"  (Could not parse all TLE fields: {e})")
 
@@ -440,8 +442,8 @@ def _cmd_analyze(norad_id: str) -> str:
         if alt:
             lines.append(f"    Ground track speed: {vel * (6378 / (6378 + alt)) / 3600:.1f} km/s")
             lines.append(f"    Round-trip latency: {2 * alt / 299792 * 1000:.1f} ms (at nadir)")
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "grid_satellite._cmd_analyze")
 
     lines.append("")
     lines.append("  MAP")

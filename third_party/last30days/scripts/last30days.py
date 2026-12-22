@@ -18,6 +18,7 @@ import sqlite3
 import stat
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
@@ -49,7 +50,6 @@ def ensure_supported_python(version_info: tuple[int, int, int] | object | None =
 
 ensure_supported_python()
 
-# Installed skill directories hold source; runtime imports must not add caches.
 sys.dont_write_bytecode = True
 
 if os.name == "nt":
@@ -354,6 +354,14 @@ def _ensure_output_directory(path: Path, *, private: bool) -> None:
         directory.chmod(0o700)
 
 
+def _saved_content(content: str, emit: str, mock: bool) -> str:
+    if mock and emit not in {"json", "html"}:
+        from lib.library import MOCK_REPORT_MARKER
+
+        return f"{MOCK_REPORT_MARKER}\n{content}"
+    return content
+
+
 def save_output(
     report: schema.Report,
     emit: str,
@@ -366,6 +374,7 @@ def save_output(
     register: str = "default",
     private: bool | None = None,
     render_fn: Callable[[Path], str] | None = None,
+    mock: bool = False,
 ) -> Path:
     from datetime import datetime
     if save_dir is None or str(save_dir) == "" or pipeline.is_blank_save_dir(save_dir):
@@ -382,11 +391,6 @@ def save_output(
     candidates.append(path / f"{slug}-{raw_label}{suffix_part}-{date_str}.{extension}")
     for i in range(1, 100):
         candidates.append(path / f"{slug}-{raw_label}{suffix_part}-{date_str}-{i}.{extension}")
-    # Markdown saves keep the complete debug artifact. JSON and HTML preserve
-    # their requested wire format so file extensions match their content.
-    # When render_fn is supplied, content is produced after O_EXCL allocates
-    # the candidate. This lets the footer cite the file actually written
-    # without racing a separate filesystem probe.
     if render_fn is None:
         if rendered_content is not None:
             static_content = rendered_content
@@ -414,34 +418,26 @@ def save_output(
         try:
             with os.fdopen(fd, "wb") as f:
                 content = render_fn(candidate) if render_fn is not None else static_content
-                f.write(content.encode("utf-8"))
+                f.write(_saved_content(content, emit, mock).encode("utf-8"))
         except BaseException:
-            # Deferred rendering happens after the candidate is reserved. Do
-            # not leave an empty or partial report if rendering or writing fails.
             try:
                 candidate.unlink(missing_ok=True)
             except OSError:
                 pass
             raise
-        if candidate.suffix.lower() == ".md":
+        if not mock and candidate.suffix.lower() == ".md":
             try:
                 from lib import library_index
 
                 save_root = candidate.parent.resolve()
                 db_path = library_index.saved_report_index_path(save_root)
-                # A scoped save must sync a per-directory index with the
-                # same paths scoped search uses; syncing the shared DB
-                # from one scope's scan would prune other scopes' rows.
                 if not _is_scoped_save_dir(save_root):
                     library_index.sync_library(save_root)
                 else:
                     library_index.sync_library(save_root, save_root / "briefings", db_path=db_path)
             except (library_index.LibrarySearchUnavailable, OSError, sqlite3.DatabaseError):
-                # Saving research must not depend on the optional local index;
-                # `library search` reports a clear capability error on demand.
                 pass
         return candidate
-    # Fallback: all 101 candidates existed (extremely unlikely).
     raise RuntimeError(
         f"save_output: could not find a unique filename after 101 attempts in {path}"
     )
@@ -684,7 +680,13 @@ def _is_scoped_save_dir(save_dir: Path | str | None) -> bool:
 
 def _scoped_store_db(args: argparse.Namespace) -> Path | None:
     """Scoped runs write findings inside the save dir, matching scoped reads."""
-    return pipeline.scoped_store_db_path(getattr(args, "save_dir", None))
+    path = pipeline.scoped_store_db_path(getattr(args, "save_dir", None))
+    if getattr(args, "mock", False):
+        import store
+
+        path = path or store.DB_PATH
+        return path.with_name("mock-" + path.name)
+    return path
 
 
 def _research_store_enabled(args: argparse.Namespace, config: dict[str, object]) -> bool:
@@ -704,7 +706,7 @@ def _add_preflight_library_writes(
     if context_db is not None:
         write = {"kind": "library_index_on_save" if on_save else "library_index", "path": str(context_db)}
         (conditional if on_save else local).append(write)
-    if save_dir and not pipeline.is_blank_save_dir(save_dir) and args.emit != "html":
+    if not getattr(args, "mock", False) and save_dir and not pipeline.is_blank_save_dir(save_dir) and args.emit != "html":
         markdown_db = library_index.saved_report_index_path(Path(save_dir).expanduser().resolve())
         if markdown_db != context_db:
             conditional.append({"kind": "library_index_on_markdown_save", "path": str(markdown_db)})
@@ -737,7 +739,7 @@ def _add_preflight_research_writes(
     research_writes = preflight["conditional_writes" if mcp_preflight else "local_writes"]
     kind_suffix = "_on_save" if mcp_preflight else ""
     if env.CONFIG_DIR is not None:
-        for filename in ("last-run.json", "last-report.json"):
+        for filename in _cache_filenames(args.mock):
             research_writes.append({
                 "kind": "research_cache" + kind_suffix, "path": str(env.CONFIG_DIR / filename),
             })
@@ -745,12 +747,19 @@ def _add_preflight_research_writes(
             research_writes.append({
                 "kind": "corpus_cache" + kind_suffix, "path": str(env.CONFIG_DIR / corpus.CACHE_FILENAME),
             })
+        if not mcp_preflight:
+            from lib import quality_nudge
+            if quality_nudge.would_write_star_prompt_state(config, args=args, is_preflight=True):
+                preflight["conditional_writes"].append({
+                    "kind": "star_prompt_state",
+                    "path": str(env.CONFIG_DIR / quality_nudge.STAR_PROMPT_FILENAME),
+                })
     _add_preflight_library_writes(preflight, args, config)
     if not _research_store_enabled(args, config):
         return
     import store
 
-    store_args = argparse.Namespace(save_dir=args.preflight_report_on_save_dir) if mcp_preflight else args
+    store_args = argparse.Namespace(save_dir=args.preflight_report_on_save_dir, mock=args.mock) if mcp_preflight else args
     db_path = _scoped_store_db(store_args) or store.DB_PATH
     research_writes.append({"kind": "research_store" + kind_suffix, "path": str(db_path)})
 
@@ -924,6 +933,18 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Print a safe human-readable permission preflight")
     parser.add_argument("--welcome", action="store_true",
                         help="Print the first-run welcome text (engine-owned; relay verbatim)")
+    parser.add_argument(
+        "--dismiss-star-prompt", action="store_true",
+        help="Permanently dismiss the one-time GitHub star offer and exit without research",
+    )
+    parser.add_argument(
+        "--star-repo", action="store_true",
+        help="Star mvanhorn/last30days-skill via authenticated gh after explicit user consent",
+    )
+    parser.add_argument(
+        "--expected-login", metavar="LOGIN",
+        help="With --star-repo, require active github.com gh login to match LOGIN before starring",
+    )
     parser.add_argument("--preflight-report-on-save-dir", help=argparse.SUPPRESS)
     parser.add_argument("--preflight-engine-cache-dir", help=argparse.SUPPRESS)
     parser.add_argument("--no-browser-cookies", action="store_true",
@@ -1377,8 +1398,6 @@ def subrun_kwargs_for(
     trustpilot_domain = _choose("trustpilot_domain", "trustpilot_domain")
     if isinstance(trustpilot_domain, str):
         trustpilot_domain = trustpilot_domain.strip() or None
-    # Provenance: a plan-supplied domain is user-set (verbatim-final); one that
-    # only came from auto_resolve is a hint that retries via search on a miss.
     trustpilot_domain_is_hint = bool(
         trustpilot_domain and not plan_entry.get("trustpilot_domain")
     )
@@ -1402,8 +1421,6 @@ COMPETITORS_MAX = competitors_mod.COMPETITORS_MAX
 COMPETITORS_DEFAULT = competitors_mod.COMPETITORS_DEFAULT
 
 
-# The lanes that use the resolved company. With every one of them in
-# EXCLUDE_SOURCES nothing reads the answer, so the topic is not sent.
 _COMPANY_LANES = frozenset({yahoo_finance.SOURCE, "jobs", patents.SOURCE})
 
 
@@ -1484,7 +1501,6 @@ def _company_for_patents(company: dict, host_names: list[str]) -> dict:
     return {"company": host_names[0]} if host_names else {}
 
 
-# ``--company`` takes as many names as ``--ticker`` takes pairs.
 MAX_HOST_COMPANIES = yahoo_finance.MAX_HOST_TICKERS
 
 
@@ -1633,9 +1649,6 @@ def _company_for_jobs(
             official_site.strip() and not company.get("company_site")
             and yahoo_finance._same_company_name(topic, str(company["company"]))
         ):
-            # A company named with no site (the Yahoo fallback after a
-            # failed Wikidata lookup) is the topic itself, so the site the
-            # run knows is its site.
             return {**company, "topic_site": official_site.strip()}
         return company
     found = dict(company)
@@ -1663,7 +1676,6 @@ def _company_for_jobs(
         found["host_companies"] = names
         sites = {name: site for name, site in (host_sites or {}).items() if name in names}
         if sites:
-            # The confirmed official site of a company the host named.
             found["host_company_sites"] = sites
     return found if found != dict(company) else company
 
@@ -1708,8 +1720,6 @@ def apply_vs_competitor_routing(
     if comp_explicit:
         return topic, True, len(comp_explicit), list(comp_explicit)
 
-    # Preserve discover-N semantics: numeric flag without plan/list must not
-    # rewrite a vs-string into named peers.
     if competitors_flag is not None and not comp_plan:
         return topic, True, comp_count, []
 
@@ -1801,7 +1811,6 @@ def resolve_competitors_args(args: argparse.Namespace) -> tuple[bool, int, list[
             count = COMPETITORS_MAX
         return True, count, []
 
-    # plan_present alone: enable; peers filled by apply_vs_competitor_routing.
     return True, 0, []
 
 
@@ -1810,13 +1819,6 @@ def _missing_sources_for_promo(diag: dict[str, object]) -> str | None:
     missing = []
     if "reddit" not in available:
         missing.append("reddit")
-    # X is optional. A successful run without X must reach the research output
-    # without an authentication or browser-cookie promo in front of it.
-    # The web promo nudges toward a paid backend for higher-quality web search.
-    # Grounding is now available keyless on non-native hosts, so key the promo on
-    # the absence of a *paid* backend, not on grounding availability. Suppress it
-    # entirely on native-search hosts, where the model's own search is better and
-    # setting a paid engine key would be the wrong advice.
     if not diag.get("native_web_backend") and not diag.get("native_search"):
         missing.append("web")
     if not missing:
@@ -1855,9 +1857,6 @@ def _show_runtime_ui(
     display_sources = list(
         dict.fromkeys(
             [
-                # Subquery sources, not source_weights: the sanitizer weights
-                # every eligible source, so weights alone would print
-                # "Digg: 0 clusters" for a source that was never searched.
                 *(
                     source
                     for subquery in report.query_plan.subqueries
@@ -1874,17 +1873,10 @@ def _show_runtime_ui(
         display_sources=display_sources,
     )
     promo = _missing_sources_for_promo(diag)
-    # The `web` promo nudges users to set BRAVE_API_KEY / SERPER_API_KEY, which
-    # is wrong advice when a hosting reasoning model (Claude Code, Codex,
-    # Hermes, Gemini) is driving — those already have WebSearch and can
-    # pre-resolve Step 0.55 themselves. Suppress the web promo when a hosting
-    # model signal is present (--plan or --competitors-plan was passed).
     if promo:
         if suppress_web_promo and promo == "web":
             return
         if suppress_web_promo and promo == "both":
-            # "both" means reddit + web both missing; still nudge reddit but
-            # skip the web line. show_promo has a per-source variant.
             progress.show_promo("reddit", diag=diag)
             return
         progress.show_promo(promo, diag=diag)
@@ -1902,10 +1894,15 @@ class _CachedReport(NamedTuple):
     x_envelope_sha256: str | None
 
 
-def _last_report_cache_path() -> Path | None:
+def _cache_filenames(mock: bool) -> tuple[str, str]:
+    prefix = "mock-" if mock else ""
+    return f"{prefix}last-run.json", f"{prefix}last-report.json"
+
+
+def _last_report_cache_path(mock: bool = False) -> Path | None:
     if env.CONFIG_DIR is None:
         return None
-    return env.CONFIG_DIR / "last-report.json"
+    return env.CONFIG_DIR / _cache_filenames(mock)[1]
 
 
 @contextmanager
@@ -1955,11 +1952,11 @@ def _write_last_run(
     research_options: dict[str, object] | None = None,
     expected_cache_fingerprint: bytes | None = None,
 ) -> bool:
-    # The stored digest binds research replay to the host evidence it used.
     try:
         if env.CONFIG_DIR is None:
             return False
         target = env.CONFIG_DIR
+        summary_name, report_name = _cache_filenames(bool((research_options or {}).get("mock")))
         cached_reports = entity_reports or [(report.topic, report)]
         has_private_corpus = any(
             cached_report.items_by_source.get("corpus")
@@ -1972,7 +1969,7 @@ def _write_last_run(
             "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "sources": counts,
             "total": sum(counts.values()),
-            "report_cache": str(target / "last-report.json"),
+            "report_cache": str(target / report_name),
             "comparison": bool(entity_reports),
         }
         run_id = uuid.uuid4().hex
@@ -1992,7 +1989,7 @@ def _write_last_run(
                 for label, cached_report in cached_reports
             ],
         }
-        report_cache_path = target / "last-report.json"
+        report_cache_path = target / report_name
         report_json = json.dumps(cache_payload, indent=2)
         run_json = json.dumps(payload, indent=2)
         with _report_cache_lock(report_cache_path):
@@ -2003,12 +2000,10 @@ def _write_last_run(
             ):
                 return False
             replace_private_text(report_cache_path, report_json)
-            replace_private_text(target / "last-run.json", run_json)
+            replace_private_text(target / summary_name, run_json)
         sys.stderr.write(f"[last30days] Follow-up cache ID: {run_id}\n")
         return True
     except Exception as exc:
-        # Never fatal, but never silent either (#787's lesson): callers that
-        # promise cache state (drill chaining) branch on the return value.
         sys.stderr.write(f"[last30days] warning: could not write run cache: {exc}\n")
         return False
 
@@ -2023,7 +2018,8 @@ def _load_last_report_cache(
     use_cached_envelopes: bool = False,
     run_id: str | None = None,
 ) -> _CachedReport | None:
-    cache_path = _last_report_cache_path()
+    mock = bool((research_options or {}).get("mock"))
+    cache_path = _last_report_cache_path(mock)
     if cache_path is None or not cache_path.exists():
         return None
     try:
@@ -2037,8 +2033,6 @@ def _load_last_report_cache(
             return None
         if run_id is not None and payload.get("run_id") != run_id:
             return None
-        # Explicit follow-ups consume the saved snapshot without needing its
-        # original envelope files. Research replay still matches their digest.
         cached_digest = payload.get("x_envelope_sha256") or None
         if cached_digest is not None and not isinstance(cached_digest, str):
             return None
@@ -2046,6 +2040,8 @@ def _load_last_report_cache(
             return None
         cached_options = payload.get("research_options") or {}
         if not isinstance(cached_options, dict):
+            return None
+        if cached_options.get("mock", False) is not mock:
             return None
         if any(cached_options.get(key) != value for key, value in (research_options or {}).items()):
             return None
@@ -2101,13 +2097,11 @@ def _cache_research_options(
     )
     options = {
         name: getattr(args, name, None) for name in names
-        if not supplied_only or name in getattr(args, "_explicit_options", ())
+        if not supplied_only or name == "mock" or name in getattr(args, "_explicit_options", ())
     }
     if "web_backend" in options:
         options["web_backend"] = env.web_backend(config or {}, options["web_backend"])
     if not supplied_only or "email" in getattr(args, "_explicit_options", ()):
-        # The person anchor counts toward the cache match, but the address is
-        # stored only as a hash.
         email = (getattr(args, "email", None) or "").strip().lower()
         options["email_sha256"] = hashlib.sha256(email.encode("utf-8")).hexdigest() if email else None
     if not supplied_only or "corpus" in getattr(args, "_explicit_options", ()):
@@ -2217,8 +2211,6 @@ def _verify_report_set(
     for current_report in reports:
         freshness.verify_report(current_report, allow_network=allow_network)
     if not any(current_report.freshness_verdicts for current_report in reports):
-        # An empty verdict list is a legitimate outcome, but a silent one has
-        # already misled operators once; say why there is nothing to show.
         sys.stderr.write(
             "[last30days] Freshness verification found no re-checkable claims"
             " in this report; the verdict list is empty.\n"
@@ -2231,6 +2223,7 @@ def _load_followup_report(
 ) -> _CachedReport | None:
     cached = _load_last_report_cache(
         args.followup_topic,
+        research_options={"mock": args.mock},
         ttl_seconds=_report_cache_ttl_seconds(config),
         use_cached_envelopes=True,
         run_id=args.followup_run,
@@ -2366,9 +2359,6 @@ def _run_drill(
     resolved = report.artifacts.get("resolved") or {}
     try:
         drill_report = pipeline.run(
-            # Keep source gating anchored to the cached entity (for example,
-            # StockTwits needs the original cashtag/finance context). The
-            # external drill plan below remains cluster-focused.
             topic=report.topic,
             config=drill_config,
             depth="deep",
@@ -2550,24 +2540,12 @@ def _annotate_and_record_discovery_queue(
     annotated: list[schema.DiscoveryTopic] = []
     with store.scoped_db(_scoped_store_db(args)):
         store.init_db()
-        # Phase 1: match EVERY topic before recording ANY. Interleaving
-        # match+record in one loop lets topic N fuzzy-match a same-anchor
-        # sibling row this very run recorded seconds earlier, falsely
-        # annotating a first-ever topic as "surfaced 2nd time".
-        # A row stamped by THIS run identity is this run's own earlier
-        # attempt (finalize retry), not prior state: reconstruct the pre-run
-        # state (count minus this run's own surfacing, covered state kept)
-        # so retries render identically for topics WITH history too.
         priors = [
             _pre_run_prior_state(prior, run_ref)
             for prior in (
                 store.match_discovery_topic(topic.name) for topic in report.topics
             )
         ]
-        # Phase 2: record this run's surfacings. A topic whose (possibly
-        # fuzzy) prior row is covered inherits that covered state, so a
-        # user's covered mark survives judge naming drift instead of
-        # silently forking into a fresh uncovered row.
         for topic, prior in zip(report.topics, priors):
             inherit_covered_at = None
             if prior and prior["status"] == "covered":
@@ -2627,11 +2605,11 @@ def _emit_and_save_discovery_report(
         rendered = render.render_discovery(report)
 
     if args.output:
-        output_path = save_rendered_output(rendered, args.output)
+        output_path = save_rendered_output(_saved_content(rendered, args.emit, getattr(args, "mock", False)), args.output)
         sys.stderr.write(f"[last30days] Saved output to {output_path}\n")
     if args.save_dir and not pipeline.is_blank_save_dir(args.save_dir):
         save_path = _save_discovery_output(
-            rendered,
+            _saved_content(rendered, args.emit, getattr(args, "mock", False)),
             domain=domain or "trending",
             emit=args.emit,
             save_dir=args.save_dir,
@@ -2710,9 +2688,6 @@ def _run_queue_list(args: argparse.Namespace, config: dict[str, object]) -> int:
     with store.scoped_db(db_path):
         rows = store.list_discovery_queue(status="surfaced")
         if not rows:
-            # An existing db with zero queue rows (e.g. created via --store)
-            # means no discovery run has recorded anything - only claim
-            # "every topic is covered" when covered rows actually exist.
             if store.list_discovery_queue():
                 print("Discovery queue is empty - every surfaced topic is marked covered.")
             else:
@@ -2832,10 +2807,6 @@ def _discover_domain(args: argparse.Namespace) -> str:
 
 def _run_discover(args: argparse.Namespace, config: dict[str, object]) -> int:
     domain = _discover_domain(args)
-    # Empty domain = global trending: sweep every river feed's hot list with no
-    # keyword gate. The confidence floor is what keeps junk out, not a keyword.
-    # (--as-of and HTML rejection live in _main's shared --discover dispatch,
-    # so every leg - one-shot or protocol - applies the same guards.)
     if args.synthesis_file:
         sys.stderr.write("[last30days] Warning: --synthesis-file is not used by discovery mode.\n")
 
@@ -2862,10 +2833,6 @@ def _run_discover(args: argparse.Namespace, config: dict[str, object]) -> int:
         sys.stderr.write(f"[last30days] {exc}\n")
         return 2
 
-    # Persistent topic queue: annotate this report from prior surfacings, then
-    # record this run's surfacings - BEFORE rendering/export so the Pipeline
-    # line and the JSON queue fields see the annotations. Mock runs stay 100%
-    # side-effect-free.
     if not args.mock:
         report = _record_discovery_queue_safely(report, args, config)
 
@@ -2924,9 +2891,6 @@ def _run_discover_nominate(args: argparse.Namespace, config: dict[str, object]) 
         discovery_handoff.PoolEntry(
             nomination=nomination,
             cluster_id=cluster_id,
-            # No provider runs on this leg, so the nomination's name and junk
-            # flag ARE the topic_shape heuristics - stored on the row as
-            # leg 2's fallback for anything the host leaves unjudged.
             heuristic_name=nomination.name,
             heuristic_junk=nomination.junk_shape,
         )
@@ -2941,20 +2905,12 @@ def _run_discover_nominate(args: argparse.Namespace, config: dict[str, object]) 
         lookback_days=lookback_days,
         enrichment_source_boundary=enrich_requested_sources,
         requested_sources=requested_sources,
-        # The sweep's finalized per-source outcomes ride the bundle so legs
-        # 2-3 report degraded coverage instead of silently reading clean; the
-        # mock stamp keeps mock-born and real state from cross-finalizing.
         source_status=result.source_status,
         warnings=result.warnings,
         mock=args.mock,
-        # Same resolution as _discover_handoff_state_dir: save dir when
-        # given, else the config dir.
         save_dir=getattr(args, "save_dir", None),
         config_dir=env.CONFIG_DIR,
     )
-    # A fresh bundle starts a NEW protocol round: a pending report left by a
-    # prior round is cross-round state a bare --finalize could silently
-    # consume - delete it (missing file is a no-op).
     state_dir = _discover_handoff_state_dir(args)
     if state_dir is not None:
         discovery_handoff.pending_report_path(state_dir).unlink(missing_ok=True)
@@ -3000,10 +2956,6 @@ def _run_discover_resume(args: argparse.Namespace, config: dict[str, object]) ->
     report = result.report
 
     if not report.topics:
-        # Nothing cleared the floor: the honest brief ends the protocol here.
-        # This round wrote no pending file, so a stale one from an earlier
-        # round must not survive to feed a bare --finalize (missing file is
-        # a no-op).
         state_dir = _discover_handoff_state_dir(args)
         if state_dir is not None:
             discovery_handoff.pending_report_path(state_dir).unlink(missing_ok=True)
@@ -3012,8 +2964,6 @@ def _run_discover_resume(args: argparse.Namespace, config: dict[str, object]) ->
 
     state_dir = _discover_handoff_state_dir(args)
     if state_dir is None:
-        # Unreachable in practice - reading the bundle above required one of
-        # these locations - but kept as a loud contract error, not an assert.
         raise discovery_handoff.HandoffContractError(
             "No handoff location available to write the pending report: "
             "pass --save-dir or configure ~/.config/last30days/."
@@ -3023,27 +2973,16 @@ def _run_discover_resume(args: argparse.Namespace, config: dict[str, object]) ->
         "kind": schema.DISCOVERY_PENDING_KIND,
         "schema_version": schema.DISCOVERY_PENDING_SCHEMA_VERSION,
         "bundle_id": bundle.bundle_id,
-        # Fresh TTL clock: leg 3 measures staleness from THIS resume run,
-        # not from the leg-1 sweep.
         "generated_at": report.generated_at,
-        # Same run_ref format the queue records (leg 3 replays it verbatim).
         "run_ref": f"discover:{report.domain or 'trending'}:{report.generated_at}",
-        # Leg-2 provenance: leg 3 refuses to finalize across the mock/real
-        # boundary in either direction.
         "mock": bool(args.mock),
-        # Full schema round-trip (the _write_last_run precedent): leg 3
-        # rebuilds the report from this dict instead of re-running anything.
         "report": schema.to_dict(report),
         "angle_inputs": result.angle_inputs,
     }
-    # ONE post-loop write from the main thread; enrichment workers are daemon
-    # threads and never touch disk.
     try:
         state_dir.mkdir(parents=True, exist_ok=True)
         pending_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     except OSError as exc:
-        # A locked/read-only/full disk is the protocol's clean exit-2 path,
-        # never a traceback (same contract as the bundle write).
         raise discovery_handoff.HandoffContractError(
             f"Could not write pending discovery report {pending_path}: {exc}"
         ) from exc
@@ -3098,9 +3037,6 @@ def _run_discover_finalize(args: argparse.Namespace, config: dict[str, object]) 
     try:
         report = schema.discovery_report_from_dict(pending.report)
     except (KeyError, TypeError, ValueError) as exc:
-        # The envelope validated but the report body is structurally
-        # incomplete: a contract failure with the resume remedy, never a
-        # traceback out of the finalize leg.
         raise discovery_handoff.HandoffContractError(
             f"Pending discovery report {pending.path} carries a malformed "
             f"report body ({type(exc).__name__}: {exc}). "
@@ -3108,9 +3044,6 @@ def _run_discover_finalize(args: argparse.Namespace, config: dict[str, object]) 
         ) from exc
 
     if angles:
-        # Host angles are keyed by nomination id; the pending report's
-        # angle_inputs mapping carries each surviving id's applied topic
-        # name, which is how angles land on the right DiscoveryTopic.
         angles_by_name = {
             name: host
             for nomination_id, host in angles.items()
@@ -3127,9 +3060,6 @@ def _run_discover_finalize(args: argparse.Namespace, config: dict[str, object]) 
             for topic in report.topics
         ])
 
-    # Persistent topic queue: the protocol's ONE queue write happens here,
-    # under the leg-2 run identity (pending.run_ref) so finalize retries are
-    # idempotent. Mock runs stay 100% side-effect-free.
     if not args.mock:
         report = _record_discovery_queue_safely(
             report, args, config, run_ref=pending.run_ref or None,
@@ -3148,8 +3078,6 @@ def _run_discover_protocol_leg(
     try:
         if args.nominate_only:
             return _run_discover_nominate(args, config)
-        # --judgments dispatch keys on flag presence (is not None), matching
-        # the --discover convention: never on the path string's truthiness.
         if args.judgments is not None:
             return _run_discover_resume(args, config)
         return _run_discover_finalize(args, config)
@@ -3219,7 +3147,6 @@ def _audience_register_for_run(
     explicit = getattr(args, "register", None)
     configured = config.get("LAST30DAYS_REGISTER")
     name = explicit or (str(configured) if configured else "default")
-    # Preserve configs written by the pre-register ELI5 follow-up command.
     legacy_eli5 = str(config.get("ELI5_MODE") or "").strip().lower()
     if not explicit and not configured and legacy_eli5 in {"1", "true", "yes", "on"}:
         name = "eli5"
@@ -3251,9 +3178,6 @@ def _render_save_and_print(
     if audience.name != "default":
         sys.stderr.write(f"[last30days] Audience register: {audience.name}\n")
         sys.stderr.flush()
-    # Comparison HTML is the one case where the saved file's title and content
-    # have to be overridden away from the leading entity's report. Compute the
-    # gate once so the footer-display and save-output paths can't disagree.
     is_comparison_html = bool(entity_reports) and args.emit == "html"
     footer_save_path = None
     if args.output:
@@ -3288,10 +3212,11 @@ def _render_save_and_print(
         and any(_report_has_private_corpus(entity) for _label, entity in entity_reports)
     )
     private_saved_format = has_private_corpus
+    mock_run = getattr(args, "mock", False)
     publish_companion_paths: list[Path] = []
     if args.output:
         output_path = save_rendered_output(
-            rendered,
+            _saved_content(rendered, args.emit, mock_run),
             args.output,
             private=private_saved_format,
         )
@@ -3300,9 +3225,6 @@ def _render_save_and_print(
         sys.stderr.write(f"[last30days] Saved output to {output_path}\n")
         sys.stderr.flush()
     if args.save_dir:
-        # Save the main topic's raw file (single-entity or comparison main).
-        # Bind the render to the path save_output actually allocates so the
-        # saved report and stdout agree even when collision fallback is used.
         def _render_with_actual_path(actual_path: Path) -> str:
             nonlocal rendered
             display = compute_output_path_display(str(actual_path))
@@ -3326,13 +3248,6 @@ def _render_save_and_print(
                     register=audience.name,
                 )
             if args.emit not in {"json", "html"}:
-                # Markdown saves keep the complete debug artifact (all clusters
-                # and per-source items), matching the render_fn-less path in
-                # save_output and the comparison peer saves. Saving the compact
-                # stdout render instead made most collected evidence
-                # unrecoverable from the raw file (#923). The stdout re-render
-                # above still runs so the visible footer cites the real path,
-                # and the saved artifact carries the same citation.
                 return render.render_full(report, save_path=display)
             return rendered
 
@@ -3347,13 +3262,12 @@ def _render_save_and_print(
             register=audience.name,
             private=private_saved_format,
             render_fn=_render_with_actual_path,
+            mock=mock_run,
         )
         if args.emit == "html":
             publish_companion_paths.append(save_path)
         sys.stderr.write(f"[last30days] Saved output to {save_path}\n")
         comparison_peer_paths: list[Path] = []
-        # Competitor / vs-mode: also save a per-entity raw file for each peer.
-        # Matches historical vs-mode behavior (N passes -> N save files).
         if entity_reports and len(entity_reports) > 1:
             for label, entity_report in entity_reports[1:]:
                 peer_path = save_output(
@@ -3362,6 +3276,7 @@ def _render_save_and_print(
                     synthesis_md=synthesis_md,
                     json_profile=args.json_profile,
                     private=_report_has_private_corpus(entity_report),
+                    mock=mock_run,
                 )
                 comparison_peer_paths.append(peer_path)
                 sys.stderr.write(f"[last30days] Saved output to {peer_path}\n")
@@ -3500,8 +3415,6 @@ def _setup_skips_secret_stores(extra_argv: list[str]) -> bool:
     install_target, uninstall_target, remaining = _split_hook_flags(remaining)
     if install_target is not None or uninstall_target is not None:
         return True
-    # Mirror setup dispatch precedence: --openclaw runs before --reddit-session
-    # and --github*/--device-auth, and reports stored provider keys.
     if "--openclaw" in remaining:
         return False
     return any(flag in _SETUP_NO_SECRET_STORE_FLAGS for flag in remaining)
@@ -3617,8 +3530,6 @@ def _run_hook_setup(
         )
         return 2
     try:
-        # Bare --install-hooks / --uninstall-hooks uses "" -> "all", so dispatch
-        # checks `is not None` rather than string truthiness.
         if install_target is not None:
             result = hook_installer.install_hooks(install_target or "all")
         else:
@@ -3703,8 +3614,6 @@ def _split_setup_value_flags(extra_argv: list[str]) -> tuple[bool, list[str]]:
     return store_key_present or disclosure_present, remaining
 
 
-# One credential line: longer than any real token, short enough that a
-# misdirected stream on stdin cannot grow memory.
 STORE_KEY_MAX_BYTES = 64 * 1024
 
 
@@ -3723,8 +3632,6 @@ def _run_store_key(name: str) -> int:
     from lib import setup_wizard
 
     if name not in env.KEYCHAIN_KEYS:
-        # Do not enumerate the allowlist here: on an official-only host a
-        # failure hint must not name the legacy credential keys.
         sys.stderr.write(
             "[last30days] setup --store-key: unknown or missing key name "
             "(must be a credential name the engine loads from its .env; "
@@ -3778,10 +3685,6 @@ SKILL_ONLY_FLAGS = {
     "--agent",
 }
 
-# Doctor passthrough: `doctor --json` / `doctor --cached` mirror the setup
-# passthrough pattern (neither is a global parser flag; they only mean
-# something to doctor). `--cached` serves the stored doctor-cache.json report
-# within its TTL and falls through to a live run otherwise.
 DOCTOR_PASSTHROUGH_FLAGS = {
     "--json",
     "--cached",
@@ -3855,14 +3758,11 @@ def _person_inputs_gate(args: argparse.Namespace, topic: str) -> int | None:
     return None
 
 
-# Wall time for the whole person resolve step, shared by every call in it.
 PERSON_RESOLVE_SECONDS = 60.0
 PERSON_NO_X_REASON = "person run: no X account linked from the person's LinkedIn profile or employer bio"
 
 
-# Feed posts kept across all of the person's own feeds, newest first.
 PERSON_FEED_POSTS_MAX = 6
-# Personal-tagged sites read for a self-description and feed links.
 PERSON_OWN_SITES_MAX = 2
 _NO_BIO = {"status": "not found", "url": "", "title": "", "bio": "", "links": [], "domain": ""}
 
@@ -4004,7 +3904,6 @@ def _resolve_person(
     """
     import copy
     import queue
-    import threading
 
     from lib import employer_site, person_linkedin
 
@@ -4098,15 +3997,12 @@ def _resolve_person(
         isinstance(bio, dict) and ctx.identity_usable
         and person_linkedin.employer_shown_past(ctx)
     ):
-        # The confirmed profile says they left: that team page is stale.
         bio = dict(_NO_BIO, domain=bio.get("domain") or "")
     company = values.get("company")
     if isinstance(company, dict) and company.get("status") == employer_site.FOUND and not (
         isinstance(bio, dict) and bio.get("status") == employer_site.FOUND
     ):
         bio = company
-    # Only a bio lane still running can leave the bio unknown; a slow own-site
-    # lane never relabels a finished employer bio.
     if not (isinstance(bio, dict) and bio.get("status") == employer_site.FOUND) and pending & {"bio", "company"}:
         bio = dict(bio if isinstance(bio, dict) else _NO_BIO, status=employer_site.TIMEOUT)
     if isinstance(bio, dict):
@@ -4115,8 +4011,6 @@ def _resolve_person(
     if isinstance(own, tuple):
         ctx.personal_site, ctx.feed_posts, own_incomplete = own
         if own_incomplete:
-            # An unread feed supports no quiet claim; render prints the
-            # timed-out note the checklist reads.
             ctx.timed_out = True
     if pending:
         ctx.timed_out = True
@@ -4375,8 +4269,6 @@ def _validate_extra_argv(parser: argparse.ArgumentParser, topic: str, extra_argv
     if topic.lower() == "setup":
         if USE_RECORDED_BROWSER_CONSENT_FLAG in extra_argv and len(extra_argv) > 1:
             parser.error(f"{USE_RECORDED_BROWSER_CONSENT_FLAG} must be the only setup option")
-        # --store-key, --treg-disclosure and --install-hooks/--uninstall-hooks
-        # carry optional value tokens validated later by their handlers.
         _, extra_argv = _split_setup_value_flags(extra_argv)
         _, _, extra_argv = _split_hook_flags(extra_argv)
         unsupported = [arg for arg in extra_argv if arg not in SETUP_PASSTHROUGH_FLAGS]
@@ -4473,8 +4365,6 @@ def _config_policy_for_args(args: argparse.Namespace, topic: str, extra_argv: li
     normalized_topic = "" if args.research_only or args.cached_report else topic.lower()
     reuse_browser_consent = normalized_topic == "setup" and USE_RECORDED_BROWSER_CONSENT_FLAG in extra_argv
     is_library_command = _is_library_command(normalized_topic)
-    # Queue commands are local SQLite reads/writes: like library commands they
-    # must never trigger browser-cookie extraction or Keychain prompts.
     is_queue_command = _is_queue_command(normalized_topic)
     is_cached_verification = (
         bool(getattr(args, "verify_freshness", None))
@@ -4492,9 +4382,6 @@ def _config_policy_for_args(args: argparse.Namespace, topic: str, extra_argv: li
         is_inspection or args.cached_report
         or is_library_command or is_queue_command or is_cached_verification
     ):
-        # doctor is plan-only like --diagnose: it must never read cookies.
-        # Cache-only freshness verification hits only point APIs (Polymarket,
-        # GitHub, StockTwits) - no cookie-backed source, so no Keychain prompt.
         browser_mode = "plan_only"
     elif normalized_topic == "setup":
         browser_mode = (
@@ -4509,18 +4396,12 @@ def _config_policy_for_args(args: argparse.Namespace, topic: str, extra_argv: li
         or is_invalid
         or tentative_hosted
     ):
-        # Mock runs, offline discovery finalize, empty/invalid invocations, and
-        # tentative hosted-API runs never read local browser cookies.
         browser_mode = "off"
     elif law7_blocked:
-        # Hosted and cached paths need config before dispatch, but no browser read.
         browser_mode = "plan_only"
     else:
         browser_mode = "read"
 
-    # Skip Keychain / pass app-credential lookups on modes that do not need
-    # local provider keys (mock, offline, cached, library, queue, invalid, or
-    # hosted API runs). Hosted runs that fall back locally reload with stores on.
     if args.mock:
         load_secret_stores = False
     elif is_inspection:
@@ -4606,10 +4487,6 @@ def _run_library_feed(args: argparse.Namespace, config: dict[str, object]) -> in
     scoped = _is_scoped_save_dir(args.save_dir)
     memory_dir = Path(args.save_dir).expanduser() if args.save_dir else library.DEFAULT_MEMORY_DIR
     output_dir = memory_dir.resolve()
-    # Scoped libraries (--save-dir) must not mix in the global briefing
-    # archive: a client-specific or publishable feed pulling unrelated default
-    # briefings could publish them publicly. The default library keeps the
-    # archive; a scoped one reads only its own directory.
     briefs_dir = (
         memory_dir / "briefings" if scoped else library.DEFAULT_BRIEFS_DIR
     )
@@ -4671,8 +4548,6 @@ def _run_library_feed(args: argparse.Namespace, config: dict[str, object]) -> in
         is_orphan = path.name not in current_brief_names
         if not (is_orphan and library.is_generated_brief_name(path.name)):
             continue
-        # A generated-looking name is not proof of ownership; only prune
-        # pages that carry the renderer's own marker.
         try:
             generated = html_render.LIBRARY_BRIEF_MARKER in path.read_text(
                 encoding="utf-8"
@@ -4735,7 +4610,6 @@ def _run_library_feed(args: argparse.Namespace, config: dict[str, object]) -> in
                 )
             return 1
 
-        # Keep the local artifacts useful as a record of the live publication.
         feed_path.write_text(
             feed.render_atom(
                 publishable_entries,
@@ -4809,9 +4683,6 @@ def _run_library_search(
                 memory_dir.resolve() / ".last30days-library.db"
                 if scoped else library_index.DEFAULT_LIBRARY_DB
             ),
-            # A scoped search must never merge in the shared store: one
-            # client's sightings would leak into another client's scope. A
-            # scoped store is read only if it exists inside the save dir.
             store_db_path=store_db,
         )
     except library_index.LibrarySearchUnavailable as exc:
@@ -4928,7 +4799,6 @@ def _looks_like_entity_topic(topic: str) -> bool:
         return False
     if any(w.startswith("@") for w in words):
         return True
-    # A theme reads as a phrase built from common words; an entity does not.
     common = {
         "best", "top", "how", "why", "what", "when", "vs", "versus", "guide",
         "tips", "review", "reviews", "news", "latest", "update", "updates",
@@ -4942,11 +4812,8 @@ def main() -> int:
     # Windows: Printing Press CLIs install off PATH; resolve them before any gate runs (#1434).
     health.add_managed_bin_dir_to_path()
     parser = build_parser()
-    # Use parse_known_args so setup sub-flags (--device-auth, --github,
-    # --openclaw) pass through without argparse hard-exiting.
     args, extra_argv = parser.parse_known_args()
     if args.as_of_date and dates.is_today(args.as_of_date):
-        # Naming today is a live run: every lane takes its live path.
         args.as_of_date = None
     option_argv = sys.argv[1:sys.argv.index("--")] if "--" in sys.argv else sys.argv[1:]
     option_tokens = {token.split("=", 1)[0] for token in option_argv}
@@ -4954,6 +4821,9 @@ def main() -> int:
         action.dest for action in parser._actions
         if any(option in option_tokens for option in action.option_strings)
     }
+    star_cmd_rc = _handle_exclusive_star_command(args, extra_argv, option_argv)
+    if star_cmd_rc is not None:
+        return star_cmd_rc
     if args.no_research_persistence:
         if (
             not args.research_only or not args.topic or args.discover is not None
@@ -4963,8 +4833,6 @@ def main() -> int:
             parser.error("--no-research-persistence requires --research-only and a topic without output or cache modes")
         args.save_dir = ""
     if args.record_fixtures and (args.diagnose or args.preflight):
-        # Reject before recording_requests() starts so read-only inspection
-        # never creates or truncates a fixture file on exit.
         flag = "--preflight" if args.preflight else "--diagnose"
         sys.stderr.write(f"[last30days] --record-fixtures cannot be combined with {flag}.\n")
         return 2
@@ -4987,6 +4855,107 @@ def _report_proxy_session() -> None:
             f"credits across {calls} paid call{'' if calls == 1 else 's'}\n"
         )
         sys.stderr.flush()
+
+
+def _handle_exclusive_star_command(
+    args: argparse.Namespace,
+    extra_argv: list[str],
+    option_argv: list[str],
+) -> int | None:
+    """Dispatch exclusive --dismiss-star-prompt / --star-repo commands before config/probes."""
+    if args.expected_login is not None and not args.star_repo:
+        sys.stderr.write("[last30days] --expected-login requires --star-repo.\n")
+        return 2
+    if not args.dismiss_star_prompt and not args.star_repo:
+        return None
+    if args.dismiss_star_prompt and args.star_repo:
+        sys.stderr.write(
+            "[last30days] pass --dismiss-star-prompt or --star-repo, not both.\n"
+        )
+        return 2
+
+    flag_name = "--dismiss-star-prompt" if args.dismiss_star_prompt else "--star-repo"
+    allowed_dests = (
+        {"dismiss_star_prompt"}
+        if args.dismiss_star_prompt
+        else {"star_repo", "expected_login"}
+    )
+    disallowed = sorted(args._explicit_options - allowed_dests)
+    if disallowed or bool(args.topic) or extra_argv or "--" in sys.argv[1:]:
+        sys.stderr.write(
+            f"[last30days] {flag_name} must be run alone without topics or other flags.\n"
+        )
+        return 2
+
+    # Reject repeated occurrences of the flag or --expected-login.
+    seen_counts: dict[str, int] = {}
+    for token in option_argv:
+        name = token.split("=", 1)[0]
+        if name in {"--dismiss-star-prompt", "--star-repo", "--expected-login"}:
+            seen_counts[name] = seen_counts.get(name, 0) + 1
+            if seen_counts[name] > 1:
+                sys.stderr.write(f"[last30days] {name} may only be specified once.\n")
+                return 2
+
+    from lib import quality_nudge
+
+    if args.dismiss_star_prompt:
+        ok, message = quality_nudge.dismiss_star_prompt()
+        stream = sys.stdout if ok else sys.stderr
+        stream.write(f"[last30days] {message}\n")
+        stream.flush()
+        return 0 if ok else 1
+
+    rc, message = quality_nudge.star_repo_via_gh(expected_login=args.expected_login)
+    stream = sys.stdout if rc == 0 else sys.stderr
+    stream.write(f"[last30days] {message}\n")
+    stream.flush()
+    return rc
+
+
+def _star_prompt_report_metrics(
+    report: schema.Report,
+    entity_reports: list[tuple[str, schema.Report]] | None,
+) -> tuple[int, int]:
+    reports = [item for _, item in entity_reports] if entity_reports else [report]
+    active_sources: set[str] = set()
+    total_items = 0
+    for current in reports:
+        for src, items in (current.items_by_source or {}).items():
+            if items:
+                active_sources.add(src)
+                total_items += len(items)
+    return len(active_sources), total_items
+
+
+def _emit_star_prompt_after_render(
+    args: argparse.Namespace,
+    config: dict[str, object],
+    *,
+    report: schema.Report,
+    entity_reports: list[tuple[str, schema.Report]] | None,
+    exit_code: int,
+    today: object = None,
+) -> None:
+    try:
+        from lib import quality_nudge
+        active_sources_count, total_items = _star_prompt_report_metrics(report, entity_reports)
+        star_offer = quality_nudge.evaluate_star_prompt(
+            args,
+            config,
+            exit_code=exit_code,
+            active_sources_count=active_sources_count,
+            total_items=total_items,
+            today=today,
+        )
+        if star_offer:
+            try:
+                sys.stderr.write(f"\n{star_offer}\n")
+                sys.stderr.flush()
+            except OSError:
+                pass
+    except Exception:
+        pass
 
 
 def _quality_research_results(report, diag, yt_fetch_stats):
@@ -5090,7 +5059,6 @@ class _ResearchStdin:
         self.document: dict | None = None
 
     def section(self, name: str) -> io.BytesIO | None:
-        # Defer the read until an enabled source or the planner needs its input.
         if len(self.fields) < 2 or name not in self.fields:
             return None
         if self.document is None:
@@ -5104,9 +5072,6 @@ class _ResearchStdin:
                 document = json.loads(raw.decode("utf-8"))
             except (OSError, ValueError, RecursionError, AttributeError) as exc:
                 self.parser.error(f"cannot read combined research stdin as UTF-8 JSON: {exc}")
-            # A second flag can be ignored by --search or EXCLUDE_SOURCES.
-            # Preserve the original bytes of a bare plan or envelope for the
-            # first consumer. A second active consumer will report its missing field.
             if (isinstance(document, dict) and self.fields.isdisjoint(document)
                     and ("subqueries" in document or "schema" in document)):
                 self.document = {}
@@ -5249,9 +5214,6 @@ def _main(
         )
         return 2
     if command_topic == "setup":
-        # Persisting a credential or managing local hook configs needs no
-        # config load (no Keychain / pass probes, no cookie policy), so these
-        # dispatch before get_config.
         store_key_present, store_key_name, _ = _split_store_key(extra_argv)
         disclosure_present, disclosure_answer, _ = _split_treg_disclosure(extra_argv)
         if store_key_present and disclosure_present:
@@ -5285,6 +5247,8 @@ def _main(
         and _will_tentatively_use_hosted_api(args, topic)
     )
     config = env.get_config(policy=config_policy)
+    if config.get("DATAFORTOK_API_KEY"):
+        config["_datafortok_stop"] = threading.Event()
     web_backend_origin = "--web-backend" if args.web_backend is not None else env.WEB_BACKEND_PIN_VAR
     try:
         args.web_backend = env.web_backend(config, args.web_backend)
@@ -5298,8 +5262,6 @@ def _main(
         config["_no_research_persistence"] = True
     if args.perplexity_search_type is not None:
         config["LAST30DAYS_PERPLEXITY_SEARCH_TYPE"] = args.perplexity_search_type
-    # One memo per command: comparison mode runs pipeline.run per entity in
-    # parallel, so the reset must not live inside the pipeline.
     http.reset_reddit_keyless_memo()
     reddit.reset_scrapecreators_memo()
     reddit_arctic.reset_memo()
@@ -5318,8 +5280,6 @@ def _main(
         and not (args.diagnose or args.preflight or args.welcome or args.cached_report)
         and reddit_session.gate(config)[0]
     ):
-        # Recorded fixtures are shared artifacts; a logged-in session's pages
-        # (and its cookie) must never reach one.
         sys.stderr.write(
             "[last30days] --record-fixtures refuses to run while the logged-in Reddit "
             "session is on. Re-run with --no-browser-cookies, or set "
@@ -5330,9 +5290,6 @@ def _main(
     resolved_corpus_dirs = corpus.resolve_directories(
         args.corpus, config.get("LAST30DAYS_CORPUS_DIRS")
     )
-    # EXCLUDE_SOURCES=corpus disables corpus retrieval entirely; the hosted
-    # privacy bypass below must use the same predicate, or hosted users with
-    # configured-but-excluded dirs silently lose the remote backend.
     excluded_sources = {
         value.strip().lower()
         for value in str(config.get("EXCLUDE_SOURCES") or "").split(",")
@@ -5370,9 +5327,6 @@ def _main(
             external_plan = _json.loads(plan_str)
         except _json.JSONDecodeError as exc:
             sys.stderr.write(f"[Planner] Invalid --plan JSON: {exc}\n")
-            # Fail fast instead of silently dropping to the internal planner
-            # and burning a paid run the user did not ask for. Mirrors the
-            # --plan file-read branch above and parse_competitors_plan.
             raise SystemExit(2)
         from lib import planner as _plan_validator
         try:
@@ -5387,23 +5341,12 @@ def _main(
     )
     _propagate_config_to_environ(config)
 
-    # Env-var fallback for --save-dir, mirroring the LAST30DAYS_STORE pattern below.
-    # Uses `is None` / `is not None` checks (not truthy `or`) at every layer so that
-    # `--save-dir ""`, `LAST30DAYS_MEMORY_DIR=""` (shell-export-empty), and explicit
-    # absence each correctly suppress save. An `or` chain would collapse the empty
-    # shell-export into the same path as unset, silently falling through to .env.
     if args.save_dir is None:
         env_val = os.environ.get("LAST30DAYS_MEMORY_DIR")
         args.save_dir = env_val if env_val is not None else config.get("LAST30DAYS_MEMORY_DIR")
 
-    # Surface SSH-routing config as an env var so library modules (e.g.
-    # youtube_yt) can read it without taking a config dependency. This
-    # routes yt-dlp through `ssh <host>` to bypass YouTube's bot-wall on
-    # datacenter IPs (see lib/youtube_yt.py for details).
     if config.get("LAST30DAYS_YOUTUBE_SSH_HOST") and "LAST30DAYS_YOUTUBE_SSH_HOST" not in os.environ:
         os.environ["LAST30DAYS_YOUTUBE_SSH_HOST"] = config["LAST30DAYS_YOUTUBE_SSH_HOST"]
-    # Surface YOUTUBE_PROXY / YT_PROXY so youtube_yt can read them without a
-    # config dependency. Shell-set values take precedence over .env values.
     if config.get("YOUTUBE_PROXY") and "YOUTUBE_PROXY" not in os.environ:
         os.environ["YOUTUBE_PROXY"] = config["YOUTUBE_PROXY"]
     if config.get("YT_PROXY") and "YT_PROXY" not in os.environ:
@@ -5439,16 +5382,20 @@ def _main(
             local_only_run=hosted_bypassed,
         )
         _add_preflight_research_writes(preflight, args, config)
+        handoff_only = args.nominate_only or args.judgments is not None
+        if args.output and not handoff_only and not preflight["network"]["hosted_mode"]:
+            try:
+                destination = Path(args.output).expanduser().resolve()
+            except (OSError, RuntimeError, ValueError) as exc:
+                sys.stderr.write(f"[last30days] Cannot resolve --output: {exc}\n")
+                return 2
+            preflight["local_writes"].append({"kind": "output", "path": str(destination)})
         if args.emit == "json":
             print(json.dumps(preflight, indent=2, sort_keys=True))
         else:
             print(permission_preflight.render_text(preflight), end="")
         return 0
 
-    # Handle doctor subcommand: topic-word dispatch mirroring setup (exact
-    # match only, so multi-word research topics containing "doctor" still
-    # research normally). Aggregates probes/descriptors/prescriptions into
-    # one grouped health surface; always exits 0.
     if command_topic == "doctor":
         from lib import doctor
         return doctor.run(
@@ -5471,7 +5418,6 @@ def _main(
     if command_topic == "queue cover" or command_topic.startswith("queue cover "):
         return _run_queue_cover(args, config, topic[len("queue cover") :].strip())
 
-    # Handle setup subcommand
     if command_topic == "setup":
         from lib import setup_wizard
         if "--openclaw" in extra_argv:
@@ -5498,20 +5444,15 @@ def _main(
                 results = setup_wizard.run_github_auth()
             else:
                 results = setup_wizard.run_full_device_auth()
-            # Persist the returned key so the paid sources activate on the next
-            # run, and mask it in stdout so the secret never lands in the host
-            # model's captured Bash output.
             api_key = results.get("api_key")
             status = results.get("status")
             if api_key:
                 if status == "success":
                     results["persisted"] = setup_wizard.write_api_key(env.CONFIG_FILE, api_key)
                 elif status == "already_registered":
-                    results["persisted"] = True  # key was already saved
+                    results["persisted"] = True
                 else:
                     results.setdefault("persisted", False)
-                # Mask for EVERY status that carries a key, not just success, so
-                # the raw secret never reaches the host model's captured stdout.
                 results["api_key"] = setup_wizard.mask_api_key(api_key)
             else:
                 results["persisted"] = False
@@ -5527,8 +5468,6 @@ def _main(
             config,
             allow_browser_cookies=reuse_browser_consent or fresh_browser_consent,
         )
-        # Keep only successful browsers, including distinct service winners;
-        # "auto" would also probe browsers that did not supply any cookies.
         found_browsers = dict.fromkeys(
             "firefox" if browser == "firefox-wsl" else browser
             for browser in results.get("cookies_found", {}).values()
@@ -5555,17 +5494,11 @@ def _main(
         sys.stderr.write(setup_wizard.get_setup_status_text(results) + "\n")
         return 0
 
-    # Reject whitespace-only save dirs for commands that consume save_dir
-    # (discover, drill, cached freshness, hosted/local research), while letting
-    # diagnostic/setup commands (doctor, --diagnose, setup) run and report the
-    # misconfiguration.
     if not args.diagnose:
         save_dir_exit = _validate_save_dir(args.save_dir)
         if save_dir_exit is not None:
             return save_dir_exit
 
-    # Bare --discover (no domain) is global trending, so the dispatch keys on
-    # "flag present" (is not None), never on the domain string's truthiness.
     if args.deep_research and not topic and not args.diagnose:
         sys.stderr.write(
             "[last30days] --deep-research requires a normal positional topic; "
@@ -5583,9 +5516,6 @@ def _main(
         if args.drill:
             sys.stderr.write("[last30days] --discover and --drill are mutually exclusive.\n")
             return 2
-        # Shared guards for EVERY discover invocation - the one-shot and all
-        # three protocol legs - hoisted here so no leg can drift: discovery
-        # sweeps live listings (never --as-of) and has no HTML pipeline yet.
         if args.as_of_date:
             sys.stderr.write(
                 "[last30days] --as-of cannot be used with --discover because discovery "
@@ -5595,9 +5525,6 @@ def _main(
         if args.emit == "html" or args.publish_html:
             sys.stderr.write("[last30days] discovery mode does not support HTML publishing yet.\n")
             return 2
-        # The three protocol legs are one-leg-per-invocation: each pairing
-        # below asks for two legs at once, so name the combination and stop.
-        # (--judgments/--angles dispatch on presence, never path truthiness.)
         for first, second, conflict in (
             ("--nominate-only", "--judgments", args.nominate_only and args.judgments is not None),
             ("--nominate-only", "--finalize", args.nominate_only and args.finalize),
@@ -5619,9 +5546,6 @@ def _main(
             args.nominate_only or args.judgments is not None or args.finalize
         )
         if protocol_leg and args.mock and not args.save_dir:
-            # Truthiness is right here: an empty --save-dir/env value means
-            # "no save dir", and handoff state would land in the real config
-            # dir - a side effect mock runs must never have.
             sys.stderr.write(
                 "[last30days] mock protocol legs require --save-dir to stay "
                 "side-effect-free: --mock with --nominate-only/--judgments/"
@@ -5629,10 +5553,6 @@ def _main(
                 "config dir.\n"
             )
             return 2
-        # --discover --judgments runs a multi-wave enrichment batch with its own
-        # LAST30DAYS_ENRICH_BUDGET_SECONDS (default 450s) budget; injecting the
-        # 280s foreground cutoff here aborts transcript backfill and reranking
-        # for every topic finalizing past 280s.
         if args.judgments is None:
             config = {**config, "_finalization_deadline": finalization_deadline}
         if protocol_leg:
@@ -5640,16 +5560,12 @@ def _main(
         return _run_discover(args, config)
 
     if args.discover_shallow and not args.diagnose:
-        # Without --discover this flag would silently no-op into a full
-        # research run - reject it instead of ignoring the requested mode.
         sys.stderr.write(
             "[last30days] --discover-shallow only applies to --discover runs; "
             "add --discover [domain] or drop the flag.\n"
         )
         return 2
 
-    # Same orphan rule for every protocol-leg flag: without --discover each
-    # would silently no-op into a normal research run.
     if not args.diagnose:
         for flag_label, present in (
             ("--nominate-only", args.nominate_only),
@@ -5724,22 +5640,12 @@ def _main(
             print(f"Error: {exc}", file=sys.stderr)
             return 2
 
-    # Reject a misspelled configured register before remote submission or any
-    # local source retrieval. Excluded modes resolve to default and remain
-    # unaffected by the register setting.
     try:
         _audience_register_for_run(args, config, None)
     except ValueError as exc:
         sys.stderr.write(f"[last30days] {exc}\n")
         return 2
 
-    # Remote API path: when BOTH LAST30DAYS_API_KEY and LAST30DAYS_API_BASE are
-    # set (and --mock is not), the search runs through the configured remote API
-    # instead of local sources; no local provider keys are needed (see
-    # lib/hosted.py). With either env var unset, behavior below is byte-identical
-    # to local-only runs - there is no built-in endpoint. LAST30DAYS_API_MODE=proxy
-    # keeps the run local and sends only paid provider calls through the API
-    # key's metered proxy (lib/proxy.py).
     if topic and env.proxy_mode_requested() and not proxy.configured():
         sys.stderr.write(
             "[last30days] LAST30DAYS_API_MODE=proxy needs LAST30DAYS_API_KEY and an https "
@@ -5753,11 +5659,6 @@ def _main(
         sys.stderr.write(
             "[last30days] Local corpus configured; bypassing the hosted backend so files stay on this machine.\n"
         )
-    # An explicit --perplexity-search-type is per-invocation intent the hosted
-    # backend cannot honor, so it runs locally, but only when a direct
-    # PERPLEXITY_API_KEY can apply it; otherwise the switch would trade hosted
-    # coverage for nothing. Key on the parsed CLI flag only: a value from
-    # LAST30DAYS_PERPLEXITY_SEARCH_TYPE must never move routing.
     elif (
         topic
         and args.perplexity_search_type is not None
@@ -5781,8 +5682,6 @@ def _main(
         and not args.deep_research
         and (args.perplexity_search_type is None or not config.get("PERPLEXITY_API_KEY"))
     )
-    # Validate hosted-only clarification flags before reloading local cookies or
-    # Keychain/pass secrets on a local bypass.
     if (args.clarify_angle is not None or args.clarify_broadly) and not (
         topic and not args.diagnose and uses_hosted_api
     ):
@@ -5812,15 +5711,14 @@ def _main(
             or not config_policy.load_secret_stores
         )
     ):
-        # Confirmed local fallback (corpus or direct Perplexity key); reload
-        # secret stores (and browser cookies only when research can run, never
-        # on a LAW-7-blocked HTML cache-reuse lookup).
         config = env.get_config(
             policy=env.ConfigLoadPolicy(
                 browser_cookies=target_browser_mode,
                 load_secret_stores=True,
             )
         )
+        if config.get("DATAFORTOK_API_KEY"):
+            config["_datafortok_stop"] = threading.Event()
         if web_backend_origin == "--web-backend":
             config['_web_backend_override'] = args.web_backend
             config['_web_backend_origin'] = web_backend_origin
@@ -5888,15 +5786,12 @@ def _main(
                 "backend; no reddit.com cookie is read.\n"
             )
         if args.x_posts is not None:
-            # The envelope is a local-engine contract; the remote API has no
-            # lane to receive it.
             sys.stderr.write(
                 "[last30days] --x-posts is not supported by the hosted backend; "
                 "run locally or omit --x-posts.\n"
             )
             return 2
         if args.reddit_threads is not None:
-            # Host thread refs are a local-engine contract too.
             sys.stderr.write(
                 "[last30days] --reddit-threads is not supported by the hosted backend; "
                 "run locally or omit --reddit-threads.\n"
@@ -5948,9 +5843,6 @@ def _main(
     requested_sources = resolve_requested_sources(args.search, config)
     if args.deep_research:
         requested_sources = add_deep_research_source(requested_sources)
-    # Explicit --trustpilot-domain is user intent: activate the opt-in source
-    # before diagnose/run so the flag cannot silently no-op (#873). Auto-resolve
-    # hints are applied later and must not call this path.
     cli_trustpilot_domain = (
         args.trustpilot_domain.strip() if args.trustpilot_domain else ""
     )
@@ -5960,9 +5852,6 @@ def _main(
             requested_sources,
             reason=f"--trustpilot-domain={cli_trustpilot_domain}",
         )
-    # Explicit --telegram-sources is user intent: activate the opt-in source
-    # before diagnose/run so the flag cannot silently no-op (same pattern as
-    # Trustpilot #873). Sets TELEGRAM_SOURCES in config for pipeline.
     cli_telegram_sources = (
         args.telegram_sources.strip() if args.telegram_sources else ""
     )
@@ -5972,10 +5861,6 @@ def _main(
             requested_sources,
             channels=cli_telegram_sources,
         )
-    # --devto-tags activates the off-by-default dev.to source for this run
-    # (the --trustpilot-domain pattern): carried on config for the dispatch,
-    # and appended to an explicit or default --search list so it is not
-    # filtered back out. EXCLUDE_SOURCES=devto still wins in the pipeline.
     cli_devto_tags = [
         t.strip() for t in (args.devto_tags or "").split(",") if t.strip()
     ]
@@ -6021,8 +5906,6 @@ def _main(
             config["_podcast_channels"] = valid_pod_ch
             if requested_sources is not None and "podcasts" not in requested_sources:
                 requested_sources = [*requested_sources, "podcasts"]
-    # Host-fetched X envelope: validated before diagnose so a present
-    # envelope plans X in (available_sources) and a bad one fails closed here.
     x_posts_envelope: x_envelope.Envelope | None = None
     if args.x_posts is not None:
         if not topic:
@@ -6044,8 +5927,6 @@ def _main(
         except x_envelope.EnvelopeContractError as exc:
             sys.stderr.write(f"[last30days] {exc.message}\n")
             return 2
-    # Host-found Reddit thread refs: validated before any research so a bad
-    # file fails closed here and the report cache binds to its digest.
     reddit_threads_envelope: reddit_envelope.Envelope | None = None
     reddit_excluded = "reddit" in {
         token.strip().lower() for token in str(config.get("EXCLUDE_SOURCES") or "").split(",")
@@ -6053,8 +5934,6 @@ def _main(
     if args.reddit_threads is not None and (
         reddit_excluded or (requested_sources is not None and "reddit" not in requested_sources)
     ):
-        # Reddit is not part of this run: the file is never read, so it can
-        # neither stop the run nor change the report cache key.
         sys.stderr.write("[last30days] --reddit-threads ignored: Reddit is not searched this run.\n")
         args.reddit_threads = None
     if args.reddit_threads is not None:
@@ -6074,8 +5953,6 @@ def _main(
         except reddit_envelope.EnvelopeContractError as exc:
             sys.stderr.write(f"[last30days] {exc.message}\n")
             return 2
-    # Host-found TikTok / Instagram URLs: validated up front like the Reddit
-    # refs. Only the keyless short-form lane reads them.
     shortform_urls_envelope: shortform_envelope.Envelope | None = None
     if args.shortform_urls is not None:
         excluded = {
@@ -6125,14 +6002,9 @@ def _main(
             diag["research_backend"] = "hosted" if uses_hosted_api else "local"
         print(json.dumps(diag, indent=2, sort_keys=True))
         if not uses_hosted_api and treg.disclosure_pending(config):
-            # The JSON shape is frozen, so the pending question rides stderr.
             sys.stderr.write(treg.DISCLOSURE_PENDING_NOTICE + "\n")
         return 0
 
-    # Per-entity host-fetched X envelopes are validated here, on the main
-    # thread and BEFORE the report-cache lookup, so a bad or stale one fails
-    # closed (exit 2) instead of silently dropping that entity inside the
-    # fan-out or being served from a cache built while it was still valid.
     comp_plan = parse_competitors_plan(args.competitors_plan)
     try:
         _attach_entity_envelopes(comp_plan, args)
@@ -6203,8 +6075,6 @@ def _main(
         )
         sys.stderr.flush()
 
-    # LAW 7: an agent host that skipped --plan stops before live diagnostics,
-    # auto-resolve, the internal planner, or any source retrieval can spend.
     law7_exit = _law7_host_plan_gate(args, topic)
     if law7_exit is not None:
         return law7_exit
@@ -6222,8 +6092,6 @@ def _main(
     if args.deep_research:
         from lib import perplexity
 
-        # Deep Research defaults to a 600s Perplexity wait; anchor the command
-        # finalization cutoff past that timeout plus a finalization reserve.
         research_finalization_deadline = (
             command_started
             + perplexity.deep_timeout_seconds(config)
@@ -6234,18 +6102,12 @@ def _main(
         research_finalization_deadline = finalization_deadline
     config = {**config, "_finalization_deadline": research_finalization_deadline}
 
-    # Competitor sub-runs shallow-copy this config. The shared object makes the
-    # paid Perplexity cap command-wide and thread-safe across that fanout. Keep
-    # this runtime-only object out of the safe diagnose configuration contract.
     config["_perplexity_paid_budget"] = pipeline.PaidSourceBudget()
 
     progress = ui.ProgressDisplay(topic, show_banner=True)
     progress.start_processing()
 
     depth = "deep" if args.deep else "quick" if args.quick else "default"
-    # CLI overrides for the depth profile's result caps (issue #716). Stashed on
-    # config so pipeline.run() can apply them without widening its signature; the
-    # comparison path inherits them via `entity_config = dict(config)`.
     if args.max_results is not None:
         config["_max_results"] = args.max_results
     if args.max_per_source is not None:
@@ -6259,25 +6121,11 @@ def _main(
         tiktok_hashtags = [h.strip().lstrip("#") for h in args.tiktok_hashtags.split(",") if h.strip()] if args.tiktok_hashtags else None
         tiktok_creators = [c.strip().lstrip("@") for c in args.tiktok_creators.split(",") if c.strip()] if args.tiktok_creators else None
         ig_creators = [c.strip().lstrip("@") for c in args.ig_creators.split(",") if c.strip()] if args.ig_creators else None
-        # Auto-resolve: use web search to discover subreddits/handles before planning.
-        # This is the engine-side equivalent of SKILL.md Steps 0.55/0.75 for platforms
-        # without WebSearch (OpenClaw, Codex, raw CLI).
         repos_from_auto_resolve = False
         trustpilot_domain_is_hint = False
         x_handle_from_auto = False
         github_user_from_auto = False
         auto_official_site = ""
-        # Resolve automatically for entity-shaped topics even without the flag.
-        # A person or company topic whose handle the user did not supply is the
-        # case where first-party evidence is hardest to protect: the handle is
-        # absent from the topic and may never appear in retrieved mentions, so
-        # nothing downstream can identify the subject's own posts. One web
-        # search closes that. If it returns nothing, pipeline.run skips the X
-        # relevance floor entirely — a noisier report beats losing evidence.
-        # Skipped when a handle was already supplied, when an external plan
-        # owns resolution, or in mock runs.
-        # A person run resolves who the person is before the X-handle gate:
-        # a handle on their profile or bio page changes which lanes run.
         person_ctx = _person_resolve_step(args, topic, config, requested_sources)
         if person_ctx is not None:
             config["_person"] = person_ctx
@@ -6302,55 +6150,39 @@ def _main(
             )
 
         if args.auto_resolve and not external_plan:
+            if args.mock:
+                sys.stderr.write("[AutoResolve] --auto-resolve requires live search. Omit it for --mock.\n")
+                return 2
             from lib import resolve
             resolution = resolve.auto_resolve(auto_resolve_topic, config, date_range=requested_window)
             if resolution.get("subreddits") and not subreddits:
                 subreddits = resolution["subreddits"]
                 sys.stderr.write(f"[AutoResolve] Subreddits: {', '.join(subreddits)}\n")
-            # A person run takes handles only from the host or the person's own
-            # profile and bio page; one picked by counting mentions may be a
-            # namesake's.
             if resolution.get("x_handle") and not args.x_handle and person_ctx is None:
                 args.x_handle = resolution["x_handle"]
                 x_handle_from_auto = True
                 sys.stderr.write(f"[AutoResolve] X handle: @{args.x_handle}\n")
-            # Empty x_handle is intentional: do not invent a lexical stand-in.
-            # pipeline.run treats an unidentified subject as "skip the X floor".
             if resolution.get("github_user") and not args.github_user and person_ctx is None:
                 args.github_user = resolution["github_user"]
                 github_user_from_auto = True
                 sys.stderr.write(f"[AutoResolve] GitHub user: @{args.github_user}\n")
             if resolution.get("github_repos") and not args.github_repo:
                 args.github_repo = ",".join(resolution["github_repos"])
-                # auto_resolve already canonicalized via canonicalize_github_repos(cap=5);
-                # mark so we don't re-canonicalize below and clobber its relevance order.
                 repos_from_auto_resolve = True
                 sys.stderr.write(f"[AutoResolve] GitHub repos: {args.github_repo}\n")
             if resolution.get("trustpilot_domain") and not args.trustpilot_domain:
-                # Hint provenance matters: only user-set flags are verbatim-final;
-                # a resolved hint retries via the CLI search when it misses.
                 args.trustpilot_domain = resolution["trustpilot_domain"]
                 trustpilot_domain_is_hint = True
                 sys.stderr.write(f"[AutoResolve] Trustpilot domain: {args.trustpilot_domain} (hint)\n")
             if resolution.get("trustpilot_domain") and person_ctx is None:
-                # The brand's review-page domain is its own site. A person run
-                # skips it: a host whose label matches the bare name may be a
-                # namesake's site.
                 auto_official_site = resolution["trustpilot_domain"]
             if resolution.get("context"):
-                # Inject context into external_plan metadata for the planner to use
                 if not external_plan:
-                    external_plan = None  # planner will use its own, but with context
-                # Store context for the planner prompt injection
+                    external_plan = None
                 config["_auto_resolve_context"] = resolution["context"]
                 sys.stderr.write(f"[AutoResolve] Context: {resolution['context'][:80]}...\n")
 
-        # The brand's homepage links its own X and GitHub accounts: the most
-        # reliable first-party source, and keyless. A user flag wins over the
-        # homepage; the homepage wins over a handle auto-resolve picked by
-        # counting mentions in search results.
         official_site = (args.official_site or "").strip() or auto_official_site
-        # Today's homepage cannot establish which account the site linked at a past cutoff.
         if official_site and not args.mock and not dates.historical_cutoff(args.as_of_date):
             from lib import resolve as resolve_lib
             socials = resolve_lib.official_site_socials(official_site)
@@ -6374,11 +6206,7 @@ def _main(
         trustpilot_domain = args.trustpilot_domain.strip() if args.trustpilot_domain else None
 
         comp_enabled, comp_count, comp_explicit = resolve_competitors_args(args)
-        # comp_plan was parsed, and its per-entity envelopes validated, before
-        # the report-cache lookup above.
 
-        # Plan-level trustpilot_domain pins are the same user intent as the CLI
-        # flag (already activated above). Auto-resolve hints must not activate.
         if plan_has_explicit_trustpilot_domain(comp_plan):
             requested_sources = activate_trustpilot_for_explicit_domain(
                 config,
@@ -6386,10 +6214,6 @@ def _main(
                 reason="competitors-plan trustpilot_domain",
             )
 
-        # Only canonicalize when repos came from a user-supplied --github-repo flag.
-        # When repos_from_auto_resolve is True, auto_resolve already ran
-        # canonicalize_github_repos(cap=5) and ranked by relevance; re-running here
-        # with cap=None can re-sort by topic-slug match and lose that ordering.
         if github_repos and not repos_from_auto_resolve:
             from lib import resolve as resolve_lib
             original_github_repos = github_repos[:]
@@ -6400,8 +6224,6 @@ def _main(
                     f"{','.join(original_github_repos)} -> {','.join(github_repos)}\n"
                 )
 
-        # Polymarket disambiguation: if user passed --polymarket-keywords,
-        # store on config so the polymarket adapter can filter matches.
         if args.polymarket_keywords:
             keywords = [
                 k.strip().lower()
@@ -6411,17 +6233,8 @@ def _main(
             if keywords:
                 config["_polymarket_keywords"] = keywords
 
-        # Product keyword for the amazon source. Carried on config rather than
-        # threaded through the run signature (the _polymarket_keywords idiom):
-        # it is one optional string consumed in exactly two places.
         if getattr(args, "amazon_query", None):
             config["_amazon_query"] = args.amazon_query.strip()
-            # Unlike --trustpilot-domain, this flag deliberately does NOT
-            # auto-activate its source: the lane spends metered credits, so
-            # turning it on stays an explicit request. But silence is the
-            # wrong failure mode -- a model that resolves the keyword and
-            # forgets the --search token would otherwise get no signal at
-            # all that the flag did nothing.
             _amazon_requested = (
                 (requested_sources and "amazon" in requested_sources)
                 or "amazon" in str(config.get("INCLUDE_SOURCES") or "").lower()
@@ -6433,9 +6246,6 @@ def _main(
                     "or set INCLUDE_SOURCES=amazon. Ignoring the keyword.\n"
                 )
 
-        # Advertiser page override for the meta_ads source. Same shape as
-        # --amazon-query (config-carried, warn-not-activate) and for the same
-        # reason: the lane spends metered credits per call.
         if getattr(args, "meta_ads_page", None):
             page_id = parse_meta_ads_page(args.meta_ads_page)
             if not page_id:
@@ -6458,8 +6268,6 @@ def _main(
                         "Ignoring the page.\n"
                     )
 
-        # vs-mode / plan routing: split a vs-topic into main + peers unless
-        # discover-N or an explicit --competitors-list already decided who runs.
         topic, comp_enabled, comp_count, comp_explicit = apply_vs_competitor_routing(
             topic,
             competitors_flag=args.competitors,
@@ -6468,12 +6276,6 @@ def _main(
             comp_explicit=comp_explicit,
             comp_plan=comp_plan,
         )
-        # Which company the topic names, from Wikidata. Like the homepage
-        # lookup above it needs no key and does not depend on who planned the
-        # run, so it happens with or without a host plan. Each entity of a
-        # comparison is resolved on its own, after the split.
-        # ``--ticker`` is the host's own answer for the main topic. Passed, it
-        # is the only ticker source, checked against Yahoo after the run.
         host_tickers = (
             yahoo_finance.parse_host_tickers(args.ticker)
             if (args.ticker or "").strip() and not args.mock else None
@@ -6486,12 +6288,8 @@ def _main(
             topic, mock=args.mock, config=config, host_ticker=host_tickers is not None,
             patent_lane=patent_lane_wanted,
         )
-        # The jobs lane reads the company from here; each comparison peer
-        # replaces it with its own.
         host_companies = _host_companies(args.company)
         host_names = [company["name"] for company in host_companies]
-        # The company's patent filings over the run's own window, fetched
-        # beside the pipeline and collected when it returns.
         patent_lane = None
         if patent_lane_wanted:
             patent_lane = patents.start(
@@ -6507,23 +6305,17 @@ def _main(
                 else _host_company_sites(host_companies, mock=args.mock, config=config)
             ),
         )
-        # What makes the run about a company: with any of it, a host plan
-        # that does not name the jobs lane gets it on its primary subquery.
         config["_company_signal"] = _company_signal(
             main_company, host_tickers, official_site, host_names,
             jobs_board=args.jobs_board or "",
         )
         if (args.jobs_board or "").strip():
-            # The board URL the host found by web search; the jobs lane reads
-            # it first and checks whose board it is.
             config["_jobs_board"] = args.jobs_board.strip()
         if comp_enabled:
             config["_perplexity_paid_budget"] = pipeline.PaidSourceBudget(
                 owner=topic,
             )
 
-        # Plan alone with zero peers (empty/invalid JSON object, or all entries
-        # skipped) must not fall through to discover-N with a misleading abort.
         if (
             comp_enabled
             and not comp_explicit
@@ -6537,9 +6329,6 @@ def _main(
             )
             return 2
 
-        # Dedicated subs ride the config dict (already threaded to every source
-        # fetch) so the keyless Reddit path can pull them floor-exempt without
-        # widening pipeline.run / _retrieve_stream signatures.
         if dedicated_subreddits:
             config["_dedicated_subreddits"] = dedicated_subreddits
 
@@ -6589,14 +6378,10 @@ def _main(
                 "context": main_config.get("_auto_resolve_context", "") or "",
                 **main_company,
             }
-            # The share-price window of a listed company. A mock run resolved
-            # no company, so it never reaches the price CLI, and neither does
-            # a run with EXCLUDE_SOURCES=yahoo_finance.
             if host_tickers is None:
                 yahoo_finance.attach_market_data(r, main_company, main_config)
                 return r
             checked = yahoo_finance.attach_host_tickers(r, host_tickers, main_config)
-            # The company Wikidata named stays; the host's fills an empty one.
             host_company = checked.pop("company", "")
             r.artifacts["resolved"].update(checked)
             if host_company:
@@ -6615,7 +6400,10 @@ def _main(
             if comp_explicit:
                 discovered = comp_explicit
             else:
-                if not resolve_mod._has_backend(config) and not args.mock:
+                if args.mock:
+                    sys.stderr.write("[Competitors] For --mock, supply peers with --competitors-list or a vs-topic.\n")
+                    return 2
+                if not resolve_mod._has_backend(config):
                     sys.stderr.write(
                         "[Competitors] Cannot auto-discover peers without help.\n"
                         "\n"
@@ -6659,12 +6447,6 @@ def _main(
                     )
                     return 2
 
-            # run_competitor_fanout keys its results by label, so two
-            # submissions sharing one collapse to a single report while the
-            # returned list still carries two entries. That yields a
-            # comparison of an entity against itself, and it hides a failed
-            # main topic from the survivor check below: the duplicate peer's
-            # report answers for the label the main run was supposed to fill.
             distinct_peers: list[str] = []
             claimed_labels = {comparison_label_key(topic)}
             for peer in discovered:
@@ -6686,15 +6468,7 @@ def _main(
                 return 2
             discovered = distinct_peers
             config["_comparison_entity_count"] = 1 + len(discovered)
-            # Each entity's jobs lane leaves every entity's name out of the
-            # story terms it searches its board for.
             config["_comparison_entities"] = [topic, *discovered]
-            # Snapshot an immutable-by-convention base dict before fan-out
-            # spawns worker threads so no thread iterates or mutates a shared
-            # config concurrently.
-            # One treg client for the whole comparison, made after the entity
-            # count sets its caps and before the per-entity copies, so every
-            # entity shares those caps and a 402 stops them all.
             treg.shared(config)
             peer_base_config = dict(config)
             main_run_config = dict(peer_base_config)
@@ -6734,9 +6508,6 @@ def _main(
                 # place it would render one brand's ads as every peer's.
                 entity_config.pop("_meta_ads_page", None)
                 entity_config.pop("_dedicated_subreddits", None)
-                # Auto-discovered peers come from external search titles (e.g. Exa),
-                # never from user input, so an r/<name> mention in a peer title
-                # must not grant access to private or quarantined subreddits.
                 if peers_auto_discovered:
                     entity_config["_reddit_named_subreddits"] = frozenset()
                 else:
@@ -6749,7 +6520,6 @@ def _main(
                 if plan_entry.get("polymarket_hints"):
                     entity_config["_polymarket_hints"] = plan_entry["polymarket_hints"]
                 if plan_entry.get("amazon_query"):
-                    # The peer's own keyword, never the main topic's.
                     entity_config["_amazon_query"] = plan_entry["amazon_query"]
                 resolved = {
                     "entity": entity,
@@ -6760,10 +6530,6 @@ def _main(
                     "trustpilot_domain": "",
                     "context": "",
                 }
-                # Skip engine-internal auto_resolve when the hosting model
-                # pre-resolved via --competitors-plan (saves a redundant
-                # round-trip and makes per-entity Step 0.55 purely
-                # hosting-model-driven).
                 plan_covers_fully = bool(plan_entry.get("x_handle")) and bool(
                     plan_entry.get("subreddits")
                 )
@@ -6787,7 +6553,6 @@ def _main(
                     resolved["trustpilot_domain"] = r.get("trustpilot_domain", "") or ""
                     resolved["context"] = r.get("context", "") or ""
                 kwargs = subrun_kwargs_for(entity, plan_entry, resolved=resolved)
-                # Record effective per-entity targeting for the Resolved block.
                 resolved_effective = {
                     "entity": entity,
                     "x_handle": kwargs["x_handle"] or "",
@@ -6841,12 +6606,6 @@ def _main(
                 competitors=discovered,
                 competitor_runner=_competitor_runner,
             )
-            # run_competitor_fanout drops a failed sub-run from the list, and
-            # the render takes entity_reports[0] as the comparison's subject.
-            # Without this check, a main topic that raised while >=2 peers
-            # succeeded silently promoted a competitor to be the subject: the
-            # report was headed by that peer, saved under its slug, and the
-            # topic the user actually asked about went unmentioned.
             survived = {label for label, _ in entity_reports}
             dropped = [
                 label for label in (topic, *discovered) if label not in survived
@@ -6870,8 +6629,6 @@ def _main(
                 return 1
             report = entity_reports[0][1]
             if dropped:
-                # A narrower comparison than the user asked for is a result
-                # they need to see, not a silent substitution.
                 report.warnings.append(
                     "Comparison is incomplete: "
                     f"{len(dropped)} of {len(discovered) + 1} entities failed and "
@@ -6881,7 +6638,6 @@ def _main(
             entity_reports = None
             report = _main_runner()
     except pipeline.NoRequestedSourceAvailable as exc:
-        # A setup problem, not a crash: say what to do instead of a traceback
         progress.end_processing()
         sys.stderr.write(f"{exc}\n")
         return 2
@@ -6919,8 +6675,6 @@ def _main(
             )
             sys.stderr.flush()
 
-    # Show quality nudge if applicable. Explicit hiring-signal runs are
-    # intentionally jobs-focused, so generic source setup advice is noise.
     if not args.hiring_signals:
         try:
             from lib import quality_nudge
@@ -6935,9 +6689,6 @@ def _main(
         except Exception:
             pass
 
-    # Signal to render_compact whether pre-research flags were supplied.
-    # Used to emit a Pre-Research Status warning when the model skipped
-    # Step 0.5 / 0.55 and invoked the engine bare on an eligible topic.
     pre_research_flags_present = bool(
         args.x_handle
         or args.github_user
@@ -6956,6 +6707,13 @@ def _main(
         if x_omission:
             sys.stderr.write(f"\n{x_omission}\n")
             sys.stderr.flush()
+    _emit_star_prompt_after_render(
+        args,
+        config,
+        report=report,
+        entity_reports=entity_reports,
+        exit_code=exit_code,
+    )
     return exit_code
 
 

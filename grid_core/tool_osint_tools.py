@@ -135,8 +135,8 @@ def _webcam_search(query: str) -> str:
                                     ip_url = f"http://{ip_match.group(1)}/"
                                     if ip_url not in feed_ips:
                                         feed_ips.add(ip_url)
-                        except:
-                            pass
+                        except Exception as exc:
+                            note_swallowed(exc, "tool_osint_tools._webcam_search")
                     for i, (label, url) in enumerate(unique[:15], 1):
                         lbl = (label.strip()[:40] + "..") if len(label.strip()) > 42 else label.strip()
                         lines.append(f"     [{i:02d}] {lbl:40s}  {url}")
@@ -216,8 +216,8 @@ def _webcam_search(query: str) -> str:
                     if ip not in seen_ips:
                         seen_ips.add(ip)
                         found_cams.append(("Shodan", f"http://{ip}:80"))
-        except:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "tool_osint_tools._webcam_search")
 
         # ── Search B: DuckDuckGo targeted camera queries ──
         search_queries = []
@@ -245,8 +245,8 @@ def _webcam_search(query: str) -> str:
                             ips = _extract_ips(href + " " + text)
                             for url_str in ips:
                                 found_cams.append((text[:40], url_str))
-            except:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "tool_osint_tools._webcam_search")
 
         # ── Search C: FOFA / Censys public pages ──
         try:
@@ -259,8 +259,8 @@ def _webcam_search(query: str) -> str:
                     if ip not in seen_ips:
                         seen_ips.add(ip)
                         found_cams.append(("ZoomEye", f"http://{ip}"))
-        except:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "tool_osint_tools._webcam_search")
 
         # ── Display Results ──
         if found_cams:
@@ -695,8 +695,8 @@ def _osint_impl(query: str) -> str:
             try:
                 dork_out = _dork_search(dcat)
                 report_sections.append(f"\n{sec}\n  DORK ENRICHMENT: {dcat}\n{sec}\n{dork_out}")
-            except:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "tool_osint_tools._osint_impl")
 
     return "\n".join(report_sections)
 

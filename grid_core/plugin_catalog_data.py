@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 SUPERPOWERS_COMMIT = "522986dabe61efd8bee711a6ffe30df679cf6195"
-BUGHUNTER_COMMIT = "224ed6eeb34408612d5e83971088cb7fc0d136a0"
+BUGHUNTER_COMMIT = "f2fbee552cee50e7154e843220fed447db42cd98"
 MATTPOCOCK_SKILLS_COMMIT = "6634aff3416b6cd9cc6ac825ab68349096ff35eb"
 GEMINI_SKILLS_COMMIT = "f4f25e3c8b55af599231b0a00f97dfd56d031cb2"
 MENGTO_SKILLS_COMMIT = "e822e1e038c94172ed35ecf986c81249795bb7a8"
@@ -64,7 +64,7 @@ ENTRIES: List[Dict[str, Any]] = [
         "kind": "skill-pack",
         "category": "security",
         "license": "MIT (code) + CC-BY-4.0 (content)",
-        "description": "20 curated authorized-security skills (methodology, triage, evidence, report, web hunt classes). For owned/authorized targets only.",
+        "description": "21 curated authorized-security skills (methodology, triage, evidence, report, web hunt classes). For owned/authorized targets only.",
         "bundled": True,
         "installed_path": "skill_library/bb-methodology",
         "importable": False,

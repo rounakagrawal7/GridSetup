@@ -40,6 +40,9 @@ export const SLASH_COMMANDS: SlashCommand[] = [
 export const WEB_CLIENT_COMMANDS: SlashCommand[] = [
   { name: "/dna", description: "Open the DNA workspace", source: "client" },
   { name: "/canvas", description: "Open the Canvas workspace", source: "client" },
+  { name: "/meetings", description: "Open the Meeting Notes workspace", source: "client" },
+  { name: "/pilot", description: "Open Pilot Mode approvals", source: "client" },
+  { name: "/reviews", description: "Open Design Review and Coding Fleet cards", source: "client" },
   { name: "/settings", description: "Open Settings", source: "client" },
 ];
 

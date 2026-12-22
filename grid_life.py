@@ -6,6 +6,8 @@ be tested without a model, network, terminal, or the full tool registry.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import argparse
 import json
 import os
@@ -155,8 +157,8 @@ class LifeEngine:
                 "ALTER TABLE life_goals ADD COLUMN IF NOT EXISTS "
                 "goal_type VARCHAR DEFAULT 'once'"
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_life.LifeEngine._ensure_schema")
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS life_commitments (
                 id VARCHAR PRIMARY KEY,

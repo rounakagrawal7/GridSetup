@@ -1,3 +1,4 @@
+import ast
 import re
 import unittest
 from pathlib import Path
@@ -87,6 +88,79 @@ class ConsistencyTests(unittest.TestCase):
         ]
         self.assertEqual(missing, [])
         self.assertEqual(len(doc.tables[-1].rows), 1 + len(grid_agent.Tools.registry))
+
+    def test_no_silent_broad_except_pass(self):
+        paths = sorted(ROOT.glob("*.py"))
+        for folder in (ROOT / "grid_core", ROOT / "tools"):
+            if folder.is_dir():
+                paths.extend(sorted(folder.rglob("*.py")))
+        offenders = []
+        for path in paths:
+            if "__pycache__" in path.parts:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ExceptHandler):
+                    continue
+                if len(node.body) != 1 or not isinstance(node.body[0], ast.Pass):
+                    continue
+                typ = ast.unparse(node.type) if node.type else "Exception"
+                if typ in ("Exception", "BaseException"):
+                    offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+        self.assertEqual(offenders, [])
+
+    def test_tui_mixins_extracted(self):
+        source = (ROOT / "grid_tui.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        cls = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.ClassDef) and node.name == "GridTuiApp"
+        )
+        bases = [ast.unparse(base) for base in cls.bases]
+        for base in (
+            "HostApiTuiMixin",
+            "LifeTuiMixin",
+            "DnaTuiMixin",
+            "ToolsTuiMixin",
+            "App",
+        ):
+            self.assertIn(base, bases)
+        direct = {
+            node.name
+            for node in cls.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        for extracted in (
+            "start_api_host",
+            "_life_running",
+            "start_life",
+            "refresh_dna_rooms",
+            "prompt_tool_run",
+        ):
+            self.assertNotIn(extracted, direct)
+        mixins = {
+            "grid_core/tui_host_api.py": ("HostApiTuiMixin", "start_api_host"),
+            "grid_core/tui_life.py": ("LifeTuiMixin", "start_life"),
+            "grid_core/tui_dna.py": ("DnaTuiMixin", "refresh_dna_rooms"),
+            "grid_core/tui_tools.py": ("ToolsTuiMixin", "prompt_tool_run"),
+        }
+        for rel, (class_name, method_name) in mixins.items():
+            path = ROOT / rel
+            self.assertTrue(path.is_file(), rel)
+            mixin_tree = ast.parse(path.read_text(encoding="utf-8"))
+            mixin_cls = next(
+                node
+                for node in mixin_tree.body
+                if isinstance(node, ast.ClassDef) and node.name == class_name
+            )
+            methods = {
+                node.name
+                for node in mixin_cls.body
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            }
+            self.assertIn(method_name, methods, rel)
+        self.assertLess(len(source.splitlines()), 4500)
 
 
 if __name__ == "__main__":

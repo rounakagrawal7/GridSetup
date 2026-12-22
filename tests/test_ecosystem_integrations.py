@@ -44,6 +44,7 @@ BUGHUNTER_SKILLS = [
     "hunt-api-misconfig",
     "hunt-graphql",
     "hunt-jwt-crypto",
+    "hunt-crypto",
 ]
 
 SUPERPOWERS_SKILLS = [
@@ -98,10 +99,10 @@ class ToolRegistrationTests(unittest.TestCase):
 class VendorLicenseTests(unittest.TestCase):
     def test_vendored_sources_pinned_with_licenses(self):
         pins = {
-            "ffmpeg_skill/UPSTREAM.md": "1e05ff160c17baf5e3428ba01c73ff5373403dd8",
-            "last30days/UPSTREAM.md": "38a6cfb52081aa77c3bf9264cc254bc959d3903a",
+            "ffmpeg_skill/UPSTREAM.md": "69925be3fd4041630b760909738442b5b3cdc516",
+            "last30days/UPSTREAM.md": "d95277f2d684b4004383158cd71772e82dfd5cdb",
             "cli_anything/UPSTREAM.md": "34f519533bc175d2fe287ab8316b0dd99bb9cc43",
-            "Claude-BugHunter/UPSTREAM.md": "224ed6eeb34408612d5e83971088cb7fc0d136a0",
+            "Claude-BugHunter/UPSTREAM.md": "f2fbee552cee50e7154e843220fed447db42cd98",
             "superpowers/UPSTREAM.md": "522986dabe61efd8bee711a6ffe30df679cf6195",
         }
         for rel, commit in pins.items():

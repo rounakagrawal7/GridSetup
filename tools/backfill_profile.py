@@ -7,6 +7,8 @@ run while the resident is alive. It pauses the resident to free the model.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import getpass
 import os
 import sys
@@ -56,8 +58,8 @@ def main() -> int:
             grid_resident.request_pause(True)
             paused = True
             print("Resident paused for the profile build.", flush=True)
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "backfill_profile.main")
 
     try:
         added = recaller.backfill_profile(batch_size=20, progress=print)
@@ -73,8 +75,8 @@ def main() -> int:
 
                 grid_resident.request_pause(False)
                 print("Resident resumed.", flush=True)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "backfill_profile.main")
     return 0
 
 

@@ -5,9 +5,9 @@ GRID has four first-class clients. They should not all become the same app.
 | Client | Role | Target |
 |---|---|---|
 | Compose Desktop | Canonical desktop client | Full feature parity with the TUI |
-| Android | LAN companion | Chat, Life, DNA, approvals and notifications |
+| Android | LAN companion | Chat, Life, DNA, Meeting Notes, Pilot approvals, Design/Fleet review cards, approvals and notifications |
 | TUI | Reference implementation and fast testbed | Feature-complete terminal client |
-| Web Command Deck | Local browser client served by `grid_api.py` | Chat, tools, approvals, voice/TTS + dictation/STT, Life, DNA, workspace canvas, attachments/media, memory browser and settings shipped |
+| Web Command Deck | Local browser client served by `grid_api.py` | Chat, tools, approvals, voice/TTS + dictation/STT, Life, DNA, workspace canvas, Meeting Notes, Pilot approvals, Design/Fleet Reviews, attachments/media, memory browser and settings shipped |
 
 ## Rules
 
@@ -32,6 +32,10 @@ GRID has four first-class clients. They should not all become the same app.
 | Tables and key/value cards | Yes | Yes | Yes |
 | Life workspace | Yes | Yes | Yes |
 | DNA rooms and proposals | Yes | Yes | Yes |
+| Meeting Notes workspace | Slash `/meeting` | Yes | Yes |
+| Pilot approvals + stop cards | Tool/CLI/API | Yes | Yes |
+| Design Review cards | Loopback page/API | Yes | Yes (sandboxed WebView) |
+| Coding Fleet review cards | CLI/API | Yes | Yes |
 | DNA `@grid` / `@opencode` routing | Yes | Yes | Partial |
 | Tools tab | Yes | Yes | Out of scope |
 | Themes | Yes | Yes | Follow system |
@@ -62,7 +66,8 @@ GRID has four first-class clients. They should not all become the same app.
 
 ### Desktop
 
-- Four workspaces: Chat, Life, DNA, Tools, plus embedded Web Command Deck (avatar, Canvas, Life, DNA, Memory, Settings) inside the desktop window via JCEF/KCEF; `/deck`, `/canvas` or `--deck` open it directly
+- Four workspaces: Chat, Life, DNA, Tools, plus embedded Web Command Deck (avatar, Canvas, Life, DNA, Meetings, Pilot, Reviews, Memory, Settings) inside the desktop window via JCEF/KCEF; `/deck`, `/canvas` or `--deck` open it directly
+- Native **Meeting Notes**, **Pilot** and **Reviews** screens backed by the authenticated host API (`/api/v1/meetings`, `/api/v1/pilot`, `/api/v1/design-reviews`, `/api/v1/fleet`): transcript notes + Life/`.ics`, dry-run/live Pilot approval cards with 3s cancel countdown/stop/audit, Design Review comment/select/approve cards and Coding Fleet card inspection with confirm-gated apply
 - Modern chat-first graphite UI: calm split-pane shell, centered messages, quiet tool/approval cards and a rounded composer with circular attach/send controls
 - `/` autocomplete consumes the live `/api/v1/commands` catalog (host commands, tools, and 3-level subcommands)
 - Light/dark graphite palettes shared with Web and Android
@@ -88,6 +93,9 @@ GRID has four first-class clients. They should not all become the same app.
 - Durable chat runs: auto-reconnect/resume with replay, mid-run steering while busy, Stop cancels the host run, active-run attach on startup
 - Life: Start/Pause/Resume/Stop, Status/Goals/Diary
 - DNA: rooms, messages, gaps, proposals, generations, notifications
+- Meeting Notes: list/search/create, structured notes, opt-in Life commitments and `.ics` export
+- Pilot: dry-run/live plans, human approve/deny, live 3s cancel countdown, pause/resume/stop, undo and audit
+- Reviews: Design Review variant cards with sandboxed WebView previews, comments/selection/approval; Coding Fleet cards with files/tests/diff, approve/deny, confirm-gated apply/cleanup
 - Tables and key/value cards from `grid.ui`
 - Attachments and share sheet
 - Settings: host, model/provider, notifications, security/channel status
@@ -110,6 +118,9 @@ Android explicitly does **not** get:
 - Browser speech synthesis default + host `/voice` mode + gender/voice/rate settings
 - **Life workspace:** Start (optional focus) / Pause / Resume / Stop, 2.5s live activity feed, Status / Goals / Diary views, graceful host-unavailable state, `/life` slash shortcut
 - **DNA workspace:** room create / archive / restore / delete, archived filter, SSE live transcript with polling fallback, Send and Ask GRID, Record gap form, Level 2 Propose skill request, proposal cards with Approve / Reject / Request changes, expandable details (files, SKILL.md preview, test output, errors) and colored diffs, generations history, `/dna` slash shortcut
+- **Meeting Notes workspace:** list/search, paste or import local transcript files, deterministic structured notes, opt-in Life commitments with optional follow-up goal and local `.ics` download; no bot/cloud fallback
+- **Pilot approvals workspace:** create dry-run or live plans, preview, human-only Approve/Deny with live 3-second cancel countdown, Run approved/simulate, Pause/Resume, Stop, Undo, audit log and per-action request approvals
+- **Reviews workspace:** Design Review cards (sandboxed `sandbox=""` iframe previews with no scripts/network, comments, selection, approve → locked `decision.json`) and Coding Fleet cards (changed files, diff stat/bounded diff, tests, screenshots, Approve/Deny, double-confirm Apply to main tree, Stop and cleanup)
 - **Workspace Canvas:** host-persisted board (`run/canvas.json`) with pan/zoom/fit/reset, draggable colored cards, sticky notes with inline editing, pin-from-host panel (threads, current-session artifacts, REA reports, DNA generations, subagent runs, memory refs), autosave status, keyboard delete/clear confirmation; `/canvas` slash shortcut
 - **Attachments/media:** up to 5 files per message via picker, drag/drop or paste; text/code inlined client-side (60k cap), images/video/audio/documents uploaded to `refs/uploads/` (base64 JSON, sanitized names, 15 MB limit) and referenced by host path for analysis tools; attachment chips on pending and sent user bubbles
 - **Microphone/STT dictation:** composer mic button; prefers local host STT (`faster-whisper` or `whisper` CLI via `GET /api/v1/stt/status` + `POST /api/v1/stt/transcribe`) with MediaRecorder audio and temp-file cleanup, falling back to Web Speech API browser dictation with live interim text; inline status/error bar; Settings shows dictation availability
@@ -141,7 +152,8 @@ Android explicitly does **not** get:
 17. Done: execution-backend SDK (host/docker/ssh/serverless contract) + serverless HTTP sandbox backend
 18. Done: Prompt Phase 3 (cache hints, structured/LLM checkpoints, tokenizer calibration, committed snapshots, native arg coercion, parallel safe reads) + MCP deferred-catalog unification
 19. Done: client polish — installable PWA/offline shell + browser notifications, Side chat, inline diffs and next-prompt ghost suggestions on Web, with Desktop and Android parity (native side chat, diffs, ghost suggestions, tray/WorkManager notifications)
-20. Next: final installer/packages publication (tag release, verify EXE/SHA-256, PyPI/uv/Docker, code signing) — parked last and needs explicit go-ahead
+20. Done: dedicated Meeting Notes, Pilot approvals/stop cards and Reviews (Design + Coding Fleet) workspaces on Web, Desktop and Android backed by authenticated host endpoints; TUI mixins, swallowed-error audit/logging, original `context-diet` skill and refreshed bundled upstream pins
+21. Next: final installer/packages publication (tag release, verify EXE/SHA-256, PyPI/uv/Docker, code signing) — parked last and needs explicit go-ahead
 
 ## Definition of done
 

@@ -6,9 +6,9 @@ repository and installer.
 
 | Integration | What users can now do | Where it lives in GRID | Upstream (pinned commit) | License |
 |---|---|---|---|---|
-| **ffmpeg-skill** | Edit local video/audio offline: probe, cut/trim/join, remove silence, fit to 9:16/1:1/16:9 for Reels/Shorts/TikTok, captions/karaoke, loudness normalization, audio clean-up, platform exports, delivery QC | `video` tool (`grid_video.py`), `skill_library/video-editing/`, `third_party/ffmpeg_skill/` | [kajisho5/ffmpeg-skill](https://github.com/kajisho5/ffmpeg-skill) `1e05ff16` | MIT |
-| **last30days-skill** | Research what people actually said in the last 30 days across Reddit, X, YouTube, TikTok, Hacker News, Polymarket, GitHub, arXiv, news, podcasts and more — ranked by real engagement | `last30days` tool (`grid_research30.py`), `skill_library/last30days-research/`, `third_party/last30days/` | [mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill) `38a6cfb5` | MIT |
-| **Claude-BugHunter** | Guided, authorized security practice: methodology, triage validation, evidence hygiene, report templates and web/API/cloud hunt checklists for GRID's CTF range and owned/authorized targets | Curated `skill_library/<bug-hunter-skill>/` (20 skills), `third_party/Claude-BugHunter/` | [elementalsouls/Claude-BugHunter](https://github.com/elementalsouls/Claude-BugHunter) `224ed6ee` | MIT (code) + CC BY 4.0 (content) |
+| **ffmpeg-skill** | Edit local video/audio offline: probe, cut/trim/join, remove silence, fit to 9:16/1:1/16:9 for Reels/Shorts/TikTok, captions/karaoke, loudness normalization, audio clean-up, platform exports, delivery QC | `video` tool (`grid_video.py`), `skill_library/video-editing/`, `third_party/ffmpeg_skill/` | [kajisho5/ffmpeg-skill](https://github.com/kajisho5/ffmpeg-skill) `69925be3` | MIT |
+| **last30days-skill** | Research what people actually said in the last 30 days across Reddit, X, YouTube, TikTok, Hacker News, Polymarket, GitHub, arXiv, news, podcasts and more — ranked by real engagement | `last30days` tool (`grid_research30.py`), `skill_library/last30days-research/`, `third_party/last30days/` | [mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill) `d95277f2` | MIT |
+| **Claude-BugHunter** | Guided, authorized security practice: methodology, triage validation, evidence hygiene, report templates and web/API/cloud hunt checklists for GRID's CTF range and owned/authorized targets | Curated `skill_library/<bug-hunter-skill>/` (21 skills), `third_party/Claude-BugHunter/` | [elementalsouls/Claude-BugHunter](https://github.com/elementalsouls/Claude-BugHunter) `f2fbee55` | MIT (code) + CC BY 4.0 (content) |
 | **Superpowers** | Disciplined software workflow: brainstorm → plan → execute → test-driven development → review → verify before completion; plus writing skills | Curated `skill_library/<superpowers-skill>/` (12 skills), `third_party/superpowers/` | [obra/superpowers](https://github.com/obra/superpowers) `522986da` | MIT |
 | **CLI-Anything** | Discover and run CLI harnesses that let GRID drive desktop apps such as GIMP, Blender, Inkscape, LibreOffice, Audacity, OBS and 100+ community CLIs; build new harnesses with the methodology | `cli_harness` tool (`grid_cli_harness.py`), `skill_library/cli-anything/`, `third_party/cli_anything/` | [HKUDS/CLI-Anything](https://github.com/HKUDS/CLI-Anything) `34f51953` | Apache-2.0 |
 
@@ -104,12 +104,12 @@ loads a procedure; the compact prompt carries only a short skill policy unless
 `prompt.skill_index` is enabled.
 
 - **GRID-authored:** `video-editing`, `last30days-research`, `cli-anything`.
-- **Claude-BugHunter (20 curated):** `bb-methodology`, `redteam-mindset`,
+- **Claude-BugHunter (21 curated):** `bb-methodology`, `redteam-mindset`,
   `triage-validation`, `report-writing`, `evidence-hygiene`,
   `redteam-report-template`, `bug-bounty`, `recon-scope-triage`, `web2-recon`,
   `security-arsenal`, `hunt-idor`, `hunt-xss`, `hunt-ssrf`, `hunt-sqli`,
   `hunt-auth-bypass`, `hunt-mfa-bypass`, `hunt-file-upload`,
-  `hunt-api-misconfig`, `hunt-graphql`, `hunt-jwt-crypto`.
+  `hunt-api-misconfig`, `hunt-graphql`, `hunt-jwt-crypto`, `hunt-crypto`.
   Each folder carries `LICENSE` (MIT) + `NOTICE.txt` (CC BY 4.0 attribution to
   Sachin Sharma / elementalsouls/Claude-BugHunter). Use only on systems you
   own or are explicitly authorized to test; GRID's approval/authorization

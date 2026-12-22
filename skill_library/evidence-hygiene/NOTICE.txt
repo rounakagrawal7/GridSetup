@@ -1,6 +1,6 @@
 Claude-BugHunter skill: evidence-hygiene
 Copyright (c) 2026 Sachin Sharma
-Source: https://github.com/elementalsouls/Claude-BugHunter (commit 224ed6eeb34408612d5e83971088cb7fc0d136a0)
+Source: https://github.com/elementalsouls/Claude-BugHunter (commit f2fbee552cee50e7154e843220fed447db42cd98)
 
 Code: MIT License (see LICENSE in this folder).
 Content: Creative Commons Attribution 4.0 International (CC BY 4.0)

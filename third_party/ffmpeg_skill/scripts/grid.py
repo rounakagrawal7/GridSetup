@@ -68,7 +68,7 @@ def main() -> int:
     ap.add_argument("--label", choices=["auto", "none"], default="auto",
                      help="auto (default): burn each cell's filename (extension stripped) into its bottom-right corner; none: no label")
     ap.add_argument("--font", default="DejaVu Sans", help="label font (fontconfig family name, default DejaVu Sans)")
-    ap.add_argument("--font-size", type=int, default=16, help="label font size (default 16)")
+    ap.add_argument("--font-size", type=int, default=16, help="label font size, > 0 (default 16)")
     ap.add_argument("--font-color", default="white", help="label text colour (default white)")
     ap.add_argument("--pad", action="store_true", help="hold each shorter cell's last frame (and pad --audio-from's track with silence) out to the longest clip's duration, instead of stopping at the shortest")
     ap.add_argument("--audio", "--audio-from", dest="audio_from", type=int, help="0-based index into inputs to take audio from (default: no audio)")
@@ -99,8 +99,8 @@ def main() -> int:
         die(f"--cell-width/--cell-height must be > 0, got width={args.cell_width} height={args.cell_height}")
     if args.cell_width % 2 or args.cell_height % 2:
         die(f"--cell-width/--cell-height must be even (4:2:0 chroma), got width={args.cell_width} height={args.cell_height}")
-    if args.gap < 0 or args.gap % 2:
-        die(f"--gap must be >= 0 and even, got {args.gap}")
+    if args.gap % 2:
+        die(f"--gap must be even, got {args.gap}")
     validate_color(args.background, "--background")
     if args.font_color:
         validate_color(args.font_color, "--font-color")

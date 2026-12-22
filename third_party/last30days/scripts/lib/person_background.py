@@ -28,19 +28,13 @@ from urllib.parse import urlparse
 
 from . import employer_site, env, grounding, http, linkedin, log, person, person_privacy, public_host
 
-# The lane's own wall-time budget, clamped further by the run's deadlines.
 BACKGROUND_SECONDS = 15.0
-# Below this much time, not even one search can finish.
 QUERY_ATTEMPT_SECONDS = 3.0
 MAX_PAGE_READS = 3
-# Fewer window items than this about the person makes the window thin.
 THIN_WINDOW_ITEMS = 5
-# The name and an anchor must both fit in a passage this long.
 PASSAGE_CHARS = 300
-# This many sibling entries around the name make the page a list of people.
 LISTING_MIN_ENTRIES = 5
 PAGE_TIMEOUT_SECONDS = 6
-# The earliest date asked for: the search has no window, only an end.
 SEARCH_FROM = "1990-01-01"
 
 CHECKED = "checked"
@@ -49,8 +43,6 @@ NOT_CHECKED = "not checked"
 NO_TIME = "skipped, no time left"
 OPTED_OUT = "skipped, web search off"
 
-# People-search, data-broker and contact-aggregator sites. Their pages are
-# never evidence about a person.
 BROKER_DOMAINS = frozenset({
     "spokeo.com", "whitepages.com", "beenverified.com", "truepeoplesearch.com",
     "fastpeoplesearch.com", "peoplefinders.com", "intelius.com", "radaris.com",
@@ -250,6 +242,11 @@ def passage(text: str, full_name: str, anchors: Iterable[str]) -> str:
 def page_date(html: str, *, to_date: str | None = None) -> str:
     """The publication date the page's own metadata gives, as YYYY-MM-DD or
     YYYY-MM, or "". Dates in the page's text are never read."""
+    return _publication_date(html, to_date) or ""
+
+
+def _publication_date(html: str, to_date: str | None) -> str | None:
+    """Return None for post-cutoff metadata, or an empty string if undated."""
     raw: list[str] = []
     for tag in _META_DATE_RE.findall(html or ""):
         content = _CONTENT_RE.search(tag)
@@ -271,6 +268,7 @@ def page_date(html: str, *, to_date: str | None = None) -> str:
                 stack.extend(node.values())
             elif isinstance(node, list):
                 stack.extend(node)
+    undated = True
     for value in raw:
         match = _DATE_PREFIX_RE.match(value)
         if not match:
@@ -282,9 +280,10 @@ def page_date(html: str, *, to_date: str | None = None) -> str:
             continue
         found = f"{year}-{month}" + (f"-{day}" if day else "")
         if to_date and found[:len(to_date)] > to_date[:len(found)]:
+            undated = False
             continue
         return found
-    return ""
+    return "" if undated else None
 
 
 def _in_listing(root: Any, full_name: str) -> bool:
@@ -330,11 +329,14 @@ def _read_page(
     found = passage(employer_site._text(root), ctx.full_name, ctx.anchors)
     if not found or _in_listing(root, ctx.full_name):
         return None
+    published = _publication_date(html, to_date)
+    if published is None:
+        return None
     return {
         "url": url,
         "domain": _host(url).removeprefix("www."),
         "title": person_privacy.sanitize_headline(" ".join(str(title or "").split()))[:200],
-        "date": page_date(html, to_date=to_date),
+        "date": published,
         "snippet": employer_site._fence(found),
     }
 

@@ -96,6 +96,7 @@ from grid_core.api_data import (
 )
 from grid_core.api_meetings import MeetingsEndpointsMixin
 from grid_core.api_pilot import PilotEndpointsMixin
+from grid_core.api_reviews import ReviewEndpointsMixin
 from grid_core.api_plugins import PluginEndpointsMixin
 from grid_core.provider_presets import (
     API_KEY_FIELDS,
@@ -276,6 +277,7 @@ class GridAPIServer(
     PluginEndpointsMixin,
     MeetingsEndpointsMixin,
     PilotEndpointsMixin,
+    ReviewEndpointsMixin,
 ):
     """AG-UI HTTP server bound to loopback by default."""
 
@@ -2848,6 +2850,67 @@ class GridAPIServer(
                     else:
                         code, payload = server._meetings_detail_endpoint(meeting_id)
                         server._json(self, code, payload)
+                elif path == "/api/v1/design-reviews":
+                    query = {
+                        key: values[-1]
+                        for key, values in parse_qs(
+                            urlparse(self.path).query
+                        ).items()
+                        if values
+                    }
+                    code, payload = server._design_reviews_list_endpoint(query)
+                    server._json(self, code, payload)
+                elif path.startswith("/api/v1/design-reviews/"):
+                    session_id = unquote(path[len("/api/v1/design-reviews/"):])
+                    if not session_id or "/" in session_id:
+                        server._json(self, 404, {"ok": False, "error": "not found"})
+                    else:
+                        code, payload = server._design_reviews_detail_endpoint(session_id)
+                        server._json(self, code, payload)
+                elif path == "/api/v1/fleet/sessions":
+                    query = {
+                        key: values[-1]
+                        for key, values in parse_qs(
+                            urlparse(self.path).query
+                        ).items()
+                        if values
+                    }
+                    code, payload = server._fleet_list_endpoint(query)
+                    server._json(self, code, payload)
+                elif path.startswith("/api/v1/fleet/sessions/"):
+                    rest = unquote(path[len("/api/v1/fleet/sessions/"):])
+                    if "/screenshots/" in rest:
+                        session_id, name = rest.split("/screenshots/", 1)
+                        screenshot = server._fleet_screenshot_path(session_id, name)
+                        if screenshot is None:
+                            server._json(
+                                self, 404, {"ok": False, "error": "screenshot not found"}
+                            )
+                            return
+                        raw = screenshot.read_bytes()
+                        content_type = {
+                            ".png": "image/png",
+                            ".jpg": "image/jpeg",
+                            ".jpeg": "image/jpeg",
+                            ".webp": "image/webp",
+                            ".gif": "image/gif",
+                            ".bmp": "image/bmp",
+                        }.get(screenshot.suffix.lower(), "application/octet-stream")
+                        self.send_response(200)
+                        self.send_header("Content-Type", content_type)
+                        self.send_header("Content-Length", str(len(raw)))
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        try:
+                            self.wfile.write(raw)
+                        except OSError:
+                            pass
+                        return
+                    if not rest or "/" in rest:
+                        server._json(self, 404, {"ok": False, "error": "not found"})
+                    else:
+                        code, payload = server._fleet_detail_endpoint(rest)
+                        server._json(self, code, payload)
                 elif path.startswith("/api/v1/rea/reports/"):
                     rest = unquote(path[len("/api/v1/rea/reports/"):])
                     if rest.endswith("/screenshot"):
@@ -3176,6 +3239,40 @@ class GridAPIServer(
                         meeting_id = rest[: -len("/calendar")]
                         self._read_json()
                         code, payload = server._meetings_calendar_endpoint(meeting_id)
+                        server._json(self, code, payload)
+                        return
+                    server._json(self, 404, {"ok": False, "error": "not found"})
+                    return
+                if path == "/api/v1/design-reviews":
+                    code, payload = server._design_reviews_create_endpoint(
+                        self._read_json(max_bytes=MAX_UPLOAD_BYTES) or {}
+                    )
+                    server._json(self, code, payload)
+                    return
+                if path.startswith("/api/v1/design-reviews/"):
+                    rest = unquote(path[len("/api/v1/design-reviews/"):])
+                    if rest.endswith("/action"):
+                        session_id = rest[: -len("/action")]
+                        code, payload = server._design_reviews_action_endpoint(
+                            session_id, self._read_json() or {}
+                        )
+                        server._json(self, code, payload)
+                        return
+                    server._json(self, 404, {"ok": False, "error": "not found"})
+                    return
+                if path == "/api/v1/fleet/sessions":
+                    code, payload = server._fleet_create_endpoint(
+                        self._read_json() or {}
+                    )
+                    server._json(self, code, payload)
+                    return
+                if path.startswith("/api/v1/fleet/sessions/"):
+                    rest = unquote(path[len("/api/v1/fleet/sessions/"):])
+                    if rest.endswith("/action"):
+                        session_id = rest[: -len("/action")]
+                        code, payload = server._fleet_action_endpoint(
+                            session_id, self._read_json() or {}
+                        )
                         server._json(self, code, payload)
                         return
                     server._json(self, 404, {"ok": False, "error": "not found"})

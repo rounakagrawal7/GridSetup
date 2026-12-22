@@ -51,6 +51,7 @@ from _platforms import PLATFORMS, PLATFORM_CHOICES, TP_TOLERANCE_DB, spec_of, up
 from _common.probe import (AUDIO_LEVEL_DB, AUDIO_REL_DB, AUDIO_WINDOW, audio_change_windows, CHANGE_FLOORS, CHANGE_GRID, change_mask_tiles, change_tiles, LEGAL_RANGE_CHOICES, measure_signal_range, COMPARE_SSIM_WARN, CONTENT_FLAT_STD, SILENT_PEAK_DBFS, compare_pictures, detect_content,
                            detect_flashes, first_frame_stats, presentation_times, measured_level_dbfs)
 from _common.emit import file_identity, own_length
+from _common.decision import whole_numbers
 from _common.probe import PROBED_AUDIO
 from _common.probe import display_size as shown_size, shorter_than_a_loudness_block
 from _common import STATE, add_common, apply_common, die, emit, probe, require_tool, run_analysis, dry_run_input_pending
@@ -149,10 +150,7 @@ def parse_expect_changed(values: "List[str]", flag: str = "--expect-changed") ->
         if "@" in raw:
             if sound:
                 die(f"{flag} {raw!r}: only --expect-changed takes a rectangle; give START-END only")
-            try:
-                rect = [int(n) for n in rect_text.split(",")]
-            except ValueError:
-                rect = []
+            rect = whole_numbers(rect_text, ",", 4) or []
             if len(rect) != 4 or rect[0] < 0 or rect[1] < 0 or rect[2] <= 0 or rect[3] <= 0:
                 die(f"{flag} {raw!r}: the rectangle is X,Y,W,H in displayed pixels, whole numbers, W and H above 0")
         spans.append({"start": start, "end": end, "rect": rect})
@@ -551,8 +549,6 @@ def main() -> int:
         spec["tp"] = args.tp
     if args.max_mb is not None:
         spec["max_bytes"] = int(args.max_mb * 1024 * 1024)
-    if args.levels_window < 0:
-        die(f"--levels-window {args.levels_window:g}: a window is 0 (the whole clip only) or a number of seconds")
     if not 0 <= args.levels_tolerance <= 100:
         die(f"--levels-tolerance {args.levels_tolerance:g} is outside 0..100 (percent of a frame's samples)")
 

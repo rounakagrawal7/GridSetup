@@ -11,6 +11,8 @@ import {
   Bell,
   BellRing,
   BrainCircuit,
+  CalendarClock,
+  ClipboardCheck,
   Database,
   FileText,
   Film,
@@ -22,6 +24,7 @@ import {
   MessageCircleQuestion,
   MessageSquare,
   Mic,
+  MousePointerClick,
   Music,
   PanelLeftClose,
   PanelLeftOpen,
@@ -108,9 +111,12 @@ import { CoreFocus } from "./components/CoreFocus";
 import { DnaWorkspace } from "./components/DnaWorkspace";
 import { LifeWorkspace } from "./components/LifeWorkspace";
 import { LoginScreen } from "./components/LoginScreen";
+import { MeetingsWorkspace } from "./components/MeetingsWorkspace";
 import { MemoryWorkspace } from "./components/MemoryWorkspace";
 import { OrbDeck } from "./components/OrbDeck";
+import { PilotWorkspace } from "./components/PilotWorkspace";
 import { ProviderModal } from "./components/ProviderModal";
+import { ReviewsWorkspace } from "./components/ReviewsWorkspace";
 import { RightRail } from "./components/RightRail";
 import { SettingsWorkspace } from "./components/SettingsWorkspace";
 import { SideChat } from "./components/SideChat";
@@ -199,6 +205,9 @@ function readStoredWorkspace(): Workspace {
       value === "life" ||
       value === "dna" ||
       value === "canvas" ||
+      value === "meetings" ||
+      value === "pilot" ||
+      value === "reviews" ||
       value === "memory" ||
       value === "settings" ||
       value === "chat"
@@ -1142,7 +1151,10 @@ export default function App() {
       direct === "/dna" ||
       direct === "/memory" ||
       direct === "/settings" ||
-      direct === "/canvas"
+      direct === "/canvas" ||
+      direct === "/meetings" ||
+      direct === "/pilot" ||
+      direct === "/reviews"
     ) {
       setInput("");
       setSlashDismissed(false);
@@ -1581,9 +1593,15 @@ export default function App() {
                       ? "DNA evolution"
                       : workspace === "canvas"
                         ? "Canvas"
-                        : workspace === "memory"
-                          ? "Memory"
-                          : "Settings"}
+                        : workspace === "meetings"
+                          ? "Meeting notes"
+                          : workspace === "pilot"
+                            ? "Pilot mode"
+                            : workspace === "reviews"
+                              ? "Design & fleet review"
+                              : workspace === "memory"
+                                ? "Memory"
+                                : "Settings"}
               </strong>
             </div>
             <nav className="workspace-nav" aria-label="Workspaces">
@@ -1626,6 +1644,36 @@ export default function App() {
               >
                 <Layers size={13} />
                 <span>Canvas</span>
+              </button>
+              <button
+                type="button"
+                className={`workspace-tab ${workspace === "meetings" ? "active" : ""}`}
+                aria-current={workspace === "meetings" ? "page" : undefined}
+                onClick={() => switchWorkspace("meetings")}
+                title="Meeting Notes workspace"
+              >
+                <CalendarClock size={13} />
+                <span>Meetings</span>
+              </button>
+              <button
+                type="button"
+                className={`workspace-tab ${workspace === "pilot" ? "active" : ""}`}
+                aria-current={workspace === "pilot" ? "page" : undefined}
+                onClick={() => switchWorkspace("pilot")}
+                title="Pilot Mode approvals"
+              >
+                <MousePointerClick size={13} />
+                <span>Pilot</span>
+              </button>
+              <button
+                type="button"
+                className={`workspace-tab ${workspace === "reviews" ? "active" : ""}`}
+                aria-current={workspace === "reviews" ? "page" : undefined}
+                onClick={() => switchWorkspace("reviews")}
+                title="Design Review and Coding Fleet review cards"
+              >
+                <ClipboardCheck size={13} />
+                <span>Reviews</span>
               </button>
               <button
                 type="button"
@@ -2095,6 +2143,12 @@ export default function App() {
               onOpenThread={(id) => void openThread(id)}
               onAuthLost={handleAuthLost}
             />
+          ) : workspace === "meetings" ? (
+            <MeetingsWorkspace onAuthLost={handleAuthLost} />
+          ) : workspace === "pilot" ? (
+            <PilotWorkspace onAuthLost={handleAuthLost} />
+          ) : workspace === "reviews" ? (
+            <ReviewsWorkspace onAuthLost={handleAuthLost} />
           ) : workspace === "memory" ? (
             <MemoryWorkspace onAuthLost={handleAuthLost} />
           ) : (

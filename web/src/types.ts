@@ -3,6 +3,9 @@ export type Workspace =
   | "life"
   | "dna"
   | "canvas"
+  | "meetings"
+  | "pilot"
+  | "reviews"
   | "memory"
   | "settings";
 
@@ -652,4 +655,323 @@ export interface ScheduleListResult {
   schedules: ScheduledJob[];
   status: SchedulerStatus;
   send_channels: string[];
+}
+
+export interface MeetingAttribution {
+  id?: string;
+  text: string;
+  speaker?: string;
+  timestamp?: string;
+  owner?: string;
+  due?: string;
+  status?: string;
+  life_commitment_id?: string;
+  [key: string]: unknown;
+}
+
+export interface MeetingSummary {
+  id: string;
+  title: string;
+  created_at?: string;
+  summary?: string;
+  participants?: string[];
+  decisions?: number;
+  actions?: number;
+  open_actions?: number;
+  snippet?: string;
+}
+
+export interface MeetingRecord {
+  id: string;
+  title: string;
+  created_at?: string;
+  started_at?: string;
+  ended_at?: string;
+  duration_seconds?: number | null;
+  source?: string;
+  participants?: string[];
+  tags?: string[];
+  summary?: string;
+  key_points?: string[];
+  decisions?: MeetingAttribution[];
+  action_items?: MeetingAttribution[];
+  follow_ups?: MeetingAttribution[];
+  risks?: MeetingAttribution[];
+  quotes?: MeetingAttribution[];
+  segments?: Array<{ timestamp?: string; speaker?: string; text?: string }>;
+  transcript?: string;
+  linked?: {
+    life_commitment_ids?: string[];
+    life_goal_id?: string;
+  };
+  [key: string]: unknown;
+}
+
+export interface PilotApprovalState {
+  status: string;
+  approval_id: string;
+  requested_at: string;
+  requested_by: string;
+  approved_at: string;
+  approved_by: string;
+  execute_after: number;
+  cancel_seconds: number;
+  notes: string;
+}
+
+export interface PilotExecution {
+  status: string;
+  dry_run: boolean;
+  at: string;
+  result: Record<string, unknown>;
+  undo_available: boolean;
+  undo_at: string;
+}
+
+export interface PilotAction {
+  id: string;
+  kind: string;
+  description: string;
+  risk: string;
+  requires_countdown: boolean;
+  approval: PilotApprovalState;
+  execution: PilotExecution;
+}
+
+export interface PilotApproval {
+  id: string;
+  scope: string;
+  action_ids: string[];
+  status: string;
+  requested_at: string;
+  requested_by: string;
+  approved_at: string;
+  approved_by: string;
+  execute_after: number;
+  cancel_seconds: number;
+  countdown_required: boolean;
+  notes: string;
+  summary: unknown[];
+}
+
+export interface PilotSessionSummary {
+  id: string;
+  title: string;
+  status: string;
+  dry_run: boolean;
+  created_at: string;
+  updated_at: string;
+  expires_at: string;
+}
+
+export interface PilotSession {
+  ok?: boolean;
+  id: string;
+  title: string;
+  goal: string;
+  status: string;
+  paused: boolean;
+  stopped: boolean;
+  dry_run: boolean;
+  driver: string;
+  created_at: string;
+  updated_at: string;
+  expires_at: string;
+  ttl_days: number;
+  blocked_apps: string[];
+  halted_reason: string;
+  actions: PilotAction[];
+  approvals: PilotApproval[];
+  counts: {
+    actions: number;
+    executed: number;
+    dry_run: number;
+    cancelled: number;
+    awaiting_approval: number;
+  };
+}
+
+export interface PilotAuditEvent {
+  ts?: string;
+  at?: string;
+  event: string;
+  actor?: string;
+  approval_id?: string;
+  action_id?: string;
+  detail?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface DesignVariant {
+  id: string;
+  name: string;
+  description: string;
+  notes: string;
+  html: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DesignComment {
+  id: string;
+  variant_id: string;
+  author: string;
+  text: string;
+  created_at: string;
+}
+
+export interface DesignHistoryEntry {
+  kind: string;
+  at: string;
+  actor: string;
+  detail: string;
+}
+
+export interface DesignDecision {
+  version: number;
+  session_id: string;
+  title: string;
+  brief: string;
+  context: string;
+  selected_variant: string;
+  selected: {
+    id: string;
+    name: string;
+    description: string;
+    notes: string;
+    html: string;
+    html_sha256: string;
+    revision: number;
+  };
+  notes: string;
+  comments: DesignComment[];
+  approved_at: string;
+  approved_by: string;
+}
+
+export interface DesignSession {
+  version: number;
+  id: string;
+  title: string;
+  brief: string;
+  context: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  selected_variant: string;
+  variants: DesignVariant[];
+  comments: DesignComment[];
+  history: DesignHistoryEntry[];
+  decision_file?: string;
+  approved_at?: string;
+}
+
+export interface DesignSummary {
+  id: string;
+  title: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  variants: number;
+  comments: number;
+  selected_variant: string;
+}
+
+export interface FleetApproval {
+  status: string;
+  approver?: string;
+  approved_at?: string;
+  notes?: string;
+  diff_sha256?: string;
+}
+
+export interface FleetCardTests {
+  command?: string[];
+  command_text?: string;
+  exit_code?: number;
+  passed?: boolean;
+  timed_out?: boolean;
+  output?: string;
+}
+
+export interface FleetScreenshot {
+  file: string;
+  name: string;
+  caption?: string;
+  bytes?: number;
+  added_at?: string;
+}
+
+export interface FleetCard {
+  version?: number;
+  session_id?: string;
+  title?: string;
+  agent?: string;
+  generated_at?: string;
+  worktree?: string;
+  base_commit?: string;
+  changed_files?: string[];
+  diff_stat?: string;
+  diff?: string;
+  diff_chars?: number;
+  diff_sha256?: string;
+  tests?: FleetCardTests | null;
+  test_passed?: boolean;
+  screenshots?: FleetScreenshot[];
+}
+
+export interface FleetSession {
+  version?: number;
+  id: string;
+  title: string;
+  agent: string;
+  prompt?: string;
+  repo_root?: string;
+  base_ref?: string;
+  base_commit?: string;
+  worktree?: string;
+  status: string;
+  created_at?: string;
+  updated_at?: string;
+  approval: FleetApproval;
+  review?: {
+    card?: FleetCard | null;
+    tests?: FleetCardTests | null;
+    screenshots?: FleetScreenshot[];
+    captured_at?: string;
+  };
+  apply?: {
+    applied_at?: string;
+    patch?: string;
+    files?: string[];
+  };
+  audit?: Array<{
+    ts: string;
+    event: string;
+    actor: string;
+    detail: Record<string, unknown>;
+  }>;
+}
+
+export interface FleetSummary {
+  id: string;
+  title: string;
+  agent: string;
+  status: string;
+  approval: string;
+  changed_files: number;
+  tests_passed: boolean | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FleetDoctor {
+  ok: boolean;
+  git?: string;
+  repo_root?: string;
+  fleets_root?: string;
+  sessions?: number;
+  local_only?: boolean;
+  note?: string;
 }

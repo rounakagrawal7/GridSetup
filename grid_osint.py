@@ -1,3 +1,5 @@
+from grid_core.errors import note_swallowed
+
 import json
 import os
 import re
@@ -67,8 +69,8 @@ class OSINT:
                 f"INSERT OR REPLACE INTO {table} ({cols}) VALUES ({placeholders})",
                 vals,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_osint.OSINT._save_to_duckdb")
 
     def _upload_to_pocketbase(self, filepath, label, session_tag):
         try:
@@ -77,8 +79,8 @@ class OSINT:
             if pb.is_running():
                 pb._post_init()
                 pb.upload_artifact(str(filepath), label=label, session_id=session_tag)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_osint.OSINT._upload_to_pocketbase")
 
     def _dns_query(self, domain, record_type="A"):
         try:
@@ -175,8 +177,8 @@ class OSINT:
             r = _egress_get(f"http://ip-api.com/json/{ip}?fields=status,country,regionName,city,isp,org,as,mobile,proxy,hosting", timeout=5)
             if r.status_code == 200:
                 return r.json()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_osint.OSINT._ip_geolocation")
         return {}
 
     def _check_username(self, username):
@@ -213,8 +215,8 @@ class OSINT:
                     return f"[URL EXISTS] {pname}: {purl}"
                 elif r.status_code == 403:
                     return f"[BLOCKED] {pname}: {purl} (403)"
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_osint.OSINT._check_username._check")
             return None
         with _cf.ThreadPoolExecutor(max_workers=10) as ex:
             for res in ex.map(_check, platforms.items()):
@@ -257,8 +259,8 @@ class OSINT:
                 if phonenumbers.is_possible_number(z):
                     e164 = phonenumbers.format_number(z, phonenumbers.PhoneNumberFormat.E164)
                     phones.add(e164)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_osint.OSINT._extract_phones_from_text")
         return sorted(phones)[:10]
 
     def _is_phone(self, s):
@@ -272,8 +274,8 @@ class OSINT:
                 z = phonenumbers.parse(s, None)
                 if phonenumbers.is_possible_number(z):
                     return z
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_osint.OSINT._is_phone")
             raw = {"raw": s, "e164": "+" + digits, "country": "Unknown", "possible": False, "digits": digits}
             return raw
         if re.match(r"^[\d\s\-\.\(\)\+]+$", s) and any(c in s for c in ["-", "(", ")", "+", " "]):
@@ -282,8 +284,8 @@ class OSINT:
                     z = phonenumbers.parse(s, country_hint)
                     if phonenumbers.is_valid_number(z):
                         return z
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc, "grid_osint.OSINT._is_phone")
         return None
 
     def _gather_phone(self, z):
@@ -322,14 +324,14 @@ class OSINT:
                 carrier = phonenumbers.carrier.name_for_number(z, "en")
                 if carrier:
                     mods["parsed_info"]["carrier"] = carrier
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_osint.OSINT._gather_phone")
             try:
                 geocode = phonenumbers.geocoder.description_for_number(z, "en")
                 if geocode:
                     mods["parsed_info"]["location"] = geocode
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_osint.OSINT._gather_phone")
             search_term = e164
         else:
             mods["parsed_info"] = {
@@ -353,8 +355,8 @@ class OSINT:
                     b = r.text.lower()[:1500]
                     if "whatsapp" in b and ("send" in b or "chat" in b or "message" in b):
                         return f"Likely on WhatsApp: https://wa.me/{raw_num}"
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_osint.OSINT._gather_phone._do_wa")
             return None
 
         def _do_ddgs():
@@ -381,8 +383,8 @@ class OSINT:
                     soup = BeautifulSoup(r.text, "html.parser")
                     snippets = [a.get_text(strip=True) for a in soup.select("a.result__a, .result__snippet") if a.get_text(strip=True)]
                     return "\n".join(snippets[:10]) if snippets else None
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_osint.OSINT._gather_phone._do_html_search")
             return None
 
         def _do_dir_checks(n):
@@ -400,8 +402,8 @@ class OSINT:
                         b = r.text.lower()[:500]
                         if not any(x in b for x in ["not found", "doesn't exist", "no results"]):
                             results.append(f"[URL EXISTS] {label}: {url}")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc, "grid_osint.OSINT._gather_phone._do_dir_checks")
             return results
 
         text = ""
@@ -414,14 +416,14 @@ class OSINT:
                 wa_result = wa_fut.result(timeout=4)
                 if wa_result:
                     mods["whatsapp"] = wa_result
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_osint.OSINT._gather_phone")
 
             try:
                 ddgs_text = search_fut.result(timeout=10)
                 text = ddgs_text if ddgs_text else ""
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_osint.OSINT._gather_phone")
             if not text:
                 text = _do_html_search() or ""
 
@@ -429,8 +431,8 @@ class OSINT:
                 dir_results = dir_fut.result(timeout=8)
                 if dir_results:
                     mods["profile_links"] = dir_results
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_osint.OSINT._gather_phone")
 
         emails = set(_re.findall(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", text))
         emails -= {"example.com", "domain.com"}
@@ -442,8 +444,8 @@ class OSINT:
             digits_username_check = self._check_username(digits_variant)
             if digits_username_check:
                 mods["username_check"] = digits_username_check
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_osint.OSINT._gather_phone")
 
         mods["parsed_info"]["searched"] = search_term
         self.results["modules"] = mods
@@ -469,8 +471,8 @@ class OSINT:
                                     n = n.strip().lower()
                                     if n.endswith(domain) and n != domain:
                                         subs.add(n)
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            note_swallowed(exc, "grid_osint.OSINT._harvest_domain")
                     else:
                         for line in r.text.split("\n"):
                             line = line.strip().lower()
@@ -480,8 +482,8 @@ class OSINT:
                                 subs.add(line)
                     if subs:
                         break
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_osint.OSINT._harvest_domain")
         if subs:
             info["subdomains"] = sorted(subs)[:30]
         try:
@@ -500,8 +502,8 @@ class OSINT:
                     emails.update(found)
                 if emails:
                     info["harvested_emails"] = sorted(emails)[:20]
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_osint.OSINT._harvest_domain")
         return info
 
     def _cross_reference(self):
@@ -755,8 +757,8 @@ class OSINT:
                 try:
                     socket.getaddrinfo(target, 0, socket.AF_UNSPEC, socket.SOCK_STREAM)
                     domain_match = True
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc, "grid_osint.OSINT.gather")
         email_match = re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", target)
         url_match = re.match(r"^https?://", target)
         phone_match = self._is_phone(target)
@@ -927,8 +929,8 @@ class OSINT:
                 INSERT INTO tool_logs (id, session_id, tool_name, tool_input, tool_output, duration_ms, status)
                 VALUES (nextval('seq_tool_logs'), ?, 'osint', ?, ?, 0, 'completed')
             """, [session_tag, target[:500], summary_text])
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_osint.OSINT._persist_results")
 
         try:
             from grid_pb import PocketBaseManager
@@ -940,8 +942,8 @@ class OSINT:
                     f = p.get("local_file", "")
                     if f and os.path.isfile(f):
                         pb.upload_artifact(f, label=f"osint_{p.get('platform','')}_{target[:30]}", session_id=session_tag)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_osint.OSINT._persist_results")
 
     def _gather_domain(self, domain):
         mods = {}
@@ -1006,8 +1008,8 @@ class OSINT:
                     if prof.get("currentLocation"):
                         info["location"] = prof["currentLocation"]
                     return info
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_osint.OSINT._check_gravatar")
         return None
 
     def _mx_lookup(self, domain):
@@ -1019,8 +1021,8 @@ class OSINT:
                 lines = r.stdout.split("\n")
                 mx = [l.strip() for l in lines if "mail exchanger" in l.lower()]
                 return mx if mx else None
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_osint.OSINT._mx_lookup")
         return None
 
     @staticmethod
@@ -1062,8 +1064,8 @@ class OSINT:
                         break
             if results:
                 return results
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_osint.OSINT._email_web_search")
         try:
             import requests
             from urllib.parse import quote
@@ -1089,8 +1091,8 @@ class OSINT:
                         break
                 if results:
                     return results
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_osint.OSINT._email_web_search")
         return None
 
     def _email_breach_search(self, email, domain):
@@ -1126,8 +1128,8 @@ class OSINT:
                 if breaches:
                     return [{"name": b["Name"], "date": b.get("BreachDate","?"), "count": b.get("PwnCount","?"),
                              "data": b.get("DataClasses",[])} for b in breaches[:8]]
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_osint.OSINT._email_domain_breach_check")
         return None
 
     def _emailrep_check(self, email):
@@ -1138,8 +1140,8 @@ class OSINT:
                              timeout=8)
             if r.status_code == 200:
                 return r.json()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_osint.OSINT._emailrep_check")
         return None
 
     def _check_platform_profile(self, platform, url, not_found_hints=None):
@@ -1164,8 +1166,8 @@ class OSINT:
                         if hint in final_url:
                             return None
                 return f"[{platform}] {url}"
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_osint.OSINT._check_platform_profile")
         return None
 
     def _platform_email_search(self, email, local_part):
@@ -1179,15 +1181,15 @@ class OSINT:
                 if r.status_code == 200:
                     results.append(f"[GITHUB] user '{variant}' at https://github.com/{variant}")
                     break
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_osint.OSINT._platform_email_search")
         try:
             r = _egress_get(f"https://www.reddit.com/user/{local_part.replace('.','_')}/about.json", timeout=5,
                         headers={"User-Agent": "Mozilla/5.0"})
             if r.status_code == 200:
                 results.append(f"[REDDIT] https://reddit.com/user/{local_part.replace('.','_')}")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_osint.OSINT._platform_email_search")
         try:
             r = _egress_get(f"https://api.github.com/search/users?q={email}", timeout=5,
                         headers={"User-Agent": "Mozilla/5.0"})
@@ -1196,15 +1198,15 @@ class OSINT:
                 if data.get("total_count", 0) > 0:
                     for u in data["items"][:3]:
                         results.append(f"[GITHUB EMAIL] {u['login']} — https://github.com/{u['login']}")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_osint.OSINT._platform_email_search")
         try:
             r = _egress_get(f"https://haveibeenpwned.com/api/v3/breachedaccount/{email}", timeout=5)
             if r.status_code == 200:
                 for b in r.json()[:5]:
                     results.append(f"[BREACH] {b['Name']} ({b.get('BreachDate','?')})")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_osint.OSINT._platform_email_search")
 
         platform_checks = {
             "Facebook":  f"https://facebook.com/{local_part}",

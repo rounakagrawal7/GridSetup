@@ -13,6 +13,8 @@ permission policy via the caller's ``execute_tool`` callback.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import json
 import os
 import re
@@ -327,8 +329,8 @@ def _spawn_job(
                         result.duration_ms,
                         depth=result.depth,
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc, "subagent_jobs._spawn_job.worker")
             del finished
             with _ACTIVE_LOCK:
                 _ACTIVE.pop(key, None)

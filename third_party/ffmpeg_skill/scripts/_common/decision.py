@@ -87,27 +87,25 @@ def add_pad_fill_args(parser: "argparse.ArgumentParser") -> None:
     parser.add_argument("--pad-blur", type=int, default=20, help="blur radius in pixels for --pad-fill blur, > 0 (default 20)")
 
 
+def whole_numbers(text: Any, sep: str, count: int, signed: bool = False) -> Optional[List[int]]:
+    """`count` whole numbers written plainly and split by `sep` (16:9, 4x3, -20,10), or None.
+    int() alone also takes a sign, spaces and underscores: `--tiles 1_0x1` was a 10x1 sheet."""
+    parts = str(text).split(sep)
+    if len(parts) != count or not all(re.fullmatch(r"-?\d+" if signed else r"\d+", p) for p in parts):
+        return None
+    return [int(p) for p in parts]
+
+
 def aspect_ratio(value: Any) -> Optional[Fraction]:
     """An aspect written W:H as an exact ratio, or None. fit.py --aspect and --export-timeline's
     sequence frame read an aspect through this one function, so the export refuses `16/9` and
     `2.39:1` where the render hands them to fit.py, which refuses them too (the timeline once
     took them and wrote a sequence for a project whose render then failed in fit.py). Each side
-    is read with int(), as fit.py read it in 2.2.1, so a patch release refuses nothing fit.py
-    took: `+16:9` and `1_6:9` still parse, and `0:9` is a zero ratio, which frame_size() treats
-    as no aspect (2.2.1 kept the source frame). render.py's frame_from_preset() keeps 2.2.1's
-    looser match: it only picks the export preset's size."""
-    parts = str(value).split(":")
-    if len(parts) != 2:
-        return None
-    try:
-        w, h = int(parts[0]), int(parts[1])
-        ratio = Fraction(w, h)
-    except (ValueError, ZeroDivisionError):
-        return None
-    # a negative side (`-16:9`, `16:-9`) is no aspect anyone means: frame_size() made a negative
-    # frame of it, which fit.py's pad refused inside ffmpeg (kind ffmpeg) and the timeline wrote.
-    # Each side is looked at, not the ratio: `-16:-9` is a positive fraction
-    return None if w < 0 or h < 0 else ratio
+    is a plain whole number above 0: `0:9` sized a 200x200 frame for --width 200, not the source's
+    aspect, and a sign or an underscore is no aspect anyone writes. render.py's
+    frame_from_preset() keeps 2.2.1's looser match: it only picks the export preset's size."""
+    sides = whole_numbers(value, ":", 2)
+    return Fraction(*sides) if sides and all(sides) else None
 
 
 def _even(n: float) -> int:
@@ -216,7 +214,8 @@ def rate_text(fps: float) -> str:
 
 
 fps_value.json_type = "number"  # type: ignore[attr-defined]  # the contract's schema type, as for type=float
-fps_value.range = " (> 0)"  # type: ignore[attr-defined]  # runner's range step refuses 0 and below for every tool
+# runner's range step refuses 0 and below for every tool, and a rate timeline.exact_rate() reads as 0/1 (0.0001 was a TimelineError)
+fps_value.range = " (0.0005..1000000)"  # type: ignore[attr-defined]
 
 
 def _on_windows() -> bool:
@@ -249,6 +248,14 @@ def fmt_secs(value: Optional[float]) -> str:
     of what it wrote; formatting None with :.3f used to raise TypeError after a successful
     encode, in 25+ scripts."""
     return "?s" if value is None else f"{value:.3f}s"
+
+
+def number(value: float, spec: str = "g") -> str:
+    """`value` as an option's text with no negative zero: -0.0, or a negative that rounds to 0 at this precision, is
+    written 0 (color.py's `gm=-0` for no tint, sync.py's `-itsoffset -0.000000` for a reference that starts at 0).
+    test_guards.TextGuard reads every planned command for one."""
+    text = format(value, spec)
+    return format(0.0, spec) if text.startswith("-") and not re.search(r"[1-9]", text.split("e")[0]) else text
 
 
 def ntsc_rate(fps: float) -> float:
@@ -337,6 +344,10 @@ def time_arg(value: str, flag: str, fps: Optional[float] = None,
         die(f"{flag} {value!r}: {e}")
     except ValueError as e:
         die(f"{flag} {value!r}: {e} (use seconds, mm:ss, hh:mm:ss.ms, or hh:mm:ss:ff at the source's fps or with an explicit @fps suffix)")
+    if seconds < 0:  # a point or a length is not before the start; an offset reads its sign first (signed_time_arg)
+        die(f"{flag} {value!r} is negative: a time or a length here is 0 or more")
+    if abs(seconds) > 2 ** 53 / 1000:  # 1e308 s overflowed a frame count; #805 keeps --end 1e9 as the sound's end
+        die(f"{flag} {value!r} is past {2 ** 53 // 1000} s, where a time is no longer held to the millisecond")
     _remember_smpte_hint(value, flag, fps, seconds, source)
     return seconds
 
@@ -386,7 +397,7 @@ def signed_time_arg(value: str, flag: str, fps: Optional[float] = None) -> float
     `--offset -00:00:02`, `--offset -1.5` and `--offset 0:02` all mean what they read as."""
     text = (value or "").strip()
     sign = 1.0
-    if text[:1] in "+-":
+    if text[:1] in ("+", "-"):  # "" is in "+-": an empty --offset was an IndexError
         sign = -1.0 if text[0] == "-" else 1.0
         text = text[1:].strip()
     if not text:
@@ -409,7 +420,7 @@ def fmt_smpte_time(seconds: float, fps: float) -> str:
     -- 29.97/59.94 need drop-frame counting to stay wall-clock accurate, which this does not do)."""
     if seconds < 0:
         seconds = 0.0
-    whole_fps = int(round(fps))
+    whole_fps = max(1, int(round(fps)))  # caption.py --fps 0.4 was a modulo by zero
     # the frames are counted at the rate parse_time() reads the same text at (29.97 as
     # 30000/1001): at 29.97 itself 06:00:00:00 came back as 05:59:59:29
     total_frames = int(round(seconds * ntsc_rate(fps)))
@@ -1524,6 +1535,15 @@ def _x265_hdr_default(v: Dict[str, Any], crf: int, preset: str) -> List[str]:
 
 def aac_args(bitrate: str = "192k") -> List[str]:
     return ["-c:a", "aac", "-b:a", bitrate]
+
+
+# A stage that draws on the picture and leaves the sound alone (caption, graphics, overlay) copies
+# AAC into a container that holds it: each AAC re-encode is one more lossy generation, and seven of
+# them at 192k measured 6.4 dB more noise than one. Any other codec or container is encoded as before.
+def kept_audio_args(meta: Dict[str, Any], output: str, stream: int = 0) -> List[str]:
+    tracks = meta.get("audio_streams") or [meta.get("audio") or {}]
+    aac = (tracks[stream] if 0 <= stream < len(tracks) else {}).get("codec") == "aac"
+    return ["-c:a", "copy"] if aac and os.path.splitext(output)[1].lower() in (".mp4", ".mov", ".m4v", ".mkv") else aac_args()
 
 
 AUDIO_CODECS = {

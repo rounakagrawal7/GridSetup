@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import socket
 import ssl
 import threading
@@ -163,15 +165,15 @@ class IrcAdapter(ChannelAdapter):
         if reader is not None:
             try:
                 reader.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "irc.IrcAdapter._close_socket")
         sock = self._sock
         self._sock = None
         if sock is not None:
             try:
                 sock.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "irc.IrcAdapter._close_socket")
 
     def _ensure_connected(self) -> None:
         if self._connected and self._sock is not None:

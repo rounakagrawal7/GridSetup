@@ -280,7 +280,7 @@ class CatalogTests(unittest.TestCase):
         self.assertIn("bughunter-hunt-csrf", listing)
         info = catalog_info_text("bughunter-hunt-csrf")
         self.assertIn("CC-BY-4.0", info)
-        self.assertIn("224ed6eeb34408612d5e83971088cb7fc0d136a0", info)
+        self.assertIn("f2fbee552cee50e7154e843220fed447db42cd98", info)
         self.assertIn("Import:", info)
         world = catalog_info_text("worldmonitor")
         self.assertIn("AGPL-3.0", world)

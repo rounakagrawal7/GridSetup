@@ -8,6 +8,8 @@ surface, safety defaults and no network access. Requires ``ffmpeg`` and
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import ast
 import json
 import os
@@ -40,8 +42,8 @@ def _vendor_dir() -> Path:
         ):
             if candidate.exists():
                 return candidate
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "grid_video._vendor_dir")
     return local
 INSTALL_HINT = (
     "FFmpeg is required. Install it and reopen GRID: "

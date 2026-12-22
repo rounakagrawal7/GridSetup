@@ -8,6 +8,7 @@ import "./deck.css";
 import "./focus.css";
 import "./avatar.css";
 import "./workspaces.css";
+import "./workflow-workspaces.css";
 import "./provider.css";
 import "./settings-memory.css";
 import "./canvas-media.css";

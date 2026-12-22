@@ -9,6 +9,8 @@ workspace by default.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import json
 import os
 import re
@@ -39,8 +41,8 @@ def _vendor_dir() -> Path:
         ):
             if candidate.exists():
                 return candidate
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "grid_research30._vendor_dir")
     return local
 
 

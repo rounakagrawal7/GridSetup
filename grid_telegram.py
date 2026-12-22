@@ -7,6 +7,8 @@ the network.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import threading
 import time
 import uuid
@@ -109,8 +111,8 @@ class TelegramBot:
         if self._offset != previous and callable(self._on_offset):
             try:
                 self._on_offset(self._offset)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_telegram.TelegramBot.get_updates")
         return updates
 
     def download_file(self, file_id: str, dest_dir: str | Path) -> Path:

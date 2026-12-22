@@ -8,6 +8,8 @@ process. Microphone capture/STT is intentionally out of scope.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import atexit
 import base64
 import os
@@ -539,8 +541,8 @@ def _terminate_process(proc: Any) -> None:
     try:
         if proc.poll() is not None:
             return
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "voice._terminate_process")
     try:
         if sys.platform.lower().startswith("win"):
             subprocess.run(
@@ -557,8 +559,8 @@ def _terminate_process(proc: Any) -> None:
     except Exception:
         try:
             proc.terminate()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "voice._terminate_process")
 
 
 def _output_suffix(config: Optional[Dict[str, Any]] = None) -> str:
@@ -868,8 +870,8 @@ def reset_voice_manager() -> None:
     if manager is not None:
         try:
             manager.stop()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "voice.reset_voice_manager")
 
 
 atexit.register(lambda: reset_voice_manager())
@@ -1100,8 +1102,8 @@ def voice_auto_speak(
             from grid_core.text import strip_markdown
 
             raw = strip_markdown(raw)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "voice.voice_auto_speak")
         if not raw.strip():
             return ""
         return get_voice_manager().speak(raw, cfg)

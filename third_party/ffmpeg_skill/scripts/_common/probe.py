@@ -282,6 +282,27 @@ def _refuse_not_media(path: str, stderr: str) -> "None":
            hint=hint, path=path)
 
 
+# ffprobe's answer for a file, kept while the file is the same one (#357 audit: fit.py read its
+# input 9 times, once per crop sample through seek_args()). Keyed by what a rewrite changes: the
+# inode, the size and the modification time in nanoseconds; a read that failed is never kept.
+_PROBE_READS: Dict[Tuple[str, int, int, int], Any] = {}
+
+
+def _probe_read(ffprobe: str, path: str) -> Any:
+    try:
+        st = os.stat(path)
+        key: "Optional[Tuple[str, int, int, int]]" = (os.path.realpath(path), st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        key = None
+    if key in _PROBE_READS:
+        return _PROBE_READS[key]
+    proc = run([ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", path],
+               quiet=True, check=False)
+    if key is not None and proc.returncode == 0 and (proc.stdout or "").strip():
+        _PROBE_READS[key] = proc
+    return proc
+
+
 def probe(path: str, role: str = "input", *, required: bool = True, advise_deinterlace: bool = False,
           audio_stream: int = 0) -> Dict[str, Any]:
     """Return a compact, script-friendly description of a media file.
@@ -320,12 +341,7 @@ def probe(path: str, role: str = "input", *, required: bool = True, advise_deint
             return {}  # an optional probe reports "not usable" as {} (as a failed ffprobe did), never exits
         _refuse_unusable_input(path)
     ffprobe = require_tool("ffprobe")
-    proc = run(
-        [ffprobe, "-v", "error",
-         "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", path],
-        quiet=True,
-        check=False,
-    )
+    proc = _probe_read(ffprobe, path)
     if proc.returncode != 0:
         if not required:
             return {}
@@ -365,6 +381,8 @@ def probe(path: str, role: str = "input", *, required: bool = True, advise_deint
     audio = audios[audio_stream] if 0 <= audio_stream < len(audios) else None
     subs = [s for s in streams if s.get("codec_type") == "subtitle"]
     data_stream_count = sum(1 for s in streams if s.get("codec_type") in ("data", "attachment"))
+    if role == "output" and not (video or audios) and os.path.splitext(path)[1].lower() in MEDIA_EXT:
+        _output_failed(path, "no video or audio stream")  # verify_output()'s rule, before a tool's own line reads the probe
 
     duration = _to_float(fmt.get("duration"))
     if duration is None and video:

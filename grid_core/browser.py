@@ -9,6 +9,8 @@ shared safely by the TUI, API server and tool worker threads.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import atexit
 import importlib.util
 import os
@@ -390,13 +392,13 @@ class PlaywrightSession:
             try:
                 if obj is not None:
                     obj.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "browser.PlaywrightSession._close_partial")
         try:
             if self._pw_cm is not None:
                 self._pw_cm.__exit__(None, None, None)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "browser.PlaywrightSession._close_partial")
         self._pw_cm = None
         self._pw = None
         self._browser = None
@@ -416,8 +418,8 @@ class PlaywrightSession:
         try:
             page.set_default_timeout(timeout_ms)
             page.set_default_navigation_timeout(timeout_ms)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "browser.PlaywrightSession._set_page_timeouts")
 
     def _route(self, route: Any) -> None:
         try:
@@ -425,8 +427,8 @@ class PlaywrightSession:
         except Exception:
             try:
                 route.continue_()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "browser.PlaywrightSession._route")
             return
         try:
             parsed = urlparse(str(url))
@@ -436,8 +438,8 @@ class PlaywrightSession:
         if scheme in ("data", "blob", "about"):
             try:
                 route.continue_()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "browser.PlaywrightSession._route")
             return
         if scheme in ("http", "https"):
             allowed, reason = egress_allowed(
@@ -451,8 +453,8 @@ class PlaywrightSession:
                     self._blocked.append((str(url), reason))
                 try:
                     route.abort("blockedbyclient")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc, "browser.PlaywrightSession._route")
                 return
         else:
             if len(self._blocked) < 100:
@@ -461,13 +463,13 @@ class PlaywrightSession:
                 )
             try:
                 route.abort("blockedbyclient")
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "browser.PlaywrightSession._route")
             return
         try:
             route.continue_()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "browser.PlaywrightSession._route")
 
     def _ensure_page(self) -> Any:
         if self._context is None:
@@ -702,8 +704,8 @@ class PlaywrightSession:
         target = pages[index - 1]
         try:
             target.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "browser.PlaywrightSession._close_tab")
         remaining = self._live_pages()
         if remaining:
             self._page = remaining[min(index - 1, len(remaining) - 1)]
@@ -867,8 +869,8 @@ class BrowserManager:
                     if session is not None:
                         try:
                             session.close()
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            note_swallowed(exc, "browser.BrowserManager._worker_loop")
                     session = None
                     signature = ()
                     with self._lock:
@@ -881,8 +883,8 @@ class BrowserManager:
                     if session is not None and signature != desired:
                         try:
                             session.close()
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            note_swallowed(exc, "browser.BrowserManager._worker_loop")
                         session = None
                     if session is None:
                         session = self._session_factory(config, workspace)
@@ -901,8 +903,8 @@ class BrowserManager:
                 if session is not None:
                     try:
                         session.close()
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        note_swallowed(exc, "browser.BrowserManager._worker_loop")
                     session = None
                 with self._lock:
                     self._active = False
@@ -914,8 +916,8 @@ class BrowserManager:
         if session is not None:
             try:
                 session.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "browser.BrowserManager._worker_loop")
         with self._lock:
             self._active = False
             self._info = {}

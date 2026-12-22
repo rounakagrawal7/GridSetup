@@ -1,3 +1,5 @@
+from grid_core.errors import note_swallowed
+
 import os
 import subprocess
 import time
@@ -111,8 +113,8 @@ class PocketBaseManager:
                     data = r.json()
                     self.token = data["token"]
                     return True
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_pb.PocketBaseManager._admin_auth")
             time.sleep(1)
 
         pb_bin = os.path.abspath(self._get_binary_path())
@@ -134,10 +136,10 @@ class PocketBaseManager:
                             data = r.json()
                             self.token = data["token"]
                             return True
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+                    except Exception as exc:
+                        note_swallowed(exc, "grid_pb.PocketBaseManager._admin_auth")
+        except Exception as exc:
+            note_swallowed(exc, "grid_pb.PocketBaseManager._admin_auth")
         return False
 
     def _make_field(self, name, field_type, required=False, **kw):
@@ -154,8 +156,8 @@ class PocketBaseManager:
             )
             if r.status_code == 200:
                 return r.json()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_pb.PocketBaseManager._get_collection")
         return None
 
     def _ensure_collections(self):
@@ -225,8 +227,8 @@ class PocketBaseManager:
                         json=col,
                         timeout=5,
                     )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_pb.PocketBaseManager._ensure_collections")
 
     def _list_collections(self):
         try:
@@ -238,8 +240,8 @@ class PocketBaseManager:
             )
             if r.status_code == 200:
                 return [c["name"] for c in r.json()["items"]]
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_pb.PocketBaseManager._list_collections")
         return []
 
     def sync_conversation(self, role, content, session_id):
@@ -257,8 +259,8 @@ class PocketBaseManager:
                 },
                 timeout=5,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_pb.PocketBaseManager.sync_conversation")
 
     def sync_memory(self, history, session_id):
         for entry in history[-10:]:
@@ -298,8 +300,8 @@ class PocketBaseManager:
             cols = self._list_collections()
             if cols:
                 lines.append(f"  Collections: {', '.join(cols)}")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_pb.PocketBaseManager.status_text")
         return "\n".join(lines)
 
     def stop(self):
@@ -310,7 +312,7 @@ class PocketBaseManager:
             except Exception:
                 try:
                     self.process.kill()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc, "grid_pb.PocketBaseManager.stop")
             self.process = None
         self.ready = False

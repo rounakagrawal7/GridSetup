@@ -7,6 +7,8 @@ can relaunch the resident. The control surface is loopback-only HTTP.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import json
 import os
 import subprocess
@@ -146,8 +148,8 @@ def request_handoff(
         if on_wait:
             try:
                 on_wait(time.time() - started)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_resident.request_handoff")
         time.sleep(0.5)
     return False
 
@@ -227,8 +229,8 @@ class ResidentServer:
         ident = {}
         try:
             ident = self.life.identity()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_resident.ResidentServer._payload")
         return {
             "ok": True,
             "pid": os.getpid(),
@@ -312,12 +314,12 @@ class ResidentServer:
         if self._httpd is not None:
             try:
                 self._httpd.shutdown()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_resident.ResidentServer.stop")
             try:
                 self._httpd.server_close()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_resident.ResidentServer.stop")
             self._httpd = None
         if self._thread is not None:
             self._thread.join(timeout=2)
@@ -407,8 +409,8 @@ def run_resident(
     )
     try:
         Tools.life.record_event("resident", "Resident awake")
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "grid_resident.run_resident")
 
     permissions = life_permissions((config or {}).get("permissions") or {})
     runner = ResidentAutopilot(
@@ -434,16 +436,16 @@ def run_resident(
     finally:
         try:
             Tools.life.record_event("resident", f"Resident asleep ({reason})")
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_resident.run_resident")
         # Release the database before the health endpoint disappears, so the
         # interactive app cannot race the resident for the file lock.
         db = getattr(Tools, "db", None)
         if db is not None:
             try:
                 db.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_resident.run_resident")
             Tools.db = None
         server.stop()
         logger(f"resident stopped ({reason})")

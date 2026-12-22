@@ -777,6 +777,9 @@ private fun App(
     var showDna by remember { mutableStateOf(false) }
     var showLife by remember { mutableStateOf(false) }
     var showTools by remember { mutableStateOf(false) }
+    var showMeetings by remember { mutableStateOf(false) }
+    var showPilot by remember { mutableStateOf(false) }
+    var showReviews by remember { mutableStateOf(false) }
     var showSideChat by remember { mutableStateOf(false) }
     var showDeck by remember { mutableStateOf(initialDeck) }
     var cefReady by remember { mutableStateOf(false) }
@@ -1362,16 +1365,52 @@ private fun App(
                 showLife = false
                 showDna = false
                 showTools = false
+                showMeetings = false
+                showPilot = false
+                showReviews = false
             }
             command == "/life" -> {
                 showLife = true
                 showDna = false
                 showTools = false
+                showMeetings = false
+                showPilot = false
+                showReviews = false
             }
             name == "/dna" -> {
                 showDna = true
                 showLife = false
                 showTools = false
+                showMeetings = false
+                showPilot = false
+                showReviews = false
+            }
+            name == "/meetings" -> {
+                showDeck = false
+                showMeetings = true
+                showLife = false
+                showDna = false
+                showTools = false
+                showPilot = false
+                showReviews = false
+            }
+            name == "/pilot" -> {
+                showDeck = false
+                showPilot = true
+                showLife = false
+                showDna = false
+                showTools = false
+                showMeetings = false
+                showReviews = false
+            }
+            name == "/reviews" -> {
+                showDeck = false
+                showReviews = true
+                showLife = false
+                showDna = false
+                showTools = false
+                showMeetings = false
+                showPilot = false
             }
             name == "/tokens" -> items.add(
                 GridItem.Note(
@@ -1383,6 +1422,9 @@ private fun App(
                 showTools = true
                 showLife = false
                 showDna = false
+                showMeetings = false
+                showPilot = false
+                showReviews = false
             }
             name == "/tool" -> {
                 val parts = args.split(Regex("\\s+"), limit = 2)
@@ -1522,6 +1564,9 @@ private fun App(
         showLife = false
         showDna = false
         showTools = false
+        showMeetings = false
+        showPilot = false
+        showReviews = false
         if (busy) {
             stopRun()
         }
@@ -1719,24 +1764,63 @@ private fun App(
                 showLife = false
                 showDna = false
                 showTools = false
+                showMeetings = false
+                showPilot = false
+                showReviews = false
             },
             onDnaRoom = {
                 showDeck = false
                 showDna = true
                 showLife = false
                 showTools = false
+                showMeetings = false
+                showPilot = false
+                showReviews = false
             },
             onLifeRoom = {
                 showDeck = false
                 showLife = true
                 showDna = false
                 showTools = false
+                showMeetings = false
+                showPilot = false
+                showReviews = false
             },
             onToolsRoom = {
                 showDeck = false
                 showTools = true
                 showLife = false
                 showDna = false
+                showMeetings = false
+                showPilot = false
+                showReviews = false
+            },
+            onMeetingsRoom = {
+                showDeck = false
+                showMeetings = true
+                showLife = false
+                showDna = false
+                showTools = false
+                showPilot = false
+                showReviews = false
+            },
+            onPilotRoom = {
+                showDeck = false
+                showPilot = true
+                showLife = false
+                showDna = false
+                showTools = false
+                showMeetings = false
+                showReviews = false
+            },
+            onReviewsRoom = {
+                showDeck = false
+                showReviews = true
+                showLife = false
+                showDna = false
+                showTools = false
+                showMeetings = false
+                showPilot = false
             },
             onThreadOpen = { openThread(it) },
             onRefreshThreads = { refreshThreads() },
@@ -1756,6 +1840,9 @@ private fun App(
                 showLife = false
                 showDna = false
                 showTools = false
+                showMeetings = false
+                showPilot = false
+                showReviews = false
             },
             onQuickPrompt = {
                 input = TextFieldValue("")
@@ -1788,6 +1875,30 @@ private fun App(
                     baseUrl = baseUrl,
                     token = token,
                     onClose = { showTools = false },
+                )
+            }
+        } else if (showMeetings) {
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                MeetingsScreen(
+                    baseUrl = baseUrl,
+                    token = token,
+                    onClose = { showMeetings = false },
+                )
+            }
+        } else if (showPilot) {
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                PilotScreen(
+                    baseUrl = baseUrl,
+                    token = token,
+                    onClose = { showPilot = false },
+                )
+            }
+        } else if (showReviews) {
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                ReviewsScreen(
+                    baseUrl = baseUrl,
+                    token = token,
+                    onClose = { showReviews = false },
                 )
             }
         } else {
@@ -1885,7 +1996,7 @@ private fun App(
                         )
                         Text(
                             "Ask a question, attach a file, or open the visual workspace " +
-                                "for the avatar, canvas, Life and DNA.",
+                                "for the avatar, canvas, Life, DNA, meetings, Pilot and reviews.",
                             color = Muted,
                             fontSize = 12.sp,
                             lineHeight = 18.sp,
@@ -4225,6 +4336,9 @@ private fun Sidebar(
     onDnaRoom: () -> Unit,
     onLifeRoom: () -> Unit,
     onToolsRoom: () -> Unit,
+    onMeetingsRoom: () -> Unit,
+    onPilotRoom: () -> Unit,
+    onReviewsRoom: () -> Unit,
     onThreadOpen: (String) -> Unit,
     onRefreshThreads: () -> Unit,
     onClearHistory: () -> Unit,
@@ -4341,7 +4455,7 @@ private fun Sidebar(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        "Avatar  ·  Canvas  ·  Life  ·  DNA",
+                        "Avatar  ·  Canvas  ·  Life  ·  DNA  ·  Meetings  ·  Pilot  ·  Reviews",
                         color = Muted,
                         fontSize = 10.sp,
                     )
@@ -4354,6 +4468,12 @@ private fun Sidebar(
             SidebarMiniTile("Life", Modifier.weight(1f), onClick = onLifeRoom)
             SidebarMiniTile("DNA", Modifier.weight(1f), onClick = onDnaRoom)
             SidebarMiniTile("Tools", Modifier.weight(1f), onClick = onToolsRoom)
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            SidebarMiniTile("Meetings", Modifier.weight(1f), onClick = onMeetingsRoom)
+            SidebarMiniTile("Pilot", Modifier.weight(1f), onClick = onPilotRoom)
+            SidebarMiniTile("Reviews", Modifier.weight(1f), onClick = onReviewsRoom)
         }
         Spacer(Modifier.height(12.dp))
 

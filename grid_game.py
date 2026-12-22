@@ -22,6 +22,8 @@ Sub-commands (prefix with the `game` tool or use /game):
   minigrid reset           — reset the active environment
 """
 
+from grid_core.errors import note_swallowed
+
 import json
 import os
 import random
@@ -419,8 +421,8 @@ def minigrid_envlist():
     try:
         from minigrid import envs
         visit(envs, "")
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "grid_game.minigrid_envlist")
     names = []
     for cls in regs:
         for env_id in getattr(cls, "environment", []):
@@ -431,8 +433,8 @@ def minigrid_envlist():
         try:
             from gymnasium import envs as _ge
             names = sorted(x for x in _ge.registry if "MiniGrid" in x)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_game.minigrid_envlist")
     return "Available MiniGrid environments (%d):\n%s" % (len(names), "\n".join("  " + n for n in names))
 
 

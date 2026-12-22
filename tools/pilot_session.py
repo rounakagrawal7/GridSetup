@@ -8,6 +8,8 @@ user messages, and writes raw/clean/event logs for later analysis.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import argparse
 import json
 import re
@@ -217,14 +219,14 @@ class Pilot:
         try:
             if self.proc and self.proc.isalive():
                 self.proc.terminate(force=True)
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "pilot_session.Pilot.stop")
         try:
             self.raw.close()
             self.clean.close()
             self.events.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "pilot_session.Pilot.stop")
 
 
 def main(argv=None) -> int:
@@ -263,8 +265,8 @@ def main(argv=None) -> int:
             pilot.events.close()
             pilot.raw.close()
             pilot.clean.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "pilot_session.main")
 
 
 if __name__ == "__main__":

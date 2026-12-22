@@ -3,8 +3,10 @@ import {
   Activity,
   AudioLines,
   BrainCircuit,
+  CalendarClock,
   Check,
   ChevronDown,
+  ClipboardCheck,
   Cloud,
   Cpu,
   Database,
@@ -12,6 +14,7 @@ import {
   Layers,
   LogOut,
   MessageSquare,
+  MousePointerClick,
   Plus,
   RefreshCw,
   Settings,
@@ -164,6 +167,30 @@ export function Sidebar({
         >
           <Layers size={14} />
           <span>Canvas</span>
+        </button>
+        <button
+          type="button"
+          className={`sidebar-workspace-btn ${workspace === "meetings" ? "active" : ""}`}
+          onClick={() => onWorkspaceChange("meetings")}
+        >
+          <CalendarClock size={14} />
+          <span>Meetings</span>
+        </button>
+        <button
+          type="button"
+          className={`sidebar-workspace-btn ${workspace === "pilot" ? "active" : ""}`}
+          onClick={() => onWorkspaceChange("pilot")}
+        >
+          <MousePointerClick size={14} />
+          <span>Pilot</span>
+        </button>
+        <button
+          type="button"
+          className={`sidebar-workspace-btn ${workspace === "reviews" ? "active" : ""}`}
+          onClick={() => onWorkspaceChange("reviews")}
+        >
+          <ClipboardCheck size={14} />
+          <span>Reviews</span>
         </button>
         <button
           type="button"

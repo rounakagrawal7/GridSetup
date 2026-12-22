@@ -6,6 +6,8 @@ that reads a proposal decides what to do with it.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import json
 import re
 import shutil
@@ -84,15 +86,15 @@ class DnaStore:
         for callback in list(self._listeners):
             try:
                 callback(room_id, message)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_dna.DnaStore._notify")
 
     def _notify_room(self, room_id: str, room: Dict[str, Any]) -> None:
         for callback in list(self._room_listeners):
             try:
                 callback(room_id, room)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_dna.DnaStore._notify_room")
 
     # ── paths ─────────────────────────────────────────────────
 

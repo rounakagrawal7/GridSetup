@@ -19,6 +19,8 @@ unless a job is due and a delivery channel was requested.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import json
 import re
 import threading
@@ -76,8 +78,8 @@ def _schedule_channel_names() -> set:
         from grid_core.channels import channel_adapter_names
 
         names.update(channel_adapter_names())
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "scheduler._schedule_channel_names")
     return names
 
 

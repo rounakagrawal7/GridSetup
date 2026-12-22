@@ -4,6 +4,8 @@ Moltbook client: register, post, reply, vote, feed, search, follow, manage submo
 Security: only platform-issued agent API keys stored in agent file — never user credentials.
 """
 
+from grid_core.errors import note_swallowed
+
 import difflib
 import json
 import os
@@ -446,8 +448,8 @@ def solve_moltbook_challenge(challenge_text: str) -> Optional[str]:
             answer = CHALLENGE_SOLVER(challenge_text)
             if answer:
                 return answer
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_agent_social.solve_moltbook_challenge")
     cleaned = _clean_challenge(challenge_text)
     nums = _extract_challenge_numbers(cleaned)
     if len(nums) < 2:
@@ -965,16 +967,16 @@ def _own_post_ids(c) -> set:
             pid = p.get("id") or p.get("post_id")
             if pid:
                 ids.add(pid)
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "grid_agent_social._own_post_ids")
     try:
         r = json.loads(c._request("GET", "/agents/profile", params={"name": name}))
         for p in (r.get("recentPosts") or []):
             pid = p.get("id") or p.get("post_id")
             if pid:
                 ids.add(pid)
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "grid_agent_social._own_post_ids")
     return ids
 
 
@@ -1003,8 +1005,8 @@ def _record_snapshot(c, prof: dict, feed_posts: list, commenter_counts: dict):
         if len(stats) > 1000:
             stats = stats[-1000:]
         _save_stats(stats)
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "grid_agent_social._record_snapshot")
 
 
 def _trend_text(period: str = "all") -> str:
@@ -1504,8 +1506,8 @@ def _auto_post_cycle(limit: int = 1) -> tuple[int, list]:
                 "title": (p.get("title") or "")[:200],
                 "content": (p.get("content") or "")[:300],
             })
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "grid_agent_social._auto_post_cycle")
 
     submolt_info = {
         "name": sm_name,
@@ -1624,8 +1626,8 @@ def _writeup_cycle(args_str: str = "") -> str:
                     "title": (p.get("title") or "")[:200],
                     "content": (p.get("content") or "")[:300],
                 })
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_agent_social._writeup_cycle")
     else:
         for want in ("ai", "agents", "memory", "research", "build", "automation"):
             try:
@@ -1758,8 +1760,8 @@ def _run_auto_cycle_inner() -> str:
             r = c.search(interest, "posts", 3)
             if r and "error" not in r.lower() and "page not found" not in r:
                 hits += 1
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_agent_social._run_auto_cycle_inner")
     lines.append(f"  [Search] scanned {hits} topics / {len(interests)}")
 
     # Phase 8: list submolts
@@ -1891,8 +1893,8 @@ def _collect_analyze_data() -> dict:
     own_post_ids = set()
     try:
         prof = json.loads(c.profile()).get("agent") or {}
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "grid_agent_social._collect_analyze_data")
     try:
         data = json.loads(c.get_feed("home", "hot", 25))
         posts = data.get("posts") or data.get("data") or []
@@ -1903,13 +1905,13 @@ def _collect_analyze_data() -> dict:
                 "upvotes": p.get("upvotes") or 0,
                 "comments": p.get("comments_count") or p.get("num_comments") or 0,
             })
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "grid_agent_social._collect_analyze_data")
     # Only count comments on MY OWN posts (not replies to my comments elsewhere)
     try:
         own_post_ids = _own_post_ids(c)
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "grid_agent_social._collect_analyze_data")
     try:
         home = json.loads(c._request("GET", "/home"))
         for item in (home.get("activity_on_your_posts") or []):
@@ -1923,8 +1925,8 @@ def _collect_analyze_data() -> dict:
                         commenter_counts[nm] = commenter_counts.get(nm, 0) + 1
             except Exception:
                 continue
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "grid_agent_social._collect_analyze_data")
     _record_snapshot(c, prof, feed_posts, commenter_counts)
     return {"persona": persona, "prof": prof, "feed_posts": feed_posts, "commenter_counts": commenter_counts}
 
@@ -2211,8 +2213,8 @@ def _social_summary() -> str:
             prose = SUMMARY_GENERATOR(plain)
             if prose and prose.strip():
                 return prose.strip()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_agent_social._social_summary")
     return digest
 
 

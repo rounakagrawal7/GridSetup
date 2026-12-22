@@ -9,6 +9,8 @@ running a harness executes the installed local executable without a shell.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import json
 import os
 import shlex
@@ -42,8 +44,8 @@ def _vendor_dir() -> Path:
         ):
             if candidate.exists():
                 return candidate
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "grid_cli_harness._vendor_dir")
     return local
 
 HELP_TEXT = """CLI-Anything harnesses — drive desktop apps and public CLIs from the command line

@@ -620,8 +620,8 @@ class LocalDesktopDriver:
                     h = int(data["height"][idx])
                     draw.rectangle([x - 2, y - 2, x + w + 2, y + h + 2], fill=(0, 0, 0))
                     ocr_redacted += 1
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "pilot.LocalDesktopDriver._screenshot")
         filename = f"screenshot-{int(time.time() * 1000)}.png"
         target = artifacts / filename
         image.save(target, format="PNG")

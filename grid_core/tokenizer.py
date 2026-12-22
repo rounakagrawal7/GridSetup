@@ -9,6 +9,8 @@ characters/token so every existing budget remains stable.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import contextvars
 import json
 import os
@@ -408,8 +410,8 @@ def estimate_tokens(
             try:
                 encoded = encoder.encode(value, disallowed_special=())
                 return max(1, len(encoded))
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "tokenizer.estimate_tokens")
     ratio = active_ratio() if chars_per_token is None else _clamp_ratio(chars_per_token)
     if abs(ratio - DEFAULT_CHARS_PER_TOKEN) < 1e-9:
         if mode == "ceil":

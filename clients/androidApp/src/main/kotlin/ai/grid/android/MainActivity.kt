@@ -170,6 +170,9 @@ private fun GridRoot(store: TokenStore) {
     var editing by remember { mutableStateOf(token.isBlank()) }
     var showLife by remember { mutableStateOf(false) }
     var showDna by remember { mutableStateOf(false) }
+    var showMeetings by remember { mutableStateOf(false) }
+    var showPilot by remember { mutableStateOf(false) }
+    var showReviews by remember { mutableStateOf(false) }
 
     if (editing) {
         SetupScreen(
@@ -195,6 +198,24 @@ private fun GridRoot(store: TokenStore) {
             token = token,
             onBack = { showDna = false },
         )
+    } else if (showMeetings) {
+        MeetingsScreen(
+            baseUrl = baseUrl,
+            token = token,
+            onBack = { showMeetings = false },
+        )
+    } else if (showPilot) {
+        PilotScreen(
+            baseUrl = baseUrl,
+            token = token,
+            onBack = { showPilot = false },
+        )
+    } else if (showReviews) {
+        ReviewsScreen(
+            baseUrl = baseUrl,
+            token = token,
+            onBack = { showReviews = false },
+        )
     } else {
         ChatScreen(
             baseUrl = baseUrl,
@@ -202,6 +223,9 @@ private fun GridRoot(store: TokenStore) {
             onSettings = { editing = true },
             onLife = { showLife = true },
             onDna = { showDna = true },
+            onMeetings = { showMeetings = true },
+            onPilot = { showPilot = true },
+            onReviews = { showReviews = true },
         )
     }
 }
@@ -1787,6 +1811,9 @@ private fun ChatScreen(
     onSettings: () -> Unit,
     onLife: () -> Unit,
     onDna: () -> Unit,
+    onMeetings: () -> Unit,
+    onPilot: () -> Unit,
+    onReviews: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val items = remember { mutableStateListOf<GridItem>() }
@@ -2417,7 +2444,10 @@ private fun ChatScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
                     TextButton(
                         onClick = onLife,
                         contentPadding = PaddingValues(horizontal = 6.dp),
@@ -2426,6 +2456,18 @@ private fun ChatScreen(
                         onClick = onDna,
                         contentPadding = PaddingValues(horizontal = 6.dp),
                     ) { Text("DNA", color = Muted, fontSize = 11.sp) }
+                    TextButton(
+                        onClick = onMeetings,
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) { Text("Meetings", color = Muted, fontSize = 11.sp) }
+                    TextButton(
+                        onClick = onPilot,
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) { Text("Pilot", color = Muted, fontSize = 11.sp) }
+                    TextButton(
+                        onClick = onReviews,
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) { Text("Reviews", color = Muted, fontSize = 11.sp) }
                     TextButton(
                         onClick = {
                             showHistory = true

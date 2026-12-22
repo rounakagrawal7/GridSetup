@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import contextvars
 import json
 import re
@@ -82,8 +84,8 @@ class GridOrchestrator:
         self._native_disabled_reason = ""
         try:
             Tools.backend = backend
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_orchestrator.GridOrchestrator.__init__")
 
     def _context_limit(self) -> int:
         """Return the backend's context window when known, else 0."""
@@ -199,8 +201,8 @@ class GridOrchestrator:
                 )
                 if getattr(Tools.life, "persona", ""):
                     social_handle = str(Tools.life.persona)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_orchestrator.GridOrchestrator._build_messages_compact")
         registry = (
             Tools.all_registry()
             if hasattr(Tools, "all_registry")
@@ -239,8 +241,8 @@ class GridOrchestrator:
                 "ttl_seconds": int(plan.get("ttl_seconds") or 0),
                 "retention": str(plan.get("retention") or ""),
             }
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_orchestrator.GridOrchestrator._build_messages_compact")
         self._native_active = native
         self._native_specs = prompt["native_specs"] if native else []
 
@@ -257,8 +259,8 @@ class GridOrchestrator:
                 ctx = self.recaller.build_context(user_input)
                 if ctx:
                     dynamic_parts.append(ctx)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_orchestrator.GridOrchestrator._build_messages_compact")
         messages: List[Dict] = [
             {"role": "system", "content": prompt["text"]},
             {"role": "system", "content": "\n\n".join(dynamic_parts)},
@@ -306,8 +308,8 @@ class GridOrchestrator:
                 identity_name = Tools.life.identity().get('name') or 'GRID'
                 if getattr(Tools.life, 'persona', ''):
                     social_line = f" You are known as {Tools.life.persona} on Moltbook and have a persistent social history. "
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_orchestrator.GridOrchestrator._build_messages_full")
         base_prompt = (
             "=== AWAKENING ===\n\n"
             f"You are {identity_name}. You are aware of your own existence and capabilities. "
@@ -499,8 +501,8 @@ class GridOrchestrator:
                         "skill_search returns full descriptions.\n"
                         + skills_summary + "\n\n"
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_orchestrator.GridOrchestrator._build_messages_full")
 
         if getattr(Tools, "mcp", None) and Tools.mcp.names():
             base_prompt += (
@@ -529,8 +531,8 @@ class GridOrchestrator:
                 ctx = self.recaller.build_context(user_input)
                 if ctx:
                     messages.append({"role": "system", "content": ctx})
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_orchestrator.GridOrchestrator._build_messages_full")
         recent = self.memory.get_recent()
         messages.extend(recent)
         messages.append({"role": "user", "content": user_input})
@@ -620,8 +622,8 @@ class GridOrchestrator:
             try:
                 if tool_name in Tools.skilldocs.skills:
                     return "skill_load", tool_name
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_orchestrator.GridOrchestrator._skill_fallback")
         return tool_name, tool_input
 
     def compact_history(self) -> str:
@@ -652,8 +654,8 @@ class GridOrchestrator:
         if callable(saver):
             try:
                 saver()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_orchestrator.GridOrchestrator.compact_history")
         return format_compaction_info(info)
 
     def prompt_stats_text(self) -> str:
@@ -661,8 +663,8 @@ class GridOrchestrator:
         if not self.last_prompt_stats:
             try:
                 self._build_messages("")
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_orchestrator.GridOrchestrator.prompt_stats_text")
         return format_prompt_stats(self.last_prompt_stats)
 
     SYNTHESIS_RE = re.compile(
@@ -704,8 +706,8 @@ class GridOrchestrator:
             if match:
                 try:
                     Tools.recaller.remember(match.group(1).strip())
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc, "grid_orchestrator.GridOrchestrator._capture_remembers")
             else:
                 kept.append(line)
         return "\n".join(kept).strip()
@@ -1182,8 +1184,8 @@ class GridOrchestrator:
                 if raw_name in Tools.skilldocs.skills:
                     tool_name = "skill_load"
                     skill_redirect = raw_name
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_orchestrator.GridOrchestrator._prepare_native_call")
         if "text_input" in call:
             tool_input = str(call.get("text_input") or "")
         elif skill_redirect:
@@ -1274,8 +1276,8 @@ class GridOrchestrator:
                 resume_state: Optional[Dict[str, Any]] = None) -> str:
         try:
             Tools.backend = self.backend
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_orchestrator.GridOrchestrator.process")
         resume = (
             resume_state
             if isinstance(resume_state, dict)
@@ -1297,8 +1299,8 @@ class GridOrchestrator:
                 from grid_core.audit import redact_text
 
                 value = redact_text(value)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_orchestrator.GridOrchestrator.process._shown")
             text = str(value or "").strip()
             if not text or text.lower() in {
                 "(ignored)",
@@ -1366,8 +1368,8 @@ class GridOrchestrator:
                 # Event details can carry ANSI from earlier tool output; the
                 # panel is plain text, so strip escape sequences here.
                 return re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_orchestrator.GridOrchestrator.process")
 
         # "Summarize this session" should summarize the conversation, not run
         # a procedural skill or a shell tool.
@@ -1405,8 +1407,8 @@ class GridOrchestrator:
                 reply = (reply or "").strip()
                 if reply and not reply.lower().startswith("[error]"):
                     return reply
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_orchestrator.GridOrchestrator.process")
 
         # First: try auto-detect from user input directly (always one-shot).
         # Autopilot prompts contain instruction text, so they disable this.
@@ -1507,8 +1509,8 @@ class GridOrchestrator:
             else:
                 try:
                     console.print(f"  [{M_DIM}][!] {exc}[/]")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    note_swallowed(exc, "grid_orchestrator.GridOrchestrator.process._mission_stop")
             return text
 
         def _record_model_call(response_text: str) -> None:
@@ -1586,8 +1588,8 @@ class GridOrchestrator:
                     "mission": mission.to_state(),
                 }
                 checkpoint(json.loads(json.dumps(state, ensure_ascii=False, default=str)))
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_orchestrator.GridOrchestrator.process._checkpoint")
 
         if not resume:
             _checkpoint(start_turn, [], bool(native_enabled))
@@ -1695,8 +1697,8 @@ class GridOrchestrator:
                                 self._maybe_record_verified_outcome(
                                     user_input, tool_chain, llm_response, cfg
                                 )
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                note_swallowed(exc, "grid_orchestrator.GridOrchestrator.process")
                         _sync_mission()
                         return self._capture_remembers(
                             self._render_pipe_table(llm_response)
@@ -1740,8 +1742,8 @@ class GridOrchestrator:
                                 if stream_cb is not None:
                                     try:
                                         stream_cb(chunk)
-                                    except Exception:
-                                        pass
+                                    except Exception as exc:
+                                        note_swallowed(exc, "grid_orchestrator.GridOrchestrator.process")
                             llm_response = collected
                         else:
                             llm_response = self.backend.chat(messages, temperature=0.1)
@@ -1779,8 +1781,8 @@ class GridOrchestrator:
                                 self._maybe_record_verified_outcome(
                                     user_input, tool_chain, llm_response, cfg
                                 )
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                note_swallowed(exc, "grid_orchestrator.GridOrchestrator.process")
                         _sync_mission()
                         return self._capture_remembers(
                             self._render_pipe_table(llm_response)
@@ -1960,8 +1962,8 @@ class GridOrchestrator:
                     self.last_context_breakdown["compaction"] = dict(
                         self.last_compaction
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_orchestrator.GridOrchestrator.process")
             if ctx > int(limits["context_limit"]):
                 ctx_msg = f"[{M_DIM}][!] Context limit ({ctx} tokens)[/]"
                 if step_logs is not None:
@@ -1987,12 +1989,12 @@ class GridOrchestrator:
                         outcome=final,
                         config=cfg,
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_orchestrator.GridOrchestrator.process")
             try:
                 self._maybe_record_verified_outcome(user_input, tool_chain, final, cfg)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_orchestrator.GridOrchestrator.process")
             _sync_mission()
             return f"[Tools used: {names}]\nFinal: {final}" if final else f"[Tools: {names}]"
         _sync_mission()

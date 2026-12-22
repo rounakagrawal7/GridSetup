@@ -9,6 +9,8 @@ the host.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import os
 import re
 import shlex
@@ -352,8 +354,8 @@ def _run_args(
         if process is not None and process.poll() is None:
             try:
                 process.kill()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "sandbox._run_args")
 
 
 def run_machine_command(

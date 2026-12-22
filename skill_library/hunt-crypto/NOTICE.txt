@@ -1,0 +1,9 @@
+Claude-BugHunter skill: hunt-crypto
+Copyright (c) 2026 Sachin Sharma
+Source: https://github.com/elementalsouls/Claude-BugHunter (commit f2fbee552cee50e7154e843220fed447db42cd98)
+
+Code: MIT License (see LICENSE in this folder).
+Content: Creative Commons Attribution 4.0 International (CC BY 4.0)
+  https://creativecommons.org/licenses/by/4.0/
+  Full license text: third_party/Claude-BugHunter/LICENSE-CONTENT
+Changes: a `license` field was added to SKILL.md YAML frontmatter; content is otherwise unmodified.

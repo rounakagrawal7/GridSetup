@@ -8,6 +8,8 @@ retries are performed.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
@@ -159,8 +161,8 @@ class BackgroundSummarizer:
         if callable(self.on_done):
             try:
                 self.on_done(sid, result)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "background_summary.BackgroundSummarizer.summarize_now")
         return result
 
     def schedule(self, session_id: str, turns: List[Dict[str, Any]]) -> bool:

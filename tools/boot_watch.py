@@ -11,6 +11,8 @@ Usage:
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import argparse
 import ctypes
 import json
@@ -447,8 +449,8 @@ def main(argv=None) -> int:
     except Exception:
         try:
             watcher.emit("error", traceback=traceback.format_exc())
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "boot_watch.main")
         if args.remove_shortcut:
             try:
                 Path(args.remove_shortcut).unlink(missing_ok=True)

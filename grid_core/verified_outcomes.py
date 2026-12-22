@@ -9,6 +9,8 @@ mandatory.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import hashlib
 import json
 import os
@@ -220,8 +222,8 @@ def record_verified_outcome(
                 note=f"{clean_strategy}: {clean_summary or checked['evidence']}"[:300],
                 path=skill_usage_path,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "verified_outcomes.record_verified_outcome")
     return {"ok": True, "recorded": True, "outcome": record, "path": str(file_path)}
 
 

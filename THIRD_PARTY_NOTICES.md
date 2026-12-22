@@ -10,20 +10,20 @@ their own licenses.
   [`third_party/pocketbase/`](third_party/pocketbase/).
 - **ffmpeg-skill** — MIT License, Copyright (c) kajisho5/ffmpeg-skill
   contributors. Upstream: <https://github.com/kajisho5/ffmpeg-skill>
-  (commit `1e05ff160c17baf5e3428ba01c73ff5373403dd8`). Bundled scripts and MCP
+  (commit `69925be3fd4041630b760909738442b5b3cdc516`). Bundled scripts and MCP
   server live under [`third_party/ffmpeg_skill/`](third_party/ffmpeg_skill/).
   FFmpeg/ffprobe binaries are **not** bundled; install them separately under
   their own license.
 - **last30days-skill** — MIT License, Copyright (c) 2026 Matt Van Horn.
   Upstream: <https://github.com/mvanhorn/last30days-skill>
-  (commit `38a6cfb52081aa77c3bf9264cc254bc959d3903a`). Bundled engine lives
+  (commit `d95277f2d684b4004383158cd71772e82dfd5cdb`). Bundled engine lives
   under [`third_party/last30days/`](third_party/last30days/). The optional
   native Rust core is not bundled or downloaded by default.
 - **Claude-BugHunter** — code under the MIT License and skill/documentation
   content under Creative Commons Attribution 4.0 International (CC BY 4.0),
   Copyright (c) 2026 Sachin Sharma. Upstream:
   <https://github.com/elementalsouls/Claude-BugHunter>
-  (commit `224ed6eeb34408612d5e83971088cb7fc0d136a0`). A curated subset of
+  (commit `f2fbee552cee50e7154e843220fed447db42cd98`). A curated subset of
   skills is bundled under `skill_library/` with per-skill license/notice files;
   full licenses live under
   [`third_party/Claude-BugHunter/`](third_party/Claude-BugHunter/). For owned

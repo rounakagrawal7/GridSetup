@@ -25,6 +25,8 @@ still apply before dispatch.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import time
 import urllib.parse
 from typing import Any, Dict, Iterator, Optional, Tuple
@@ -180,12 +182,12 @@ class ServerlessExecutionBackend(ExecutionBackend):
         body: Any = None
         try:
             text = str(getattr(response, "text", "") or "")[:4096]
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "serverless.ServerlessExecutionBackend._request")
         try:
             body = response.json()
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "serverless.ServerlessExecutionBackend._request")
         return {"status_code": int(status or 0), "json": body, "text": text}
 
     def _response_error(self, response: Dict[str, Any]) -> str:

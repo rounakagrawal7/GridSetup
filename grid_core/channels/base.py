@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import hashlib
 import hmac
 import json
@@ -91,14 +93,14 @@ def adapter_header(headers: Any, name: str) -> str:
                 for key, value in headers.items():
                     if str(key).lower() == name.lower():
                         return str(value)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "base.adapter_header")
     try:
         for key, value in dict(headers).items():
             if str(key).lower() == name.lower():
                 return str(value)
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "base.adapter_header")
     return ""
 
 

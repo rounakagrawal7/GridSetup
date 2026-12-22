@@ -6,6 +6,8 @@ unchanged unless a policy is installed by the awake runner.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import contextvars
 import os
 import re
@@ -291,8 +293,8 @@ def effective_risk(
                 from grid_core.subagents import subagent_input_risk
 
                 risk = subagent_input_risk(str(tool_input or ""), config=config)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "grid_permissions.effective_risk")
     elif name == "social" and social_is_read_only(tool_input):
         risk = "read"
     elif name == "browser" and browser_is_read_only(tool_input):

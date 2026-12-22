@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import os
 import re
 import subprocess
@@ -116,8 +118,8 @@ def _run_process(
         if process is not None and process.poll() is None:
             try:
                 process.kill()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "local._run_process")
 
 
 @register_execution_backend

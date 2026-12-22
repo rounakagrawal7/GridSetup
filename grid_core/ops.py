@@ -6,6 +6,8 @@ include raw config credentials or user reference contents.
 
 from __future__ import annotations
 
+from grid_core.errors import note_swallowed
+
 import copy
 import json
 import os
@@ -1066,8 +1068,8 @@ def security_audit(
                             "fixable": False,
                         }
                     )
-        except Exception:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "ops.security_audit")
     # Config file world-readability hint on POSIX (Windows ACLs not inspected).
     if base_dir and os.name != "nt":
         path = Path(base_dir) / "config.json"
@@ -1290,22 +1292,22 @@ def diagnostics_bundle(
         from grid_core.updater import current_version
 
         version = str(current_version())
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "ops.diagnostics_bundle")
     tools_count = 0
     try:
         from grid_tools import Tools
 
         tools_count = len(Tools.registry)
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "ops.diagnostics_bundle")
     skills_count = 0
     try:
         from grid_skilldocs import SkillDocManager
 
         skills_count = len(SkillDocManager().valid())
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "ops.diagnostics_bundle")
     gateway_status: Dict[str, Any] = {}
     try:
         from grid_core.gateway import GatewayHub
@@ -1327,8 +1329,8 @@ def diagnostics_bundle(
             }
             for job in list_jobs(limit=50, workspace=str(base))
         ]
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "ops.diagnostics_bundle")
     summary = {
         "created_at": _now_iso(),
         "version": version,

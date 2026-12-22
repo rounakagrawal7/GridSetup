@@ -3,6 +3,8 @@ GRID Micro Module — microcontroller connectivity (ESP32, Arduino, LoRa, etc.)
 Serial (USB), TCP/IP (WiFi), and LoRa (via serial AT) support.
 """
 
+from grid_core.errors import note_swallowed
+
 import json
 import re
 import socket
@@ -190,8 +192,8 @@ def _cmd_disconnect() -> str:
     if _conn["ser"]:
         try:
             _conn["ser"].close()
-        except:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_micro._cmd_disconnect")
         _conn["ser"] = None
         msg = f"  Disconnected from {_conn['port']}."
         _conn["port"] = None
@@ -199,8 +201,8 @@ def _cmd_disconnect() -> str:
     elif _conn["sock"]:
         try:
             _conn["sock"].close()
-        except:
-            pass
+        except Exception as exc:
+            note_swallowed(exc, "grid_micro._cmd_disconnect")
         _conn["sock"] = None
         msg = f"  Disconnected from {_conn['host']}:{_conn['tcp_port']}."
         _conn["host"] = None

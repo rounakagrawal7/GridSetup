@@ -91,14 +91,14 @@ def _header(headers: Any, name: str) -> str:
                 for key, value in headers.items():
                     if str(key).lower() == name.lower():
                         return str(value)
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "gateway._header")
     try:
         for key, value in dict(headers).items():
             if str(key).lower() == name.lower():
                 return str(value)
-    except Exception:
-        pass
+    except Exception as exc:
+        note_swallowed(exc, "gateway._header")
     return ""
 
 
@@ -1054,8 +1054,8 @@ class GatewayHub:
         if bot is not None:
             try:
                 bot.stop()
-            except Exception:
-                pass
+            except Exception as exc:
+                note_swallowed(exc, "gateway.GatewayHub.stop")
         self._telegram_bot = None
         thread = self._telegram_thread
         if thread is not None and thread.is_alive():

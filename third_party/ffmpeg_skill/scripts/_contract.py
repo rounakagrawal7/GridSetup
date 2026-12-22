@@ -343,12 +343,13 @@ class _Captured(Exception):
 
 def _capture_parser(script: Path) -> argparse.ArgumentParser:
     """Import the script and run main() until parse_args() to get its live parser."""
-    original = argparse.ArgumentParser.parse_args
+    original = argparse.ArgumentParser.parse_args, argparse.ArgumentParser.parse_intermixed_args
 
     def fake_parse(self: argparse.ArgumentParser, *a: Any, **k: Any) -> Any:
         raise _Captured(self)
 
-    argparse.ArgumentParser.parse_args = fake_parse  # type: ignore[assignment]
+    # a tool with a list of inputs parses them intermixed with its options (runner.add_common)
+    argparse.ArgumentParser.parse_args = argparse.ArgumentParser.parse_intermixed_args = fake_parse  # type: ignore[assignment]
     sys_argv = sys.argv
     try:
         sys.argv = [str(script)]
@@ -360,7 +361,7 @@ def _capture_parser(script: Path) -> argparse.ArgumentParser:
     except _Captured as cap:
         return cap.parser
     finally:
-        argparse.ArgumentParser.parse_args = original  # type: ignore[assignment]
+        argparse.ArgumentParser.parse_args, argparse.ArgumentParser.parse_intermixed_args = original  # type: ignore[assignment]
         sys.argv = sys_argv
     raise RuntimeError(f"{script.name}: main() returned before parse_args()")
 
@@ -484,6 +485,7 @@ ERROR_REASONS = {
     "output_path_taken": "two files one run writes (a side file and the output, or two side files) resolve to the same path, so the second would replace the first; details: {output, other}",
     "output_looks_like_option": "the output starts with '-' (other than '-' for stdout), which ffmpeg would read as an option; ./name writes a file of that name; details: {output}",
     "path_outside_roots": "kind input: FFMPEG_SKILL_ROOTS is set (os.pathsep-separated absolute directories) and an input or output does not resolve, symlinks followed, under one of them; the system temp directory is always allowed, and reading the skill's own templates/; a font is not checked; an entry that is not absolute allows nothing; dry runs included; details: {path, resolved, roots, ignored}",
+    "output_outside_batch": "kind input: a batch.py recipe step names an output or a side file (-o, --edl, --write-srt, --plan, ...) that does not resolve, symlinks followed, under the batch's input folder, its output directory, its work directory or the system temp directory; a recipe is untrusted, so a step writes nowhere else; details: {path, resolved, roots}",
     "media_path_is_url": "an input or output has a protocol prefix (tcp:, http://, file:, ...) that ffmpeg would open as a URL; the skill reads and writes local files only; details: {path, scheme}",
     "output_dir_missing": "the output's directory does not exist; details: {output, directory}",
     "output_extension_missing": "a media output with no file extension (and no -f naming its format), so ffmpeg could not choose a container; refused before ffmpeg runs, dry runs included; details: {output}",
@@ -866,8 +868,8 @@ def output_schema(name: str, meta: Dict[str, Any], hw: bool = False) -> Dict[str
                  "caption_srt": {"type": ["string", "null"], "description": "the captions stage's SRT generated from a captions \"text\" cue file, delivered as <output>.srt beside the output (guarded with the output, before the first stage: an existing file is refused without --overwrite, an input is never replaced); under --dry-run the planned path; null when there is none (captions from \"srt\" or \"ass\", --stop-after before export) or it was not delivered (a caption_srt_not_delivered skip: the stage came from --cache, or the export trimmed the delivery so the cue times are not its own)"},
                  "caption": {"type": ["object", "null"], "description": "the caption stage's own block, forwarded verbatim from caption.py (cue-layout counts and fit-size keys); null without a caption stage"},
                  "snap": {"type": ["object", "null"], "description": "a project's \"snap\": cut.py's snap block for the first snapped clip, with every clip's in clips; null when nothing was snapped"},
-                 "render_path": {"type": "string", "enum": ["fused", "staged"], "description": "#357: fused when the picture and the sound were encoded once (one uncut clip whose stages are fit, captions, loudness and a platform export: each stage planned by its own tool, the export reading the source through their filters), staged when each stage wrote a file; on a result that reached the delivery"},
-                 "render_path_reason": {"type": ["string", "null"], "description": "#357: why the render was staged, null when fused: staged_requested (--staged), cache, stop_after, preview, no_encoding_export, export_not_a_platform_preset, clips_cut_or_joined, audiogram_stage, silence_stage, graphics_stage, overlays_stage (a video or keyed layer, or one not read into the one graph), audio_stage, source_variable_frame_rate, source_rotated_or_anamorphic, source_hdr, source_subtitle_or_data_streams, source_several_audio_tracks, fit_not_planned / captions_not_planned / loudness_not_planned (the stage refused or failed its plan; the staged path runs it and says why), fit_not_one_picture_chain (a retime, trim or fade), fit_changes_frame_rate, captions_not_one_picture_chain (emoji drawn as overlays of their own inputs)"},
+                 "render_path": {"type": "string", "enum": ["fused", "staged"], "description": "#357: fused when the picture and the sound were encoded once (one uncut clip whose stages are fit, captions, graphics, still or text overlays, loudness and a platform export: each stage planned by its own tool, the export reading the source through their filters), staged when each stage wrote a file; on a result that reached the delivery"},
+                 "render_path_reason": {"type": ["string", "null"], "description": "#357: why the render was staged, null when fused: staged_requested (--staged), cache, stop_after, preview, no_encoding_export, export_not_a_platform_preset, clips_cut_or_joined, audiogram_stage, silence_stage, graphics_stage (a plan not read into the one graph), overlays_stage (a video or keyed layer, or one not read into the one graph), audio_stage, source_variable_frame_rate, source_rotated_or_anamorphic, source_hdr, source_subtitle_or_data_streams, source_several_audio_tracks, fit_not_planned / captions_not_planned / loudness_not_planned (the stage refused or failed its plan; the staged path runs it and says why), fit_not_one_picture_chain (a retime, trim or fade), fit_changes_frame_rate, captions_not_one_picture_chain (a sound filter, or a graph over another stream)"},
                  "intermediate_preset": {"type": ["string", "null"], "description": "2.15: the x264/x265 preset of the intermediates (stages before an encoding export; clip cuts before a join of 2+ clips): --intermediate-preset, superfast since 2.16; null when no stage received it (--fast, a copy export, a --stop-after before them)"},
                  "notes": {"type": "array", "items": {"type": "string"}, "description": "each stage's own notes, prefixed with its tool (\"export: loudness ... is outside x's ...\")"},
                  "compare_project": {"type": ["object", "null"], "description": "--compare-project OLD.json (#442 phase 4): {project, reference: OLD's output, the previous render; differences: [{key, picture: [[start, end]] or \"whole\", sound: \"whole\", removed: [[start, end]]}], one per project key that differs, expect_changed / expect_audio_changed / expect_removed: the check.py values derived from them (picture and sound spans in this render's time, removed spans in the previous render's; [\"none\"] when nothing may change; null for a stream the previous render lacks), check: check.py --compare's document, ok: whether its change_scope and audio_change_scope rows passed (its other rows are not this question); check and ok null under --dry-run}. ok false fails the render (kind verification); null without the flag"},
@@ -2434,7 +2436,7 @@ def build(detect: bool = True) -> Dict[str, Any]:
                                       "hidden .<output>.ffskill-audit.jsonl beside the output, and a cache event's .ffskill-audit.jsonl in the "
                                       "cache directory (render.py --cache DIR) or the batch's output_dir. Never written under --dry-run; a write that "
                                       "fails is a diagnostics.warnings entry (audit_log_unwritable), never a failure"},
-            "error_kinds": {"input": "missing or unsuitable input, bad arguments", "ffmpeg": "ffmpeg/ffprobe returned an error (message carries the last stderr lines)", "output": "ffmpeg exited 0 but the artifact is missing, empty or unreadable (an empty file is removed)", "missing_tool": "something the run needs is not installed: ffmpeg or ffprobe not on PATH, or older than the supported 6.1 (error.reason ffmpeg_unsupported) (both exit 127); an encoder this build lacks for --codec, an export.py preset or an alpha line (encoder_missing); the libvpx-vp9 decoder for a VP9 source with an alpha layer (decoder_missing); no local speech-to-text engine for --transcribe (asr_engine_missing), or a named --engine that is not installed (these exit 1)","timeout": "one ffmpeg/ffprobe run exceeded --timeout (default 1800 s, FFMPEG_SKILL_TIMEOUT; verify.py's --timeout is per step, default 600 s) and was killed; partial output removed; exit 124", "verification": "the tool ran but its result failed the requested check: check.py platform rows (checks attached), render.py's check stage (output written, check attached), a render.py --template social pack with a destination that failed (pack rows attached; a destination that timed out or was interrupted gives that kind instead), batch.py items (results attached), verify.py steps (files attached), color.py --retag (output written, but ffprobe does not read the requested colour tags on it), loudness.py (output written, its true peak still above --tp after the re-encodes; result attached), audio.py --limit-mode true-peak (output written, its true peak still above --limit-ceiling after three runs; verification attached), join.py --copy (the stream-copied join does not hold the clips it was given; it is not moved to the output path, verification attached), export.py since 4.0.0 (a single-file video delivery other than GIF missed a required property: steps streams, codec (for an editing master also its profile and pixel format), frame_size, frame_rate, duration or file_size; output kept, verification attached); exit 1", "interrupted": "the tool received SIGINT or SIGTERM: the running ffmpeg (or sibling script) was stopped and its partial output removed; exit 130 or 143"},
+            "error_kinds": {"input": "missing or unsuitable input, bad arguments", "ffmpeg": "ffmpeg/ffprobe returned an error (message carries the last stderr lines)", "output": "ffmpeg exited 0 but the artifact is missing, empty or unreadable (an empty file is removed)", "missing_tool": "something the run needs is not installed: ffmpeg or ffprobe not on PATH, or older than the supported 6.1 (error.reason ffmpeg_unsupported) (both exit 127); an encoder this build lacks for --codec, an export.py preset or an alpha line (encoder_missing); the libvpx-vp9 decoder for a VP9 source with an alpha layer (decoder_missing); no local speech-to-text engine for --transcribe (asr_engine_missing), or a named --engine that is not installed (these exit 1)","timeout": "one ffmpeg/ffprobe run exceeded --timeout (default 1800 s, FFMPEG_SKILL_TIMEOUT; verify.py's --timeout is per step, default 600 s) and was killed; partial output removed; exit 124", "verification": "the tool ran but its result failed the requested check: check.py platform rows (checks attached), render.py's check stage (output written, check attached), a render.py --template social pack with a destination that failed (pack rows attached; a destination that timed out or was interrupted gives that kind instead), batch.py items (results attached), verify.py steps (files attached), color.py --retag (output written, but ffprobe does not read the requested colour tags on it), loudness.py (output written, its true peak still above --tp after the re-encodes; result attached), audio.py --limit-mode true-peak (output written, its true peak still above --limit-ceiling after three runs; verification attached), join.py --copy (the stream-copied join does not hold the clips it was given; it is not moved to the output path, verification attached), export.py since 4.0.0 (a single-file video delivery other than GIF missed a required property: steps streams, codec (for an editing master also its profile and pixel format), frame_size, frame_rate, duration or file_size; output kept, verification attached); exit 1", "interrupted": "the tool received SIGINT or SIGTERM: the running ffmpeg (or sibling script) was stopped and its partial output removed; exit 130 or 143", "internal": "a defect in the tool: an exception it did not catch (the message names it, the traceback is on stderr, and the files the run wrote and left on disk are named); exit 1"},
             "success_criterion": "exit 0 AND the output exists AND is non-empty AND ffprobe reads a stream from it; only then is status completed printed and the output probe attached",
         },
         "capabilities": caps,
@@ -2494,13 +2496,14 @@ def main() -> int:
             wanted.append(name)
     if wanted and args.command == "doctor":
         ap.error("--tool selects from the contract; doctor --json lists every tool under `tools`")
+    from _common.emit import json_text as _json_text
     if args.usage and args.command != "doctor":
         ap.error("--usage is a doctor option: doctor --usage")
     if args.usage:
         from _common.emit import usage_log_path
         if usage_log_path():
             print(f"usage record: {usage_log_path()} (delete the file to remove it)", file=sys.stderr)
-        print(json.dumps(usage_summary(), indent=2, sort_keys=True))
+        print(_json_text(usage_summary(), indent=2, sort_keys=True))
         return 0
     if args.command == "doctor":
         d = doctor()
@@ -2513,7 +2516,7 @@ def main() -> int:
             if line:
                 print(line, file=sys.stderr)
         if args.json:
-            print(json.dumps(d, indent=2, sort_keys=True))
+            print(_json_text(d, indent=2, sort_keys=True))
         else:
             print(f"ffmpeg-skill {d['version']} (this installed copy; re-run `npx ffmpeg-skill` to refresh it -- copies are not updated automatically)")
             print(f"python {d['python']}; ffmpeg {d['ffmpeg'] or 'MISSING'}; ffprobe {d['ffprobe'] or 'MISSING'}")
@@ -2559,7 +2562,7 @@ def main() -> int:
         # in the order asked; `provides` and `capability_map` stay whole (a few KB): they map ids
         # to tools across the skill, which one tool's entry does not change (#467 A220)
         doc["tools"] = sorted((t for t in doc["tools"] if t["name"] in wanted), key=lambda t: wanted.index(t["name"]))
-    print(json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=False))
+    print(_json_text(doc, indent=2, sort_keys=True))
     return 0
 
 
