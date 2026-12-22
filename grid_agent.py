@@ -1747,8 +1747,14 @@ def main(argv=None):
                 f"Downloaded {downloaded['name']} ({downloaded['size']} bytes) "
                 f"sha256={downloaded['sha256']}"
             )
-            updater.launch_installer(Path(downloaded["path"]))
-            print("Installer started. Follow the prompts to finish updating GRID.")
+            scheduled = updater.schedule_update_install(
+                Path(downloaded["path"]),
+                version=str(result.get("latest") or ""),
+            )
+            print(
+                "Stopping GRID and closing the Desktop app, then starting the installer."
+            )
+            print(f"Update request: {scheduled.get('request_file', '')}")
         except updater.UpdateError as exc:
             print(f"Update failed: {exc}")
             sys.exit(1)

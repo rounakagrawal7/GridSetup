@@ -205,6 +205,124 @@ class InstallerBuilderTests(unittest.TestCase):
             self.assertEqual(Path(signed_paths[0]).name, "GRID.exe")
             self.assertEqual(Path(signed_paths[1]), exe)
 
+    def _run_silent_install(self, exe: Path, install_dir: Path):
+        return subprocess.run(
+            [
+                str(exe),
+                "--silent",
+                "--install-dir",
+                str(install_dir),
+                "--no-shortcuts",
+            ],
+            capture_output=True,
+            timeout=180,
+            check=False,
+        )
+
+    @unittest.skipUnless(
+        os.name == "nt" and builder.find_csc() is not None,
+        "Windows + .NET Framework csc.exe required for installer bootstrapper",
+    )
+    def test_silent_install_update_rolls_back_and_preserves_user_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            install = root / "installed"
+            exe_v1 = root / "GRID-Setup-v1.exe"
+            builder.build_installer(
+                output=exe_v1,
+                version="3.0.0-test",
+                skip_runtime=True,
+                skip_desktop=True,
+                verify=False,
+            )
+            first = self._run_silent_install(exe_v1, install)
+            self.assertEqual(first.returncode, 0)
+            self.assertEqual(
+                (install / "VERSION").read_text(encoding="utf-8").strip(),
+                "3.0.0-test",
+            )
+            (install / "config.json").write_text('{"keep": true}\n', encoding="utf-8")
+            (install / "refs").mkdir()
+            (install / "refs" / "keep.txt").write_text("keep me", encoding="utf-8")
+            (install / "README.md").write_text("OLD README", encoding="utf-8")
+            (install / "web" / "dist" / "stale-from-old.js").write_text(
+                "stale", encoding="utf-8"
+            )
+            (install / "skill_library" / "external" / "custom").mkdir(parents=True)
+            (install / "skill_library" / "external" / "custom" / "SKILL.md").write_text(
+                "custom skill", encoding="utf-8"
+            )
+
+            exe_v2 = root / "GRID-Setup-v2.exe"
+            builder.build_installer(
+                output=exe_v2,
+                version="3.0.1-test",
+                skip_runtime=True,
+                skip_desktop=True,
+                verify=False,
+            )
+            # Force apply failure at VERSION after README and managed dirs apply.
+            (install / "VERSION").unlink()
+            (install / "VERSION").mkdir()
+            failed = self._run_silent_install(exe_v2, install)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertEqual(
+                (install / "README.md").read_text(encoding="utf-8"), "OLD README"
+            )
+            self.assertTrue((install / "web" / "dist" / "stale-from-old.js").is_file())
+            self.assertEqual(
+                (install / "config.json").read_text(encoding="utf-8"),
+                '{"keep": true}\n',
+            )
+            self.assertEqual(
+                (install / "refs" / "keep.txt").read_text(encoding="utf-8"),
+                "keep me",
+            )
+            self.assertEqual(
+                (
+                    install
+                    / "skill_library"
+                    / "external"
+                    / "custom"
+                    / "SKILL.md"
+                ).read_text(encoding="utf-8"),
+                "custom skill",
+            )
+            self.assertEqual(list(root.glob(".grid-stage-*")), [])
+            self.assertEqual(list(root.glob(".grid-backup-*")), [])
+
+            (install / "VERSION").rmdir()
+            retried = self._run_silent_install(exe_v2, install)
+            self.assertEqual(retried.returncode, 0)
+            self.assertEqual(
+                (install / "VERSION").read_text(encoding="utf-8").strip(),
+                "3.0.1-test",
+            )
+            self.assertNotEqual(
+                (install / "README.md").read_text(encoding="utf-8"), "OLD README"
+            )
+            self.assertFalse((install / "web" / "dist" / "stale-from-old.js").exists())
+            self.assertEqual(
+                (install / "config.json").read_text(encoding="utf-8"),
+                '{"keep": true}\n',
+            )
+            self.assertEqual(
+                (install / "refs" / "keep.txt").read_text(encoding="utf-8"),
+                "keep me",
+            )
+            self.assertEqual(
+                (
+                    install
+                    / "skill_library"
+                    / "external"
+                    / "custom"
+                    / "SKILL.md"
+                ).read_text(encoding="utf-8"),
+                "custom skill",
+            )
+            self.assertEqual(list(root.glob(".grid-stage-*")), [])
+            self.assertEqual(list(root.glob(".grid-backup-*")), [])
+
     def test_android_apk_resolution_rejects_missing_override(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaisesRegex(RuntimeError, "--android-apk does not exist"):

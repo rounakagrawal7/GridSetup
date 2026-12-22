@@ -145,8 +145,9 @@ export function UpdatesCard({ onAuthLost }: { onAuthLost: () => void }) {
         GRID checks the configured GitHub Releases repository for a newer
         installer. No telemetry is sent. Downloads are size-limited, restricted
         to GitHub release hosts, and verified against the published SHA-256
-        digest when available. Installing always opens the installer so you
-        stay in control.
+        digest when available. Installing saves memory, stops GRID and the
+        local host, closes the Desktop app, and then opens the installer so
+        Windows can replace files safely.
       </p>
 
       {error ? (
@@ -278,7 +279,7 @@ export function UpdatesCard({ onAuthLost }: { onAuthLost: () => void }) {
                 disabled={Boolean(busy)}
               >
                 <Rocket size={13} />
-                {busy === "install" ? "Starting…" : "Install update"}
+                {busy === "install" ? "Stopping GRID…" : "Install update"}
               </button>
             ) : null}
           </div>

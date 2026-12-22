@@ -1,12 +1,17 @@
 import hashlib
 import io
 import json
+import os
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from grid_core import updater
+from grid_core import update_helper
 
 
 class UpdaterTests(unittest.TestCase):
@@ -114,6 +119,192 @@ class UpdaterTests(unittest.TestCase):
             }
             with self.assertRaises(updater.UpdateError):
                 updater.download_update(asset, Path(tmp))
+
+    def test_schedule_update_install_writes_request_and_cleans_up_on_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            (root / "run").mkdir(parents=True)
+            installer = Path(tmp) / "GRID-Setup-9.9.9.exe"
+            installer.write_bytes(b"MZ")
+            request_file = update_helper.update_request_path(root)
+            with mock.patch.object(
+                update_helper, "launch_update_helper", return_value=4321
+            ) as launch:
+                scheduled = updater.schedule_update_install(
+                    installer,
+                    root=root,
+                    version="9.9.9",
+                    host_pid=777,
+                    install_dir=Path(tmp) / "installed",
+                    response_delay=0,
+                    desktop_wait=0,
+                    lock_wait=0,
+                )
+            launch.assert_called_once_with(request_file, root)
+            self.assertEqual(scheduled["helper_pid"], 4321)
+            self.assertTrue(request_file.is_file())
+            payload = json.loads(request_file.read_text(encoding="utf-8"))
+            self.assertEqual(payload["installer"], str(installer.resolve()))
+            self.assertEqual(payload["version"], "9.9.9")
+            self.assertEqual(payload["host_pid"], 777)
+            self.assertEqual(payload["install_dir"], str((Path(tmp) / "installed").resolve()))
+
+            with mock.patch.object(
+                update_helper, "launch_update_helper", side_effect=OSError("boom")
+            ):
+                with self.assertRaisesRegex(updater.UpdateError, "update helper"):
+                    updater.schedule_update_install(installer, root=root)
+            self.assertFalse(request_file.exists())
+
+    def test_update_helper_waits_stops_unlocks_and_launches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            (root / "run").mkdir(parents=True)
+            install = Path(tmp) / "install"
+            install.mkdir()
+            installer = Path(tmp) / "GRID-Setup-9.9.9.exe"
+            installer.write_bytes(b"MZ")
+            update_helper.write_update_request(
+                root,
+                installer,
+                version="9.9.9",
+                host_pid=0,
+                install_dir=install,
+                response_delay=0,
+                desktop_wait=0.05,
+                lock_wait=0.05,
+            )
+            request = json.loads(
+                update_helper.update_request_path(root).read_text(encoding="utf-8")
+            )
+            events = []
+            state = {"killed": False}
+
+            def fake_find(_install):
+                events.append("find")
+                return [] if state["killed"] else [4242]
+
+            def fake_kill(pid):
+                events.append(("kill", pid))
+                state["killed"] = True
+
+            with mock.patch.object(
+                update_helper, "find_install_processes", side_effect=fake_find
+            ), mock.patch.object(
+                update_helper, "terminate_pid_tree", side_effect=fake_kill
+            ) as kill, mock.patch.object(
+                update_helper, "wait_until", return_value=True
+            ), mock.patch.object(
+                update_helper, "wait_for_app_unlocked"
+            ) as unlocked, mock.patch.object(
+                update_helper, "launch_installer_process", return_value=999
+            ) as launch:
+                result = update_helper.apply_update_request(request)
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["installer_pid"], 999)
+            kill.assert_called_once_with(4242)
+            unlocked.assert_called_once()
+            launch.assert_called_once()
+            self.assertFalse(update_helper.update_request_path(root).exists())
+            status = json.loads(
+                update_helper.update_status_path(root).read_text(encoding="utf-8")
+            )
+            self.assertEqual(status["state"], "launched")
+            self.assertEqual(status["installer_pid"], 999)
+
+    def test_update_helper_failure_clears_request_and_records_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            (root / "run").mkdir(parents=True)
+            install = Path(tmp) / "install"
+            install.mkdir()
+            installer = Path(tmp) / "GRID-Setup-9.9.9.exe"
+            installer.write_bytes(b"MZ")
+            update_helper.write_update_request(
+                root,
+                installer,
+                version="9.9.9",
+                host_pid=0,
+                install_dir=install,
+                response_delay=0,
+                desktop_wait=0,
+                lock_wait=0,
+            )
+            request = json.loads(
+                update_helper.update_request_path(root).read_text(encoding="utf-8")
+            )
+            with mock.patch.object(
+                update_helper, "find_install_processes", return_value=[]
+            ), mock.patch.object(
+                update_helper, "wait_for_app_unlocked"
+            ), mock.patch.object(
+                update_helper,
+                "launch_installer_process",
+                side_effect=OSError("launch exploded"),
+            ), mock.patch.object(update_helper.time, "sleep"):
+                result = update_helper.apply_update_request(request)
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["state"], "failed")
+            self.assertIn("launch exploded", result["error"])
+            self.assertFalse(update_helper.update_request_path(root).exists())
+            status = json.loads(
+                update_helper.update_status_path(root).read_text(encoding="utf-8")
+            )
+            self.assertEqual(status["state"], "failed")
+            self.assertIn("launch exploded", status["error"])
+
+    def test_update_helper_main_launches_fake_installer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            (root / "run").mkdir(parents=True)
+            install = Path(tmp) / "install"
+            (install / "desktop").mkdir(parents=True)
+            marker = Path(tmp) / "launched.txt"
+            fake = Path(tmp) / "GRID-Setup-fake.cmd"
+            fake.write_text(
+                "@echo off\r\n"
+                f'echo launched > "{marker}"\r\n',
+                encoding="utf-8",
+            )
+            update_helper.write_update_request(
+                root,
+                fake,
+                version="9.9.9",
+                host_pid=0,
+                install_dir=install,
+                response_delay=0,
+                desktop_wait=0,
+                lock_wait=0,
+            )
+            env = os.environ.copy()
+            repo_root = Path(__file__).resolve().parent.parent
+            env["PYTHONPATH"] = str(repo_root)
+            env["PYTHONUTF8"] = "1"
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "grid_core.update_helper",
+                    "--request",
+                    str(update_helper.update_request_path(root)),
+                ],
+                cwd=str(repo_root),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            deadline = time.time() + 5
+            while time.time() < deadline and not marker.is_file():
+                time.sleep(0.1)
+            self.assertTrue(marker.is_file())
+            status = json.loads(
+                update_helper.update_status_path(root).read_text(encoding="utf-8")
+            )
+            self.assertEqual(status["state"], "launched")
+            self.assertFalse(update_helper.update_request_path(root).exists())
+            time.sleep(0.5)
 
     def test_launch_installer_validates_file(self):
         with tempfile.TemporaryDirectory() as tmp:

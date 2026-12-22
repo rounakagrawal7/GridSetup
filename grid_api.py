@@ -82,6 +82,7 @@ from grid_core.updater import (
     current_version,
     download_update,
     launch_installer,
+    schedule_update_install,
 )
 
 from grid_core.api_data import (
@@ -3186,6 +3187,21 @@ class GridAPIServer(
                     self._read_json()
                     code, payload = server._update_install()
                     server._json(self, code, payload)
+                    if code == 200 and payload.get("started"):
+                        try:
+                            self.wfile.flush()
+                        except OSError:
+                            pass
+
+                        def _stop_for_update():
+                            time.sleep(0.35)
+                            server.shutdown_event.set()
+
+                        threading.Thread(
+                            target=_stop_for_update,
+                            name="grid-update-shutdown",
+                            daemon=True,
+                        ).start()
                     return
                 if path == "/api/v1/canvas":
                     code, payload = server._canvas_save(self._read_json())

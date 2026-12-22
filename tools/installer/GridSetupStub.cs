@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Text;
+using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -12,11 +14,17 @@ static class GridSetup
 {
     const string PayloadResource = "GridPayload.zip";
     const string AppTitle = "GRID";
+    static string InstallDirOverride = null;
+    static bool SkipShellIntegration = false;
 
     static string InstallDir
     {
         get
         {
+            if (!string.IsNullOrEmpty(InstallDirOverride))
+            {
+                return InstallDirOverride;
+            }
             return Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "GRID",
@@ -55,6 +63,24 @@ static class GridSetup
     [STAThread]
     static int Main(string[] args)
     {
+        for (int i = 0; i < args.Length; i++)
+        {
+            string option = args[i];
+            if (option == "--install-dir" && i + 1 < args.Length)
+            {
+                InstallDirOverride = Path.GetFullPath(args[++i]);
+            }
+            else if (option.StartsWith("--install-dir=", StringComparison.OrdinalIgnoreCase))
+            {
+                InstallDirOverride = Path.GetFullPath(
+                    option.Substring("--install-dir=".Length)
+                );
+            }
+            else if (option == "--no-shortcuts")
+            {
+                SkipShellIntegration = true;
+            }
+        }
         if (args.Length >= 1)
         {
             string extractDir = null;
@@ -232,6 +258,459 @@ static class GridSetup
         if (progress != null) progress(100);
     }
 
+    sealed class InstallTransactionException : Exception
+    {
+        public readonly bool RolledBack;
+
+        public InstallTransactionException(
+            string message,
+            bool rolledBack,
+            Exception inner
+        )
+            : base(message, inner)
+        {
+            RolledBack = rolledBack;
+        }
+    }
+
+    sealed class ApplyFileState
+    {
+        public string Target;
+        public string Backup;
+        public bool Existed;
+    }
+
+    sealed class ApplyDirState
+    {
+        public string Name;
+        public string Target;
+        public string Backup;
+        public bool HadOld;
+        public bool NewApplied;
+    }
+
+    static void TryDeleteDirectory(string path)
+    {
+        if (string.IsNullOrEmpty(path) || !Directory.Exists(path)) return;
+        for (int attempt = 0; attempt < 8; attempt++)
+        {
+            try
+            {
+                Directory.Delete(path, true);
+                return;
+            }
+            catch (IOException)
+            {
+                Thread.Sleep(150);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                Thread.Sleep(150);
+            }
+        }
+    }
+
+    static void RetryIo(Action action, int attempts, int delayMs)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                action();
+                return;
+            }
+            catch (IOException)
+            {
+                if (attempt >= attempts - 1) throw;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                if (attempt >= attempts - 1) throw;
+            }
+            Thread.Sleep(delayMs);
+        }
+    }
+
+    static void ReportProgress(Action<int> progress, int value)
+    {
+        if (progress == null) return;
+        progress(Math.Max(0, Math.Min(100, value)));
+    }
+
+    static List<Process> FindGridInstallProcesses(string installDir)
+    {
+        string prefix = Path.GetFullPath(installDir)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+        List<Process> matches = new List<Process>();
+        string[] names = new string[] { "GRID", "python", "pythonw" };
+        int selfPid = Process.GetCurrentProcess().Id;
+        foreach (string name in names)
+        {
+            Process[] found;
+            try
+            {
+                found = Process.GetProcessesByName(name);
+            }
+            catch
+            {
+                continue;
+            }
+            foreach (Process process in found)
+            {
+                bool match = false;
+                try
+                {
+                    string file = process.MainModule.FileName;
+                    if (!string.IsNullOrEmpty(file))
+                    {
+                        string full = Path.GetFullPath(file);
+                        match = full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+                catch
+                {
+                    if (string.Equals(name, "GRID", StringComparison.OrdinalIgnoreCase))
+                    {
+                        match = true;
+                    }
+                }
+                if (match && process.Id != selfPid)
+                {
+                    matches.Add(process);
+                }
+                else
+                {
+                    try
+                    {
+                        process.Dispose();
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+        }
+        return matches;
+    }
+
+    static void DisposeProcesses(List<Process> processes)
+    {
+        foreach (Process process in processes)
+        {
+            try
+            {
+                process.Dispose();
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    static void StopRunningGrid(string installDir)
+    {
+        List<Process> processes = FindGridInstallProcesses(installDir);
+        if (processes.Count == 0) return;
+        foreach (Process process in processes)
+        {
+            try
+            {
+                if (!process.HasExited) process.CloseMainWindow();
+            }
+            catch
+            {
+            }
+        }
+        Stopwatch watch = Stopwatch.StartNew();
+        while (watch.ElapsedMilliseconds < 5000)
+        {
+            Thread.Sleep(150);
+            DisposeProcesses(processes);
+            processes = FindGridInstallProcesses(installDir);
+            if (processes.Count == 0) return;
+        }
+        for (int attempt = 0; attempt < 12; attempt++)
+        {
+            foreach (Process process in processes)
+            {
+                try
+                {
+                    if (!process.HasExited) process.Kill();
+                }
+                catch
+                {
+                }
+            }
+            DisposeProcesses(processes);
+            Thread.Sleep(250);
+            processes = FindGridInstallProcesses(installDir);
+            if (processes.Count == 0) return;
+        }
+        DisposeProcesses(processes);
+        throw new IOException(
+            "Could not close the running GRID process. Close GRID from Task Manager and try again."
+        );
+    }
+
+    static bool RollbackApply(
+        string backupDir,
+        List<ApplyDirState> dirStates,
+        List<ApplyFileState> fileStates
+    )
+    {
+        bool ok = true;
+        for (int i = fileStates.Count - 1; i >= 0; i--)
+        {
+            ApplyFileState state = fileStates[i];
+            try
+            {
+                string target = state.Target;
+                string backup = state.Backup;
+                if (state.Existed)
+                {
+                    RetryIo(delegate
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(target));
+                        if (File.Exists(target))
+                        {
+                            try
+                            {
+                                File.SetAttributes(target, FileAttributes.Normal);
+                            }
+                            catch
+                            {
+                            }
+                        }
+                        File.Copy(backup, target, true);
+                    }, 20, 200);
+                }
+                else
+                {
+                    RetryIo(delegate
+                    {
+                        if (File.Exists(target))
+                        {
+                            try
+                            {
+                                File.SetAttributes(target, FileAttributes.Normal);
+                            }
+                            catch
+                            {
+                            }
+                            File.Delete(target);
+                        }
+                    }, 20, 200);
+                }
+            }
+            catch
+            {
+                ok = false;
+            }
+        }
+        for (int i = dirStates.Count - 1; i >= 0; i--)
+        {
+            ApplyDirState state = dirStates[i];
+            try
+            {
+                string target = state.Target;
+                string backup = state.Backup;
+                if (state.NewApplied)
+                {
+                    RetryIo(delegate
+                    {
+                        if (Directory.Exists(target))
+                        {
+                            Directory.Delete(target, true);
+                        }
+                        else if (File.Exists(target))
+                        {
+                            File.Delete(target);
+                        }
+                    }, 20, 200);
+                }
+                if (state.HadOld && Directory.Exists(backup))
+                {
+                    RetryIo(delegate
+                    {
+                        if (Directory.Exists(target))
+                        {
+                            Directory.Delete(target, true);
+                        }
+                        else if (File.Exists(target))
+                        {
+                            File.Delete(target);
+                        }
+                        Directory.Move(backup, target);
+                    }, 20, 200);
+                }
+            }
+            catch
+            {
+                ok = false;
+            }
+        }
+        if (ok) TryDeleteDirectory(backupDir);
+        return ok;
+    }
+
+    static void ApplyStagedPayload(
+        string stageDir,
+        string backupDir,
+        string installDir,
+        Action<int> progress
+    )
+    {
+        HashSet<string> managed = new HashSet<string>(
+            StringComparer.OrdinalIgnoreCase
+        );
+        managed.Add("desktop");
+        managed.Add("runtime");
+        managed.Add("web");
+        managed.Add("android");
+        managed.Add("docs");
+        managed.Add("grid_core");
+        managed.Add("third_party");
+
+        Directory.CreateDirectory(installDir);
+        StopRunningGrid(installDir);
+        ReportProgress(progress, 45);
+
+        string[] stageDirs = Directory.GetDirectories(stageDir);
+        Array.Sort(stageDirs, StringComparer.OrdinalIgnoreCase);
+        string stagePrefix = stageDir.TrimEnd(
+            Path.DirectorySeparatorChar,
+            Path.AltDirectorySeparatorChar
+        ) + Path.DirectorySeparatorChar;
+        List<string> otherFiles = new List<string>();
+        foreach (string file in Directory.GetFiles(stageDir))
+        {
+            otherFiles.Add(Path.GetFileName(file));
+        }
+        foreach (string dir in stageDirs)
+        {
+            string name = Path.GetFileName(dir);
+            if (managed.Contains(name)) continue;
+            foreach (
+                string file in Directory.GetFiles(
+                    dir,
+                    "*",
+                    SearchOption.AllDirectories
+                )
+            )
+            {
+                otherFiles.Add(file.Substring(stagePrefix.Length));
+            }
+        }
+        otherFiles.Sort(StringComparer.OrdinalIgnoreCase);
+        int managedCount = 0;
+        foreach (string dir in stageDirs)
+        {
+            if (managed.Contains(Path.GetFileName(dir))) managedCount++;
+        }
+        int totalSteps = Math.Max(1, managedCount + otherFiles.Count);
+        int doneSteps = 0;
+
+        List<ApplyDirState> dirStates = new List<ApplyDirState>();
+        List<ApplyFileState> fileStates = new List<ApplyFileState>();
+        bool committed = false;
+        try
+        {
+            foreach (string dir in stageDirs)
+            {
+                string name = Path.GetFileName(dir);
+                if (!managed.Contains(name)) continue;
+                string target = Path.Combine(installDir, name);
+                string backup = Path.Combine(backupDir, name);
+                ApplyDirState state = new ApplyDirState();
+                state.Name = name;
+                state.Target = target;
+                state.Backup = backup;
+                dirStates.Add(state);
+                if (Directory.Exists(target))
+                {
+                    Directory.CreateDirectory(backupDir);
+                    RetryIo(delegate { Directory.Move(target, backup); }, 30, 250);
+                    state.HadOld = true;
+                }
+                else if (File.Exists(target))
+                {
+                    throw new IOException(
+                        "Cannot replace a file with a directory: " + target
+                    );
+                }
+                string sourceDir = dir;
+                RetryIo(delegate { Directory.Move(sourceDir, target); }, 30, 250);
+                state.NewApplied = true;
+                doneSteps++;
+                ReportProgress(
+                    progress,
+                    45 + (int)((long)doneSteps * 45 / totalSteps)
+                );
+            }
+            foreach (string relative in otherFiles)
+            {
+                string source = Path.Combine(stageDir, relative);
+                string target = Path.Combine(installDir, relative);
+                string backup = Path.Combine(backupDir, "files", relative);
+                ApplyFileState state = new ApplyFileState();
+                state.Target = target;
+                state.Backup = backup;
+                state.Existed = File.Exists(target);
+                if (state.Existed)
+                {
+                    string backupParent = Path.GetDirectoryName(backup);
+                    string existingTarget = target;
+                    string backupTarget = backup;
+                    RetryIo(delegate
+                    {
+                        Directory.CreateDirectory(backupParent);
+                        File.Copy(existingTarget, backupTarget, true);
+                    }, 30, 250);
+                }
+                fileStates.Add(state);
+                string sourceFile = source;
+                string targetFile = target;
+                string targetParent = Path.GetDirectoryName(target);
+                RetryIo(delegate
+                {
+                    Directory.CreateDirectory(targetParent);
+                    if (File.Exists(targetFile))
+                    {
+                        try
+                        {
+                            File.SetAttributes(targetFile, FileAttributes.Normal);
+                        }
+                        catch
+                        {
+                        }
+                    }
+                    File.Copy(sourceFile, targetFile, true);
+                }, 30, 250);
+                doneSteps++;
+                ReportProgress(
+                    progress,
+                    45 + (int)((long)doneSteps * 45 / totalSteps)
+                );
+            }
+            committed = true;
+        }
+        catch (Exception error)
+        {
+            bool rolledBack = RollbackApply(backupDir, dirStates, fileStates);
+            string message = error.Message;
+            if (!rolledBack)
+            {
+                message += " Rollback was incomplete; backup kept at " + backupDir;
+            }
+            throw new InstallTransactionException(message, rolledBack, error);
+        }
+        finally
+        {
+            if (committed) TryDeleteDirectory(backupDir);
+        }
+    }
+
     static string FindDesktopExe(string installDir)
     {
         string desktop = Path.Combine(installDir, "desktop");
@@ -364,48 +843,38 @@ static class GridSetup
     static void PerformInstall(bool autostartTray, bool autostartLife, Action<int> progress)
     {
         string installDir = InstallDir;
-        Directory.CreateDirectory(installDir);
-        ExtractPayload(installDir, progress);
-
-        string desktopExe = FindDesktopExe(installDir);
-        string shortcutTarget = desktopExe;
-        if (string.IsNullOrEmpty(shortcutTarget))
-        {
-            shortcutTarget = Path.Combine(installDir, "launch_grid.cmd");
-        }
-        string iconPath = desktopExe ?? "";
-
-        CreateShortcut(DesktopLink, shortcutTarget, "", installDir, iconPath);
-        CreateShortcut(
-            StartMenuLink,
-            shortcutTarget,
-            "",
-            installDir,
-            iconPath
+        string parent = Path.GetDirectoryName(
+            installDir.TrimEnd(
+                Path.DirectorySeparatorChar,
+                Path.AltDirectorySeparatorChar
+            )
         );
-
-        RemoveStartupLink("GRID Tray.lnk");
-        RemoveStartupLink("GRID Life.lnk");
-        string pythonw = Path.Combine(installDir, "runtime", "python", "pythonw.exe");
-        if (autostartTray && File.Exists(pythonw))
+        if (string.IsNullOrEmpty(parent)) parent = installDir;
+        Directory.CreateDirectory(parent);
+        string stageDir = Path.Combine(
+            parent,
+            ".grid-stage-" + Guid.NewGuid().ToString("N")
+        );
+        string backupDir = Path.Combine(
+            parent,
+            ".grid-backup-" + Guid.NewGuid().ToString("N")
+        );
+        Directory.CreateDirectory(stageDir);
+        try
         {
-            CreateShortcut(
-                Path.Combine(StartupDir, "GRID Tray.lnk"),
-                pythonw,
-                "grid_tray.py",
-                installDir,
-                ""
-            );
+            ExtractPayload(stageDir, delegate(int percent)
+            {
+                if (progress != null)
+                {
+                    progress((int)((long)percent * 40 / 100));
+                }
+            });
+            ApplyStagedPayload(stageDir, backupDir, installDir, progress);
+            if (progress != null) progress(95);
         }
-        if (autostartLife && File.Exists(pythonw))
+        finally
         {
-            CreateShortcut(
-                Path.Combine(StartupDir, "GRID Life.lnk"),
-                pythonw,
-                "grid_agent.py --no-input --no-banner --resident",
-                installDir,
-                ""
-            );
+            TryDeleteDirectory(stageDir);
         }
 
         string version = ReadInstalledVersion(installDir);
@@ -421,48 +890,97 @@ static class GridSetup
             new UTF8Encoding(false)
         );
 
-        try
+        if (!SkipShellIntegration)
         {
-            using (
-                RegistryKey key = Registry.CurrentUser.CreateSubKey(
-                    @"Software\Microsoft\Windows\CurrentVersion\Uninstall\GRID"
-                )
-            )
+            string desktopExe = FindDesktopExe(installDir);
+            string shortcutTarget = desktopExe;
+            if (string.IsNullOrEmpty(shortcutTarget))
             {
-                if (key != null)
+                shortcutTarget = Path.Combine(installDir, "launch_grid.cmd");
+            }
+            string iconPath = desktopExe ?? "";
+
+            CreateShortcut(DesktopLink, shortcutTarget, "", installDir, iconPath);
+            CreateShortcut(
+                StartMenuLink,
+                shortcutTarget,
+                "",
+                installDir,
+                iconPath
+            );
+
+            RemoveStartupLink("GRID Tray.lnk");
+            RemoveStartupLink("GRID Life.lnk");
+            string pythonw = Path.Combine(
+                installDir,
+                "runtime",
+                "python",
+                "pythonw.exe"
+            );
+            if (autostartTray && File.Exists(pythonw))
+            {
+                CreateShortcut(
+                    Path.Combine(StartupDir, "GRID Tray.lnk"),
+                    pythonw,
+                    "grid_tray.py",
+                    installDir,
+                    ""
+                );
+            }
+            if (autostartLife && File.Exists(pythonw))
+            {
+                CreateShortcut(
+                    Path.Combine(StartupDir, "GRID Life.lnk"),
+                    pythonw,
+                    "grid_agent.py --no-input --no-banner --resident",
+                    installDir,
+                    ""
+                );
+            }
+
+            try
+            {
+                using (
+                    RegistryKey key = Registry.CurrentUser.CreateSubKey(
+                        @"Software\Microsoft\Windows\CurrentVersion\Uninstall\GRID"
+                    )
+                )
                 {
-                    key.SetValue("DisplayName", "GRID");
-                    key.SetValue("DisplayVersion", version);
-                    key.SetValue("Publisher", "GRID");
-                    key.SetValue("InstallLocation", installDir);
-                    key.SetValue("DisplayIcon", iconPath);
-                    key.SetValue(
-                        "UninstallString",
-                        "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \""
-                            + Path.Combine(installDir, "uninstall.ps1")
-                            + "\""
-                    );
-                    key.SetValue(
-                        "QuietUninstallString",
-                        "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \""
-                            + Path.Combine(installDir, "uninstall.ps1")
-                            + "\" -Quiet"
-                    );
-                    key.SetValue("NoModify", 1, RegistryValueKind.DWord);
-                    key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-                    long bytes = DirectorySizeBytes(installDir);
-                    key.SetValue(
-                        "EstimatedSize",
-                        (int)Math.Min(int.MaxValue, Math.Max(1, bytes / 1024)),
-                        RegistryValueKind.DWord
-                    );
+                    if (key != null)
+                    {
+                        key.SetValue("DisplayName", "GRID");
+                        key.SetValue("DisplayVersion", version);
+                        key.SetValue("Publisher", "GRID");
+                        key.SetValue("InstallLocation", installDir);
+                        key.SetValue("DisplayIcon", iconPath);
+                        key.SetValue(
+                            "UninstallString",
+                            "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \""
+                                + Path.Combine(installDir, "uninstall.ps1")
+                                + "\""
+                        );
+                        key.SetValue(
+                            "QuietUninstallString",
+                            "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \""
+                                + Path.Combine(installDir, "uninstall.ps1")
+                                + "\" -Quiet"
+                        );
+                        key.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                        key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+                        long bytes = DirectorySizeBytes(installDir);
+                        key.SetValue(
+                            "EstimatedSize",
+                            (int)Math.Min(int.MaxValue, Math.Max(1, bytes / 1024)),
+                            RegistryValueKind.DWord
+                        );
+                    }
                 }
             }
-        }
-        catch
-        {
-            // Shortcut creation and file install still succeed if registry
-            // write is blocked by policy.
+            catch
+            {
+                // Shortcut creation and file install still succeed if registry
+                // write is blocked by policy.
+            }
         }
     }
 
@@ -671,6 +1189,21 @@ static class GridSetup
                 trayCheck.Enabled = true;
                 lifeCheck.Enabled = true;
                 statusLabel.Text = "Install failed.";
+                string hint =
+                    "Close GRID if it is running, then run the installer again.";
+                InstallTransactionException transaction = ex as InstallTransactionException;
+                if (transaction != null && transaction.RolledBack)
+                {
+                    hint =
+                        "The previous GRID installation was restored automatically. "
+                        + "Close GRID if it is running, then run the installer again.";
+                }
+                else if (transaction != null && !transaction.RolledBack)
+                {
+                    hint =
+                        "The update did not complete and rollback needs attention. "
+                        + "Use the backup path in the message above if needed.";
+                }
                 MessageBox.Show(
                     this,
                     "GRID could not be installed."
@@ -679,7 +1212,7 @@ static class GridSetup
                         + ex.Message
                         + Environment.NewLine
                         + Environment.NewLine
-                        + "Close GRID if it is running, then run the installer again.",
+                        + hint,
                     "GRID Setup",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error

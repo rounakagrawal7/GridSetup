@@ -71,6 +71,7 @@ class GatewayAPITests(unittest.TestCase):
                 "enabled": True,
                 "repo": "rounakagrawal7/GridSetup",
                 "download_dir": str(self.root / "updates"),
+                "root": str(self.root / "runtime"),
             },
         }
         self.config = config
@@ -698,17 +699,6 @@ class GatewayAPITests(unittest.TestCase):
             self.assertEqual(downloaded["name"], "GRID-Setup-9.9.9.exe")
             self.assertNotIn("path", downloaded)
 
-        with mock.patch("grid_api.launch_installer") as launch:
-            response = requests.post(
-                f"{self.base}/update/install",
-                json={},
-                headers=self.headers,
-                timeout=5,
-            )
-            self.assertEqual(response.status_code, 200)
-            self.assertTrue(response.json()["started"])
-            launch.assert_called_once_with(installer)
-
         self.server.config["updates"]["enabled"] = False
         disabled = requests.post(
             f"{self.base}/update/download", json={}, headers=self.headers, timeout=5
@@ -719,6 +709,34 @@ class GatewayAPITests(unittest.TestCase):
         )
         self.assertFalse(checked.json()["ok"])
         self.assertIn("disabled", checked.json()["error"])
+        self.server.config["updates"]["enabled"] = True
+
+        with mock.patch(
+            "grid_api.schedule_update_install",
+            return_value={
+                "id": "req-1",
+                "helper_pid": 42,
+                "request_file": str(self.root / "runtime" / "run" / "update_request.json"),
+            },
+        ) as schedule:
+            response = requests.post(
+                f"{self.base}/update/install",
+                json={},
+                headers=self.headers,
+                timeout=5,
+            )
+            self.assertEqual(response.status_code, 200)
+            install_payload = response.json()
+            self.assertTrue(install_payload["started"])
+            self.assertTrue(install_payload["stopping"])
+            self.assertEqual(install_payload["request_id"], "req-1")
+            self.assertIn("Stopping GRID", install_payload["message"])
+            schedule.assert_called_once_with(
+                installer,
+                root=self.root / "runtime",
+                version="9.9.9",
+            )
+        self.assertTrue(self.server.shutdown_event.wait(2.0))
 
     def test_update_download_when_up_to_date_or_no_asset(self):
         up_to_date = {

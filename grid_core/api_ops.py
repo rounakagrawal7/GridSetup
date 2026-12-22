@@ -18,7 +18,9 @@ from grid_core.updater import (
     current_version,
     download_update as _download_update,
     launch_installer as _launch_installer,
+    schedule_update_install as _schedule_update_install,
 )
+from grid_core.paths import runtime_home
 from grid_permissions import policy_from_config
 
 
@@ -39,6 +41,12 @@ def download_update(*args, **kwargs):
 
 def launch_installer(*args, **kwargs):
     return _runtime_attr("launch_installer", _launch_installer)(*args, **kwargs)
+
+
+def schedule_update_install(*args, **kwargs):
+    return _runtime_attr("schedule_update_install", _schedule_update_install)(
+        *args, **kwargs
+    )
 
 HERE = Path(__file__).resolve().parent.parent
 
@@ -625,6 +633,7 @@ class GatewayOpsMixin:
             "api_url": str(raw.get("api_url") or "").strip(),
             "timeout": timeout,
             "download_dir": _path(raw.get("download_dir"), RUN_DIR / "updates"),
+            "root": _path(raw.get("root"), Path(runtime_home())),
             "check_on_start": bool(raw.get("check_on_start", False)),
         }
 
@@ -759,7 +768,16 @@ class GatewayOpsMixin:
             target = Path(str(record["path"]))
             if not target.is_file():
                 return 400, {"ok": False, "error": "downloaded installer is missing"}
-            launch_installer(target)
+            cfg = self._updates_config()
+            scheduled = schedule_update_install(
+                target,
+                root=cfg["root"],
+                version=str(record.get("version") or ""),
+            )
+            try:
+                self._shutdown_host()
+            except Exception as exc:
+                note_swallowed(exc)
         except UpdateError as exc:
             return 400, {"ok": False, "error": str(exc)}
         except Exception as exc:
@@ -767,10 +785,12 @@ class GatewayOpsMixin:
         return 200, {
             "ok": True,
             "started": True,
+            "stopping": True,
             "name": record.get("name", ""),
+            "request_id": str(scheduled.get("id") or ""),
             "message": (
-                f"Started {record.get('name') or 'installer'}. Follow the prompts "
-                "to finish updating GRID."
+                f"Stopping GRID and closing the Desktop app, then starting "
+                f"{record.get('name') or 'the installer'}."
             ),
         }
 

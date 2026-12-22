@@ -322,13 +322,59 @@ def download_update(
     }
 
 
-def launch_installer(path: Path) -> str:
-    """Start a downloaded installer for the current user (interactive)."""
+def _validate_installer_path(path: Path) -> Path:
     target = Path(path)
     if not target.is_file():
         raise UpdateError("downloaded installer not found")
     if target.suffix.lower() not in {".exe", ".msi", ".cmd", ".bat"}:
         raise UpdateError("downloaded file is not a runnable installer")
+    return target
+
+
+def schedule_update_install(
+    installer: Path,
+    root: Optional[Path] = None,
+    version: str = "",
+    host_pid: Optional[int] = None,
+    install_dir: Optional[Path] = None,
+    **helper_options: Any,
+) -> Dict[str, Any]:
+    """Write an update request and launch a detached stop/exit/install helper."""
+    from grid_core import update_helper
+    from grid_core.paths import runtime_home
+
+    target = _validate_installer_path(installer)
+    base = Path(root).resolve() if root else Path(runtime_home()).resolve()
+    try:
+        request = update_helper.write_update_request(
+            base,
+            target,
+            version=version,
+            host_pid=host_pid,
+            install_dir=install_dir,
+            **helper_options,
+        )
+    except (OSError, ValueError) as exc:
+        raise UpdateError(f"could not prepare update request: {exc}") from exc
+    request_file = update_helper.update_request_path(base)
+    try:
+        helper_pid = update_helper.launch_update_helper(request_file, base)
+    except Exception as exc:
+        try:
+            request_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise UpdateError(f"could not start update helper: {exc}") from exc
+    return {
+        **request,
+        "helper_pid": helper_pid,
+        "request_file": str(request_file),
+    }
+
+
+def launch_installer(path: Path) -> str:
+    """Start a downloaded installer for the current user (interactive)."""
+    target = _validate_installer_path(path)
     try:
         if os.name == "nt":
             os.startfile(str(target))  # type: ignore[attr-defined]

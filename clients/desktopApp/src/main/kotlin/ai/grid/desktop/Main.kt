@@ -802,6 +802,25 @@ private fun App(
         applyNotificationsEnabled(loadNotificationsEnabled(root), null)
     }
 
+    LaunchedEffect(projectRoot) {
+        val root = projectRoot ?: return@LaunchedEffect
+        while (true) {
+            delay(400)
+            if (!pendingUpdateRequest(root)) continue
+            if (busy) {
+                runJob?.cancel()
+                runJob = null
+                busy = false
+                finishActivity(items)
+            }
+            status = "Installing update..."
+            updateHostOwned(false)
+            delay(250)
+            onExit()
+            return@LaunchedEffect
+        }
+    }
+
     LaunchedEffect(closeRequested) {
         if (!closeRequested) return@LaunchedEffect
         if (hostOwnedByDesktop) {
@@ -8266,6 +8285,17 @@ private fun readToken(root: File): String {
         if (file.isFile) file.readText().trim() else ""
     } catch (_: Exception) {
         ""
+    }
+}
+
+private fun pendingUpdateRequest(root: File): Boolean {
+    return try {
+        val file = File(root, "run/update_request.json")
+        if (!file.isFile) return false
+        val age = System.currentTimeMillis() - file.lastModified()
+        age in 0..(15 * 60 * 1000L)
+    } catch (_: Exception) {
+        false
     }
 }
 
