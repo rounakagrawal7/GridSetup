@@ -77,6 +77,41 @@ class CliPresentationTests(unittest.TestCase):
         self.assertNotIn("\u2550", output)  # no heavy/legacy panel borders
         self.assertIn("\x1b[", raw_output)
 
+    def test_prompt_session_keeps_slash_autocomplete_with_no_color(self):
+        captured = {}
+
+        class FakePromptSession:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+        with mock.patch.dict(os.environ, {"NO_COLOR": "1"}), \
+                mock.patch.object(grid_agent, "_PROMPT_SESSION", None), \
+                mock.patch("prompt_toolkit.PromptSession", FakePromptSession):
+            session = grid_agent._get_prompt_session()
+        self.assertIsInstance(session, FakePromptSession)
+        self.assertTrue(captured["complete_while_typing"])
+        self.assertIsNotNone(captured["style"])
+        completer = captured["completer"]
+        from prompt_toolkit.completion import CompleteEvent
+        from prompt_toolkit.document import Document
+
+        root = list(
+            completer.get_completions(
+                Document("/"), CompleteEvent(completion_requested=True)
+            )
+        )
+        names = [item.text for item in root]
+        self.assertIn("/help", names)
+        self.assertIn("/model", names)
+        self.assertIn("/meeting", names)
+        self.assertIn("/exit", names)
+        subs = list(
+            completer.get_completions(
+                Document("/life "), CompleteEvent(completion_requested=True)
+            )
+        )
+        self.assertIn("goal", [item.text for item in subs])
+
     def test_no_color_mode_is_plain_and_preserves_brackets(self):
         buffer = io.StringIO()
         console = self._render(buffer, no_color=True)

@@ -1029,6 +1029,9 @@ def _persist_slash_output(
 
 
 
+_PROMPT_SESSION = None
+
+
 def _get_prompt_session():
     global _PROMPT_SESSION
     if _PROMPT_SESSION is not None:
@@ -1038,13 +1041,13 @@ def _get_prompt_session():
     from prompt_toolkit.history import InMemoryHistory
     from prompt_toolkit.styles import Style
 
-    prompt_style = "{}" if _no_color() else f"fg:{M} bold"
+    style_rules = {} if _no_color() else {"prompt": f"fg:{M} bold"}
     _PROMPT_SESSION = PromptSession(
         completer=_make_slash_completer(),
         complete_while_typing=True,
         auto_suggest=AutoSuggestFromHistory(),
         history=InMemoryHistory(),
-        style=Style.from_dict({"prompt": prompt_style}),
+        style=Style.from_dict(style_rules),
     )
     return _PROMPT_SESSION
 
@@ -1061,7 +1064,8 @@ def read_input(prompt: str) -> str:
         if sys.stdin and sys.stdout and sys.stdin.isatty() and sys.stdout.isatty():
             try:
                 session = _get_prompt_session()
-            except Exception:
+            except Exception as exc:
+                note_swallowed(exc, "cli_prompt_session")
                 session = None
         line = _prompt_line(session, prompt)
         stripped = line.rstrip()
