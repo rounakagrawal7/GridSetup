@@ -197,5 +197,98 @@ class HostClientTests(unittest.TestCase):
         )
 
 
+    def test_workflow_read_endpoints(self):
+        client = HostClient("http://host", "token")
+        response = FakeResponse({"ok": True})
+        with mock.patch("grid_tui_host.requests.request", return_value=response) as req:
+            client.meetings("weekly sync", limit=5)
+        args, kwargs = req.call_args
+        self.assertEqual(args[0], "GET")
+        self.assertEqual(args[1], "http://host/api/v1/meetings")
+        self.assertEqual(kwargs["params"], {"limit": 5, "q": "weekly sync"})
+
+        with mock.patch("grid_tui_host.requests.request", return_value=response) as req:
+            client.pilot_session("pilot 1")
+        args, kwargs = req.call_args
+        self.assertEqual(args[1], "http://host/api/v1/pilot/sessions/pilot%201")
+
+        with mock.patch("grid_tui_host.requests.request", return_value=response) as req:
+            client.design_reviews(limit=7)
+        args, _kwargs = req.call_args
+        self.assertEqual(args[1], "http://host/api/v1/design-reviews")
+
+    def test_workflow_create_and_action_endpoints(self):
+        client = HostClient("http://host", "token")
+        response = FakeResponse({"ok": True})
+        calls = []
+        with mock.patch("grid_tui_host.requests.request", return_value=response) as req:
+            client.create_meeting({"title": "Sync", "transcript": "hello"})
+            calls.append(req.call_args)
+            client.apply_meeting_to_life("meet-1", goal=True)
+            calls.append(req.call_args)
+            client.export_meeting_calendar("meet-1")
+            calls.append(req.call_args)
+            client.create_pilot_session({"title": "Plan", "actions": []})
+            calls.append(req.call_args)
+            client.pilot_action("pilot-1", {"action": "approve", "approval_id": "a"})
+            calls.append(req.call_args)
+            client.create_design_review({"title": "Hero", "variants": []})
+            calls.append(req.call_args)
+            client.design_review_action("design-1", {"action": "approve"})
+            calls.append(req.call_args)
+            client.create_fleet_session({"title": "Fix"})
+            calls.append(req.call_args)
+            client.fleet_action("fleet-1", {"action": "apply", "confirm": True})
+            calls.append(req.call_args)
+        self.assertEqual(
+            calls[0].args,
+            ("POST", "http://host/api/v1/meetings"),
+        )
+        self.assertEqual(calls[0].kwargs["json"]["title"], "Sync")
+        self.assertEqual(
+            calls[1].args[1], "http://host/api/v1/meetings/meet-1/life"
+        )
+        self.assertEqual(calls[1].kwargs["json"], {"goal": True})
+        self.assertEqual(
+            calls[2].args[1], "http://host/api/v1/meetings/meet-1/calendar"
+        )
+        self.assertEqual(
+            calls[3].args, ("POST", "http://host/api/v1/pilot/sessions")
+        )
+        self.assertEqual(
+            calls[4].args[1],
+            "http://host/api/v1/pilot/sessions/pilot-1/action",
+        )
+        self.assertEqual(
+            calls[5].args, ("POST", "http://host/api/v1/design-reviews")
+        )
+        self.assertEqual(
+            calls[6].args[1],
+            "http://host/api/v1/design-reviews/design-1/action",
+        )
+        self.assertEqual(
+            calls[7].args, ("POST", "http://host/api/v1/fleet/sessions")
+        )
+        self.assertEqual(
+            calls[8].args[1],
+            "http://host/api/v1/fleet/sessions/fleet-1/action",
+        )
+        self.assertEqual(calls[8].kwargs["json"]["confirm"], True)
+
+    def test_workflow_audit_and_list_paths(self):
+        client = HostClient("http://host", "token")
+        response = FakeResponse({"ok": True, "events": []})
+        with mock.patch("grid_tui_host.requests.request", return_value=response) as req:
+            client.pilot_audit("pilot-1")
+            args, _kwargs = req.call_args
+            self.assertEqual(
+                args, ("GET", "http://host/api/v1/pilot/sessions/pilot-1/audit")
+            )
+            client.fleet_sessions(limit=12)
+            args, kwargs = req.call_args
+            self.assertEqual(args, ("GET", "http://host/api/v1/fleet/sessions"))
+            self.assertEqual(kwargs["params"], {"limit": 12})
+
+
 if __name__ == "__main__":
     unittest.main()

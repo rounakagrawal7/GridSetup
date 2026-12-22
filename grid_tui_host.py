@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 from urllib.parse import quote
 
 import requests
@@ -207,6 +207,103 @@ class HostClient:
     def run_info(self, run_id: str) -> dict:
         run = quote(str(run_id), safe="")
         return self._request("GET", f"/api/v1/agent/runs/{run}")
+
+    # -- workflow workspaces -------------------------------------------
+
+    def meetings(self, query: str = "", limit: int = 50) -> dict:
+        params: dict[str, Any] = {"limit": int(limit)}
+        if str(query or "").strip():
+            params["q"] = str(query).strip()
+        return self._request("GET", "/api/v1/meetings", params=params)
+
+    def meeting(self, meeting_id: str) -> dict:
+        meeting = quote(str(meeting_id), safe="")
+        return self._request("GET", f"/api/v1/meetings/{meeting}")
+
+    def create_meeting(self, body: dict) -> dict:
+        return self._request("POST", "/api/v1/meetings", body)
+
+    def apply_meeting_to_life(
+        self, meeting_id: str, goal: bool = False
+    ) -> dict:
+        meeting = quote(str(meeting_id), safe="")
+        return self._request(
+            "POST",
+            f"/api/v1/meetings/{meeting}/life",
+            {"goal": bool(goal)},
+        )
+
+    def export_meeting_calendar(self, meeting_id: str) -> dict:
+        meeting = quote(str(meeting_id), safe="")
+        return self._request(
+            "POST", f"/api/v1/meetings/{meeting}/calendar", {}
+        )
+
+    def pilot_sessions(self, limit: int = 50) -> dict:
+        return self._request(
+            "GET",
+            "/api/v1/pilot/sessions",
+            params={"limit": int(limit)},
+        )
+
+    def pilot_session(self, session_id: str) -> dict:
+        session = quote(str(session_id), safe="")
+        return self._request("GET", f"/api/v1/pilot/sessions/{session}")
+
+    def create_pilot_session(self, body: dict) -> dict:
+        return self._request("POST", "/api/v1/pilot/sessions", body)
+
+    def pilot_action(self, session_id: str, body: dict) -> dict:
+        session = quote(str(session_id), safe="")
+        return self._request(
+            "POST", f"/api/v1/pilot/sessions/{session}/action", body
+        )
+
+    def pilot_audit(self, session_id: str) -> dict:
+        session = quote(str(session_id), safe="")
+        return self._request(
+            "GET", f"/api/v1/pilot/sessions/{session}/audit"
+        )
+
+    def design_reviews(self, limit: int = 30) -> dict:
+        return self._request(
+            "GET",
+            "/api/v1/design-reviews",
+            params={"limit": int(limit)},
+        )
+
+    def design_review(self, session_id: str) -> dict:
+        session = quote(str(session_id), safe="")
+        return self._request("GET", f"/api/v1/design-reviews/{session}")
+
+    def create_design_review(self, body: dict) -> dict:
+        return self._request("POST", "/api/v1/design-reviews", body)
+
+    def design_review_action(self, session_id: str, body: dict) -> dict:
+        session = quote(str(session_id), safe="")
+        return self._request(
+            "POST", f"/api/v1/design-reviews/{session}/action", body
+        )
+
+    def fleet_sessions(self, limit: int = 50) -> dict:
+        return self._request(
+            "GET",
+            "/api/v1/fleet/sessions",
+            params={"limit": int(limit)},
+        )
+
+    def fleet_session(self, session_id: str) -> dict:
+        session = quote(str(session_id), safe="")
+        return self._request("GET", f"/api/v1/fleet/sessions/{session}")
+
+    def create_fleet_session(self, body: dict) -> dict:
+        return self._request("POST", "/api/v1/fleet/sessions", body)
+
+    def fleet_action(self, session_id: str, body: dict) -> dict:
+        session = quote(str(session_id), safe="")
+        return self._request(
+            "POST", f"/api/v1/fleet/sessions/{session}/action", body
+        )
 
     # -- actions --------------------------------------------------------
 

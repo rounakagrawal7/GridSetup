@@ -24,8 +24,10 @@ try:
         GridPalette,
         GridTuiApp,
         PromptScreen,
+        ReviewsPane,
         TextViewerScreen,
         ToolsPane,
+        WorkflowFormScreen,
     )
 
     HAS_TEXTUAL = True
@@ -33,7 +35,7 @@ except (ImportError, SystemExit):
     Input = None
     ApprovalScreen = ConfirmScreen = GridPalette = None
     GridTuiApp = PromptScreen = ToolsPane = None
-    TextViewerScreen = None
+    ReviewsPane = TextViewerScreen = WorkflowFormScreen = None
     HAS_TEXTUAL = False
 
 
@@ -185,6 +187,588 @@ class FakeHost:
             },
         ]
         self.cancelled = False
+        self.meeting_creates = []
+        self.meeting_life = []
+        self.meeting_ics = []
+        self.pilot_creates = []
+        self.pilot_actions_log = []
+        self.design_creates = []
+        self.design_actions_log = []
+        self.fleet_creates = []
+        self.fleet_actions_log = []
+        self.meetings_data = [
+            {
+                "id": "meet-1",
+                "title": "Weekly sync",
+                "created_at": "2026-12-11T09:00:00",
+                "summary": "Ship Friday.",
+                "decisions": 1,
+                "action_items": 1,
+                "open_actions": 1,
+                "snippet": "Ship Friday.",
+            }
+        ]
+        self.meeting_records = {
+            "meet-1": {
+                "id": "meet-1",
+                "title": "Weekly sync",
+                "source": "transcript",
+                "created_at": "2026-12-11T09:00:00",
+                "participants": ["Alice", "Bob"],
+                "tags": ["planning"],
+                "summary": "Ship Friday.",
+                "decisions": [{"text": "Ship Friday."}],
+                "action_items": [
+                    {"text": "Update pricing", "owner": "Bob", "due": "2026-12-24"}
+                ],
+                "linked": {},
+            }
+        }
+        self.pilot_sessions_data = [
+            {
+                "id": "pilot-1",
+                "title": "Demo plan",
+                "status": "awaiting_approval",
+                "dry_run": True,
+                "created_at": "2026-12-11T09:00:00",
+                "updated_at": "2026-12-11T09:05:00",
+                "expires_at": "2026-12-18T09:00:00",
+            }
+        ]
+        self.pilot_detail_data = {
+            "pilot-1": {
+                "id": "pilot-1",
+                "title": "Demo plan",
+                "goal": "Observe the window",
+                "status": "awaiting_approval",
+                "paused": False,
+                "stopped": False,
+                "dry_run": True,
+                "driver": "none",
+                "created_at": "2026-12-11T09:00:00",
+                "updated_at": "2026-12-11T09:05:00",
+                "expires_at": "2026-12-18T09:00:00",
+                "ttl_days": 7,
+                "blocked_apps": [],
+                "halted_reason": "",
+                "actions": [
+                    {
+                        "id": "act-1",
+                        "kind": "observe",
+                        "description": "Observe the screen",
+                        "risk": "low",
+                        "requires_countdown": False,
+                        "approval": {
+                            "status": "requested",
+                            "approval_id": "apr-1",
+                            "requested_at": "",
+                            "requested_by": "user",
+                            "approved_at": "",
+                            "approved_by": "",
+                            "execute_after": 0,
+                            "cancel_seconds": 0,
+                            "notes": "",
+                        },
+                        "execution": {
+                            "status": "pending",
+                            "dry_run": True,
+                            "at": "",
+                            "result": {},
+                            "undo_available": False,
+                            "undo_at": "",
+                        },
+                    }
+                ],
+                "approvals": [
+                    {
+                        "id": "apr-1",
+                        "scope": "action",
+                        "action_ids": ["act-1"],
+                        "status": "requested",
+                        "requested_at": "",
+                        "requested_by": "user",
+                        "approved_at": "",
+                        "approved_by": "",
+                        "execute_after": 0,
+                        "cancel_seconds": 0,
+                        "countdown_required": False,
+                        "notes": "",
+                        "summary": [],
+                    }
+                ],
+                "counts": {
+                    "actions": 1,
+                    "executed": 0,
+                    "dry_run": 0,
+                    "cancelled": 0,
+                    "awaiting_approval": 1,
+                },
+            }
+        }
+        self.pilot_audit_data = {
+            "pilot-1": [
+                {
+                    "ts": "2026-12-11T09:01:00",
+                    "event": "session.created",
+                    "actor": "user",
+                    "detail": {"dry_run": True},
+                }
+            ]
+        }
+        self.design_sessions_data = [
+            {
+                "id": "design-1",
+                "title": "Hero review",
+                "status": "open",
+                "created_at": "2026-12-11T09:00:00",
+                "updated_at": "2026-12-11T09:05:00",
+                "variants": 2,
+                "comments": 1,
+                "selected_variant": "",
+            }
+        ]
+        self.design_detail_data = {
+            "design-1": {
+                "version": 1,
+                "id": "design-1",
+                "title": "Hero review",
+                "brief": "Two directions",
+                "context": "",
+                "status": "open",
+                "created_at": "2026-12-11T09:00:00",
+                "updated_at": "2026-12-11T09:05:00",
+                "selected_variant": "",
+                "variants": [
+                    {
+                        "id": "var-a",
+                        "name": "Compact hero",
+                        "description": "Tight headline",
+                        "notes": "Use in chat",
+                        "html": "<h1>Compact</h1>",
+                        "revision": 1,
+                        "created_at": "2026-12-11T09:00:00",
+                        "updated_at": "2026-12-11T09:00:00",
+                    },
+                    {
+                        "id": "var-b",
+                        "name": "Bold hero",
+                        "description": "Bold headline",
+                        "notes": "Landing page",
+                        "html": "<h1>Bold</h1>",
+                        "revision": 1,
+                        "created_at": "2026-12-11T09:00:00",
+                        "updated_at": "2026-12-11T09:00:00",
+                    },
+                ],
+                "comments": [
+                    {
+                        "id": "comment-1",
+                        "variant_id": "var-a",
+                        "author": "user",
+                        "text": "Looks good",
+                        "created_at": "2026-12-11T09:03:00",
+                    }
+                ],
+                "history": [],
+            }
+        }
+        self.fleet_sessions_data = [
+            {
+                "id": "fleet-1",
+                "title": "Fix cache",
+                "agent": "opencode",
+                "status": "review",
+                "approval": "pending",
+                "changed_files": 2,
+                "tests_passed": True,
+                "created_at": "2026-12-11T09:00:00",
+                "updated_at": "2026-12-11T09:05:00",
+            }
+        ]
+        self.fleet_detail_data = {
+            "fleet-1": {
+                "id": "fleet-1",
+                "title": "Fix cache",
+                "agent": "opencode",
+                "prompt": "Fix the cache key",
+                "repo_root": "C:/repo",
+                "base_ref": "HEAD",
+                "base_commit": "abcdef1234567890",
+                "worktree": "run/fleet/fleet-1",
+                "status": "review",
+                "created_at": "2026-12-11T09:00:00",
+                "updated_at": "2026-12-11T09:05:00",
+                "approval": {"status": "pending"},
+                "review": {
+                    "card": {
+                        "title": "Fix cache",
+                        "agent": "opencode",
+                        "changed_files": ["a.py", "b.py"],
+                        "diff_stat": "2 files changed",
+                        "tests": {"passed": True, "exit_code": 0},
+                    },
+                    "tests": {"passed": True, "exit_code": 0},
+                    "screenshots": [],
+                },
+                "audit": [],
+            }
+        }
+
+    def meetings(self, query="", limit=50):
+        rows = list(self.meetings_data)
+        if query:
+            needle = str(query).lower()
+            rows = [row for row in rows if needle in str(row).lower()]
+        return {"ok": True, "meetings": rows, "local_only": True, "query": query}
+
+    def meeting(self, meeting_id):
+        record = self.meeting_records[meeting_id]
+        markdown = f"# {record.get('title')}\n\n{record.get('summary', '')}\n\n" + "\n".join(
+            f"- {item.get('text')}" for item in record.get("action_items") or []
+        )
+        return {"ok": True, "meeting": record, "markdown": markdown}
+
+    def create_meeting(self, body):
+        self.meeting_creates.append(body)
+        meeting_id = f"meet-{len(self.meeting_records) + 1}"
+        record = {
+            "id": meeting_id,
+            "title": body.get("title") or "Untitled meeting",
+            "source": "api",
+            "created_at": "2026-12-11T10:00:00",
+            "participants": list(body.get("attendees") or []),
+            "tags": list(body.get("tags") or []),
+            "summary": body.get("transcript", "")[:80],
+            "decisions": [],
+            "action_items": [],
+            "linked": {},
+        }
+        self.meeting_records[meeting_id] = record
+        self.meetings_data.insert(
+            0,
+            {
+                "id": meeting_id,
+                "title": record["title"],
+                "created_at": record["created_at"],
+                "summary": record["summary"],
+                "decisions": 0,
+                "action_items": 0,
+                "open_actions": 0,
+                "snippet": record["summary"],
+            },
+        )
+        return {"ok": True, "meeting": record}
+
+    def apply_meeting_to_life(self, meeting_id, goal=False):
+        self.meeting_life.append((meeting_id, goal))
+        return {
+            "ok": True,
+            "meeting_id": meeting_id,
+            "commitments_created": ["commitment-1"],
+            "commitments_skipped": 0,
+            "goal_created": "goal-1" if goal else "",
+            "commitment_ids": ["commitment-1"],
+            "goal_id": "goal-1" if goal else "",
+        }
+
+    def export_meeting_calendar(self, meeting_id):
+        self.meeting_ics.append(meeting_id)
+        return {
+            "ok": True,
+            "path": f"refs/meetings/{meeting_id}.ics",
+            "events": 1,
+            "bytes": 120,
+            "ics": "BEGIN:VCALENDAR",
+        }
+
+    def pilot_sessions(self, limit=50):
+        return {
+            "ok": True,
+            "sessions": list(self.pilot_sessions_data),
+            "local_only": True,
+            "driver_available": False,
+        }
+
+    def pilot_session(self, session_id):
+        return dict(self.pilot_detail_data[session_id])
+
+    def create_pilot_session(self, body):
+        self.pilot_creates.append(body)
+        session_id = f"pilot-{len(self.pilot_sessions_data) + 1}"
+        actions = []
+        for index, item in enumerate(body.get("actions") or [], 1):
+            action = dict(item) if isinstance(item, dict) else {"kind": str(item)}
+            action.update(
+                {
+                    "id": f"act-{index}",
+                    "description": action.get("description") or action.get("kind", "action"),
+                    "risk": action.get("risk") or "low",
+                    "requires_countdown": False,
+                    "approval": {"status": "idle", "approval_id": ""},
+                    "execution": {"status": "pending", "dry_run": bool(body.get("dry_run", True))},
+                }
+            )
+            actions.append(action)
+        session = {
+            "id": session_id,
+            "title": body.get("title") or "Pilot plan",
+            "goal": body.get("goal") or "",
+            "status": "preview",
+            "paused": False,
+            "stopped": False,
+            "dry_run": bool(body.get("dry_run", True)),
+            "driver": body.get("driver") or "none",
+            "created_at": "2026-12-11T10:00:00",
+            "updated_at": "2026-12-11T10:00:00",
+            "expires_at": "2026-12-18T10:00:00",
+            "ttl_days": 7,
+            "blocked_apps": [],
+            "halted_reason": "",
+            "actions": actions,
+            "approvals": [],
+            "counts": {
+                "actions": len(actions),
+                "executed": 0,
+                "dry_run": 0,
+                "cancelled": 0,
+                "awaiting_approval": 0,
+            },
+        }
+        self.pilot_detail_data[session_id] = session
+        self.pilot_sessions_data.insert(
+            0,
+            {
+                "id": session_id,
+                "title": session["title"],
+                "status": session["status"],
+                "dry_run": session["dry_run"],
+                "created_at": session["created_at"],
+                "updated_at": session["updated_at"],
+                "expires_at": session["expires_at"],
+            },
+        )
+        return {"ok": True, "session": session}
+
+    def pilot_action(self, session_id, body):
+        self.pilot_actions_log.append((session_id, body))
+        session = self.pilot_detail_data[session_id]
+        action = str(body.get("action") or "")
+        if action == "pause":
+            session["paused"] = True
+        elif action == "resume":
+            session["paused"] = False
+        elif action == "stop":
+            session["stopped"] = True
+            session["status"] = "stopped"
+        elif action in ("approve", "deny") and body.get("approval_id"):
+            for approval in session.get("approvals") or []:
+                if approval.get("id") == body.get("approval_id"):
+                    approval["status"] = "approved" if action == "approve" else "denied"
+            for item in session.get("actions") or []:
+                approval = item.get("approval") or {}
+                if approval.get("approval_id") == body.get("approval_id"):
+                    approval["status"] = "approved" if action == "approve" else "denied"
+        return {"ok": True, "message": f"Pilot {action} done."}
+
+    def pilot_audit(self, session_id):
+        return {
+            "ok": True,
+            "session_id": session_id,
+            "events": list(self.pilot_audit_data.get(session_id) or []),
+        }
+
+    def design_reviews(self, limit=30):
+        return {"ok": True, "sessions": list(self.design_sessions_data), "local_only": True}
+
+    def design_review(self, session_id):
+        session = self.design_detail_data[session_id]
+        decision = None
+        if session.get("status") == "approved":
+            decision = {
+                "selected_variant": session.get("selected_variant"),
+                "selected": {
+                    "name": next(
+                        (
+                            variant.get("name")
+                            for variant in session.get("variants") or []
+                            if variant.get("id") == session.get("selected_variant")
+                        ),
+                        "",
+                    )
+                },
+                "approved_by": "user",
+                "approved_at": "2026-12-11T10:00:00",
+                "notes": "",
+            }
+        return {"ok": True, "session": session, "decision": decision, "local_only": True}
+
+    def create_design_review(self, body):
+        self.design_creates.append(body)
+        session_id = f"design-{len(self.design_detail_data) + 1}"
+        variants = []
+        for index, item in enumerate(body.get("variants") or [], 1):
+            source = item if isinstance(item, dict) else {"html": str(item)}
+            variants.append(
+                {
+                    "id": f"var-{index}",
+                    "name": source.get("name") or f"Variant {index}",
+                    "description": source.get("description") or "",
+                    "notes": source.get("notes") or "",
+                    "html": source.get("html") or "",
+                    "revision": 1,
+                    "created_at": "2026-12-11T10:00:00",
+                    "updated_at": "2026-12-11T10:00:00",
+                }
+            )
+        session = {
+            "version": 1,
+            "id": session_id,
+            "title": body.get("title") or "Design review",
+            "brief": body.get("brief") or "",
+            "context": body.get("context") or "",
+            "status": "open",
+            "created_at": "2026-12-11T10:00:00",
+            "updated_at": "2026-12-11T10:00:00",
+            "selected_variant": "",
+            "variants": variants,
+            "comments": [],
+            "history": [],
+        }
+        self.design_detail_data[session_id] = session
+        self.design_sessions_data.insert(
+            0,
+            {
+                "id": session_id,
+                "title": session["title"],
+                "status": "open",
+                "created_at": session["created_at"],
+                "updated_at": session["updated_at"],
+                "variants": len(variants),
+                "comments": 0,
+                "selected_variant": "",
+            },
+        )
+        return {"ok": True, "session": session}
+
+    def design_review_action(self, session_id, body):
+        self.design_actions_log.append((session_id, body))
+        session = self.design_detail_data[session_id]
+        action = str(body.get("action") or "")
+        decision = None
+        if action == "approve":
+            session["status"] = "approved"
+            session["selected_variant"] = body.get("variant_id") or ""
+            decision = {
+                "selected_variant": session["selected_variant"],
+                "selected": {
+                    "name": next(
+                        (
+                            variant.get("name")
+                            for variant in session.get("variants") or []
+                            if variant.get("id") == session.get("selected_variant")
+                        ),
+                        "",
+                    )
+                },
+                "approved_by": "user",
+                "approved_at": "2026-12-11T10:00:00",
+                "notes": body.get("notes") or "",
+            }
+        elif action == "comment":
+            session.setdefault("comments", []).append(
+                {
+                    "id": f"comment-{len(session.get('comments') or []) + 1}",
+                    "variant_id": body.get("variant_id") or "",
+                    "author": "user",
+                    "text": body.get("text") or "",
+                    "created_at": "2026-12-11T10:00:00",
+                }
+            )
+        return {"ok": True, "session": session, "decision": decision}
+
+    def fleet_sessions(self, limit=50):
+        return {
+            "ok": True,
+            "sessions": list(self.fleet_sessions_data),
+            "doctor": {"ok": True, "repo_root": "C:/repo"},
+            "local_only": True,
+        }
+
+    def fleet_session(self, session_id):
+        session = self.fleet_detail_data[session_id]
+        card_md = (
+            f"# {session.get('title')}\n\n2 files changed\nTests: pass"
+            if session.get("review", {}).get("card")
+            else ""
+        )
+        return {"ok": True, "session": session, "card_md": card_md, "local_only": True}
+
+    def create_fleet_session(self, body):
+        self.fleet_creates.append(body)
+        session_id = f"fleet-{len(self.fleet_detail_data) + 1}"
+        session = {
+            "id": session_id,
+            "title": body.get("title") or "Fleet session",
+            "agent": body.get("agent") or "opencode",
+            "prompt": body.get("prompt") or "",
+            "repo_root": "C:/repo",
+            "base_ref": body.get("base_ref") or "HEAD",
+            "base_commit": "abcdef1234567890",
+            "worktree": f"run/fleet/{session_id}",
+            "status": "created",
+            "created_at": "2026-12-11T10:00:00",
+            "updated_at": "2026-12-11T10:00:00",
+            "approval": {"status": "pending"},
+            "review": {"card": None, "tests": None, "screenshots": []},
+            "audit": [],
+        }
+        self.fleet_detail_data[session_id] = session
+        self.fleet_sessions_data.insert(
+            0,
+            {
+                "id": session_id,
+                "title": session["title"],
+                "agent": session["agent"],
+                "status": session["status"],
+                "approval": "pending",
+                "changed_files": 0,
+                "tests_passed": None,
+                "created_at": session["created_at"],
+                "updated_at": session["updated_at"],
+            },
+        )
+        return {"ok": True, "session": session}
+
+    def fleet_action(self, session_id, body):
+        self.fleet_actions_log.append((session_id, body))
+        action = str(body.get("action") or "")
+        session = self.fleet_detail_data.get(session_id)
+        if session is not None:
+            if action == "approve":
+                session["approval"] = {"status": "approved"}
+            elif action == "deny":
+                session["approval"] = {"status": "denied"}
+            elif action == "card":
+                session["review"]["card"] = {
+                    "title": session.get("title"),
+                    "agent": session.get("agent"),
+                    "changed_files": ["a.py", "b.py"],
+                    "diff_stat": "2 files changed",
+                    "tests": {"passed": True, "exit_code": 0},
+                }
+                session["review"]["tests"] = {"passed": True, "exit_code": 0}
+            elif action == "apply":
+                session["apply"] = {"applied_at": "2026-12-11T10:05:00", "files": ["a.py", "b.py"]}
+            elif action == "cleanup":
+                self.fleet_detail_data.pop(session_id, None)
+                self.fleet_sessions_data[:] = [
+                    row for row in self.fleet_sessions_data if row.get("id") != session_id
+                ]
+        return {
+            "ok": True,
+            "message": f"Fleet {action} done.",
+            "session": session,
+        }
 
     def provider_models(self, provider, base_url="", api_key=""):
         return {
@@ -1775,6 +2359,370 @@ class HostModeTests(unittest.IsolatedAsyncioTestCase):
                     in str(app.query_one("#status").render()),
                 )
             )
+
+
+    async def test_host_meetings_workspace(self):
+        host = FakeHost()
+        app = GridTuiApp(host=host)
+        async with app.run_test(size=(120, 44)) as pilot:
+            self.assertTrue(await self._wait(pilot, lambda: app.ready))
+            app.switch_tab("meetings")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "Weekly sync"
+                    in static_text(app.query_one("#meetings-title"))
+                    and "Update pricing"
+                    in log_text(app.query_one("#meetings-detail")),
+                )
+            )
+            self.assertFalse(app.query_one("#meetings-life").disabled)
+            self.assertFalse(app.query_one("#meetings-ics").disabled)
+
+            await pilot.click("#meetings-life")
+            self.assertTrue(
+                await self._wait(pilot, lambda: isinstance(app.screen, ConfirmScreen))
+            )
+            await pilot.press("y")
+            self.assertTrue(await self._wait(pilot, lambda: bool(host.meeting_life)))
+            self.assertEqual(host.meeting_life[0], ("meet-1", False))
+
+            await pilot.click("#meetings-ics")
+            self.assertTrue(await self._wait(pilot, lambda: bool(host.meeting_ics)))
+            self.assertEqual(host.meeting_ics, ["meet-1"])
+
+            app.prompt_new_meeting()
+            self.assertTrue(
+                await self._wait(
+                    pilot, lambda: isinstance(app.screen, WorkflowFormScreen)
+                )
+            )
+            app.screen.query_one("#wf-title", Input).value = "Launch sync"
+            app.screen.query_one("#wf-transcript").load_text(
+                "[00:00] Alice: We decided to launch Friday."
+            )
+            await pilot.click("#wf-submit")
+            self.assertTrue(
+                await self._wait(pilot, lambda: bool(host.meeting_creates))
+            )
+            self.assertEqual(host.meeting_creates[0]["title"], "Launch sync")
+            self.assertIn("launch Friday", host.meeting_creates[0]["transcript"])
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "Launch sync"
+                    in static_text(app.query_one("#meetings-title")),
+                )
+            )
+
+    async def test_host_pilot_workspace_actions_and_audit(self):
+        host = FakeHost()
+        app = GridTuiApp(host=host)
+        async with app.run_test(size=(120, 44)) as pilot:
+            self.assertTrue(await self._wait(pilot, lambda: app.ready))
+            app.switch_tab("pilot")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "Demo plan"
+                    in static_text(app.query_one("#pilot-title"))
+                    and "act-1" in log_text(app.query_one("#pilot-detail"))
+                    and "apr-1" in log_text(app.query_one("#pilot-detail")),
+                )
+            )
+            self.assertFalse(app.query_one("#pilot-approve").disabled)
+
+            await pilot.click("#pilot-pause")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: any(
+                        body.get("action") == "pause"
+                        for _sid, body in host.pilot_actions_log
+                    ),
+                )
+            )
+
+            await pilot.click("#pilot-approve")
+            self.assertTrue(
+                await self._wait(
+                    pilot, lambda: isinstance(app.screen, GridPalette)
+                )
+            )
+            await pilot.press("enter")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: any(
+                        body.get("action") == "approve"
+                        and body.get("approval_id") == "apr-1"
+                        for _sid, body in host.pilot_actions_log
+                    ),
+                )
+            )
+
+            await pilot.click("#pilot-audit")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: isinstance(app.screen, TextViewerScreen),
+                )
+            )
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "session.created"
+                    in log_text(app.screen.query_one("#viewer-log")),
+                )
+            )
+            await pilot.press("escape")
+
+            await pilot.click("#pilot-stop")
+            self.assertTrue(
+                await self._wait(pilot, lambda: isinstance(app.screen, ConfirmScreen))
+            )
+            await pilot.press("y")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: any(
+                        body.get("action") == "stop"
+                        for _sid, body in host.pilot_actions_log
+                    ),
+                )
+            )
+
+            app.prompt_new_pilot_plan()
+            self.assertTrue(
+                await self._wait(
+                    pilot, lambda: isinstance(app.screen, WorkflowFormScreen)
+                )
+            )
+            app.screen.query_one("#wf-title", Input).value = "Staging review"
+            await pilot.click("#wf-submit")
+            self.assertTrue(
+                await self._wait(pilot, lambda: bool(host.pilot_creates))
+            )
+            self.assertEqual(host.pilot_creates[0]["title"], "Staging review")
+            self.assertTrue(host.pilot_creates[0]["dry_run"])
+
+    async def test_host_reviews_design_and_fleet(self):
+        host = FakeHost()
+        app = GridTuiApp(host=host)
+        async with app.run_test(size=(120, 44)) as pilot:
+            self.assertTrue(await self._wait(pilot, lambda: app.ready))
+            app.switch_tab("reviews")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "Hero review"
+                    in static_text(app.query_one("#design-title"))
+                    and "Compact hero"
+                    in log_text(app.query_one("#design-detail"))
+                    and "Looks good"
+                    in log_text(app.query_one("#design-detail")),
+                )
+            )
+
+            await pilot.click("#design-comment")
+            self.assertTrue(
+                await self._wait(
+                    pilot, lambda: isinstance(app.screen, GridPalette)
+                )
+            )
+            await pilot.press("enter")
+            self.assertTrue(
+                await self._wait(pilot, lambda: isinstance(app.screen, PromptScreen))
+            )
+            app.screen.query_one("#prompt-input", Input).value = "Tighten spacing"
+            await pilot.press("enter")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: any(
+                        body.get("action") == "comment"
+                        and body.get("text") == "Tighten spacing"
+                        for _sid, body in host.design_actions_log
+                    ),
+                )
+            )
+
+            await pilot.click("#design-approve")
+            self.assertTrue(
+                await self._wait(
+                    pilot, lambda: isinstance(app.screen, GridPalette)
+                )
+            )
+            await pilot.press("enter")
+            self.assertTrue(
+                await self._wait(pilot, lambda: isinstance(app.screen, ConfirmScreen))
+            )
+            await pilot.press("y")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: any(
+                        body.get("action") == "approve"
+                        and body.get("variant_id") == "var-a"
+                        for _sid, body in host.design_actions_log
+                    ),
+                )
+            )
+
+            await pilot.click("#design-html")
+            self.assertTrue(
+                await self._wait(
+                    pilot, lambda: isinstance(app.screen, GridPalette)
+                )
+            )
+            await pilot.press("enter")
+            self.assertTrue(
+                await self._wait(
+                    pilot, lambda: isinstance(app.screen, TextViewerScreen)
+                )
+            )
+            self.assertIn(
+                "<h1>Compact</h1>",
+                log_text(app.screen.query_one("#viewer-log")),
+            )
+            await pilot.click("#viewer-close")
+            self.assertTrue(
+                await self._wait(
+                    pilot, lambda: not isinstance(app.screen, TextViewerScreen)
+                )
+            )
+
+            pane = app.query_one(ReviewsPane)
+            pane.show_mode("fleet")
+            app.refresh_fleet_sessions()
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: "Fix cache"
+                    in static_text(app.query_one("#fleet-title"))
+                    and "2 files changed"
+                    in log_text(app.query_one("#fleet-detail")),
+                )
+            )
+
+            await pilot.click("#fleet-card")
+            self.assertTrue(
+                await self._wait(
+                    pilot, lambda: isinstance(app.screen, WorkflowFormScreen)
+                )
+            )
+            await pilot.click("#wf-submit")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: any(
+                        body.get("action") == "card"
+                        for _sid, body in host.fleet_actions_log
+                    ),
+                )
+            )
+
+            await pilot.click("#fleet-approve")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: any(
+                        body.get("action") == "approve"
+                        for _sid, body in host.fleet_actions_log
+                    ),
+                )
+            )
+            self.assertTrue(
+                await self._wait(
+                    pilot, lambda: not app.query_one("#fleet-apply").disabled
+                )
+            )
+            await pilot.click("#fleet-apply")
+            self.assertTrue(
+                await self._wait(pilot, lambda: isinstance(app.screen, ConfirmScreen))
+            )
+            await pilot.press("y")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: any(
+                        body.get("action") == "apply"
+                        and body.get("confirm") is True
+                        for _sid, body in host.fleet_actions_log
+                    ),
+                )
+            )
+
+    async def test_host_workflow_slash_commands_switch_tabs(self):
+        host = FakeHost()
+        app = GridTuiApp(host=host)
+        async with app.run_test(size=(120, 44)) as pilot:
+            self.assertTrue(await self._wait(pilot, lambda: app.ready))
+            composer = app.query_one("#composer", Input)
+            composer.value = "/meetings"
+            await pilot.press("enter")
+            self.assertTrue(
+                await self._wait(pilot, lambda: app.current_tab() == "meetings")
+            )
+            composer.value = "/pilot"
+            await pilot.press("enter")
+            self.assertTrue(
+                await self._wait(pilot, lambda: app.current_tab() == "pilot")
+            )
+            composer.value = "/reviews fleet"
+            await pilot.press("enter")
+            self.assertTrue(
+                await self._wait(
+                    pilot,
+                    lambda: app.current_tab() == "reviews"
+                    and app.query_one(ReviewsPane).active_mode() == "fleet",
+                )
+            )
+
+
+class WorkflowApiLocalTests(unittest.TestCase):
+    def test_local_facade_uses_in_process_endpoint_mixins(self):
+        from grid_core.tui_workflows import WorkflowApi, WorkflowApiError
+
+        calls = []
+
+        class FakeServer:
+            def _meetings_list_endpoint(self, query):
+                calls.append(("meetings", query))
+                return 200, {"ok": True, "meetings": [{"id": "m-1"}]}
+
+            def _pilot_action_endpoint(self, session_id, body):
+                calls.append(("pilot_action", session_id, body))
+                return 200, {"ok": True, "message": "Pilot approve done."}
+
+            def _fleet_action_endpoint(self, session_id, body):
+                calls.append(("fleet_action", session_id, body))
+                return 400, {"ok": False, "error": "confirm=true is required"}
+
+        api = WorkflowApi(server=FakeServer())
+        meetings = api.meetings(query="sync")
+        self.assertEqual(meetings["meetings"][0]["id"], "m-1")
+        result = api.pilot_action(
+            "pilot-1", {"action": "approve", "approval_id": "apr-1"}
+        )
+        self.assertEqual(result["message"], "Pilot approve done.")
+        with self.assertRaises(WorkflowApiError):
+            api.fleet_action("fleet-1", {"action": "apply"})
+        self.assertEqual(calls[0], ("meetings", {"q": "sync", "limit": 50}))
+        self.assertEqual(
+            calls[1],
+            (
+                "pilot_action",
+                "pilot-1",
+                {"action": "approve", "approval_id": "apr-1"},
+            ),
+        )
+
+    def test_facade_requires_host_or_local_server(self):
+        from grid_core.tui_workflows import WorkflowApi, WorkflowApiError
+
+        with self.assertRaises(WorkflowApiError):
+            WorkflowApi()
 
 
 class ProviderMetadataTests(unittest.TestCase):

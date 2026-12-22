@@ -94,6 +94,9 @@ TUI_COMMANDS = {
     "/life": "Life tab; start, stop, pause, resume or tick",
     "/dna": "DNA tab; new or refresh",
     "/tools": "Go to the Tools tab",
+    "/meetings": "Meeting Notes tab; new, search, life, ics",
+    "/pilot": "Pilot approvals tab; new, approve, deny, stop, run",
+    "/reviews": "Reviews tab; design reviews and coding fleet",
     "/palette": "Open the command palette",
     "/provider": "Change provider",
     "/model": "List or switch models",
@@ -157,6 +160,43 @@ TUI_SUBCOMMANDS = {
     "/dna": [
         ("new", "Create a DNA room"),
         ("refresh", "Reload rooms and proposals"),
+    ],
+    "/meetings": [
+        ("new", "Create meeting notes from a transcript"),
+        ("refresh", "Reload meeting notes"),
+        ("search", "Search meeting notes: <query>"),
+        ("life", "Apply selected meeting action items to Life"),
+        ("life goal", "Apply action items and create a follow-up goal"),
+        ("ics", "Export selected meeting to a local .ics file"),
+    ],
+    "/pilot": [
+        ("new", "Create a dry-run or live Pilot plan"),
+        ("refresh", "Reload Pilot sessions"),
+        ("preview", "Preview the selected session"),
+        ("pause", "Pause the selected session"),
+        ("resume", "Resume the selected session"),
+        ("stop", "Emergency stop the selected session"),
+        ("run", "Run approved actions or simulate dry-run"),
+        ("undo", "Undo the last executed action"),
+        ("audit", "Show the session audit log"),
+        ("approve", "Approve a requested approval"),
+        ("deny", "Deny a requested approval"),
+        ("cancel", "Cancel a pending approval or countdown"),
+        ("request", "Request approval for an action or the sequence"),
+    ],
+    "/reviews": [
+        ("design", "Open Design Review"),
+        ("fleet", "Open Coding Fleet"),
+        ("refresh", "Reload Design Review and Coding Fleet"),
+        ("new", "Create a Design Review"),
+        ("new-fleet", "Create a Coding Fleet session"),
+        ("approve", "Approve the selected design variant"),
+        ("comment", "Comment on a design variant"),
+        ("html", "View the selected design variant HTML source"),
+        ("capture", "Capture the selected fleet review card"),
+        ("apply", "Apply the approved fleet diff"),
+        ("stop", "Stop the selected fleet session"),
+        ("cleanup", "Remove the selected fleet session"),
     ],
     "/provider": [
         ("ollama", "Local models on this machine"),
@@ -299,6 +339,13 @@ from grid_core.tui_widgets import (
 
 
 from grid_core.tui_host_api import HostApiTuiMixin
+from grid_core.tui_workflows import (
+    MeetingsPane,
+    PilotPane,
+    ReviewsPane,
+    WorkflowFormScreen,
+    WorkflowTuiMixin,
+)
 from grid_core.tui_life import LifeTuiMixin
 from grid_core.tui_dna import DnaTuiMixin
 from grid_core.tui_tools import ToolsTuiMixin
@@ -338,8 +385,15 @@ from grid_core.tui_tools import ToolsTuiMixin
 
 
 
-class GridTuiApp(HostApiTuiMixin, LifeTuiMixin, DnaTuiMixin, ToolsTuiMixin, App):
-    """A compact OpenCode-style terminal workspace with Chat, Life, DNA and Tools."""
+class GridTuiApp(
+    HostApiTuiMixin,
+    LifeTuiMixin,
+    DnaTuiMixin,
+    ToolsTuiMixin,
+    WorkflowTuiMixin,
+    App,
+):
+    """A compact OpenCode-style terminal workspace with Chat, Life, DNA, Tools and workflows."""
 
     TITLE = "GRID"
     SUB_TITLE = "Local agent"
@@ -543,7 +597,7 @@ class GridTuiApp(HostApiTuiMixin, LifeTuiMixin, DnaTuiMixin, ToolsTuiMixin, App)
     }}
 
     /* Modals */
-    ApprovalScreen, PromptScreen, ConfirmScreen, GridPalette, TextViewerScreen, GapScreen {{
+    ApprovalScreen, PromptScreen, ConfirmScreen, GridPalette, TextViewerScreen, GapScreen, WorkflowFormScreen {{
         align: center middle;
     }}
     #approval-dialog, #prompt-dialog, #confirm-dialog {{
@@ -847,6 +901,119 @@ class GridTuiApp(HostApiTuiMixin, LifeTuiMixin, DnaTuiMixin, ToolsTuiMixin, App)
         color: {M_TEXT};
     }}
 
+    /* Workflow workspaces: Meetings, Pilot, Reviews */
+    .wf-controls {{
+        height: 3;
+        padding: 0 1;
+        background: {M_BG};
+    }}
+    .wf-controls Button {{
+        min-width: 10;
+        height: 3;
+        margin-right: 1;
+        padding: 0 1;
+    }}
+    .wf-body {{
+        height: 1fr;
+    }}
+    .wf-list-col {{
+        width: 36;
+        height: 1fr;
+        padding: 0 1;
+        background: {M_BG};
+    }}
+    .wf-list-col OptionList {{
+        height: 1fr;
+        border: none;
+        background: {M_PANEL};
+    }}
+    .wf-detail-col {{
+        width: 1fr;
+        height: 1fr;
+        padding: 0 1;
+    }}
+    #meeting-search {{
+        height: 3;
+        margin: 0 0 1 0;
+        border: none;
+        background: {M_PANEL};
+        color: {M_TEXT};
+        padding: 0 1;
+    }}
+    #meetings-title, #pilot-title, #design-title, #fleet-title {{
+        height: 2;
+        padding: 0 1;
+        color: {M_BRIGHT};
+        text-style: bold;
+    }}
+    #meetings-detail, #pilot-detail, #design-detail, #fleet-detail {{
+        height: 1fr;
+        border: none;
+        background: {M_PANEL};
+        color: {M_TEXT};
+        padding: 1 2;
+    }}
+    #reviews-tabs {{
+        height: 1fr;
+    }}
+    #reviews-design-tab, #reviews-fleet-tab {{
+        padding: 0;
+    }}
+    #wf-form-dialog {{
+        width: 92;
+        max-height: 34;
+        background: {M_SURFACE};
+        border: solid {M_BORDER};
+        padding: 1 2;
+    }}
+    #wf-form-title {{
+        height: 1;
+        color: {M_BRIGHT};
+        text-style: bold;
+    }}
+    #wf-form-hint {{
+        height: auto;
+        color: {M_MUTED};
+        margin: 0 0 1 0;
+    }}
+    #wf-form-scroll {{
+        height: 1fr;
+        max-height: 24;
+        scrollbar-size-vertical: 1;
+    }}
+    .wf-field-label {{
+        height: 1;
+        color: {M_DIM};
+        margin-top: 1;
+    }}
+    #wf-form-dialog Input {{
+        height: 3;
+        border: none;
+        background: {M_PANEL};
+        color: {M_TEXT};
+        padding: 0 1;
+    }}
+    #wf-form-dialog TextArea {{
+        height: 8;
+        border: none;
+        background: {M_PANEL};
+        color: {M_TEXT};
+    }}
+    #wf-form-dialog Checkbox {{
+        height: 3;
+        margin-top: 1;
+        color: {M_TEXT};
+    }}
+    #wf-form-actions {{
+        height: 3;
+        align: right middle;
+        margin-top: 1;
+    }}
+    #wf-form-actions Button {{
+        margin-left: 1;
+        min-width: 12;
+    }}
+
     /* Modals */
     #approval-dialog, #prompt-dialog, #confirm-dialog {{
         background: {M_SURFACE};
@@ -930,7 +1097,10 @@ class GridTuiApp(HostApiTuiMixin, LifeTuiMixin, DnaTuiMixin, ToolsTuiMixin, App)
     /* Quiet scrollbars */
     #chat, #activity, #life-feed-scroll, #life-status-scroll,
     #life-goals-scroll, #life-diary-scroll, #dna-rooms, #dna-transcript,
-    #dna-proposals, #tool-list, #tool-detail, #palette-options {{
+    #dna-proposals, #tool-list, #tool-detail, #palette-options,
+    #meetings-list, #meetings-detail, #pilot-list, #pilot-detail,
+    #design-list, #design-detail, #fleet-list, #fleet-detail,
+    #reviews-tabs TabbedContent, #reviews-tabs TabPane {{
         scrollbar-size-horizontal: 0;
         scrollbar-size-vertical: 1;
         scrollbar-color: {M_BORDER};
@@ -942,7 +1112,9 @@ class GridTuiApp(HostApiTuiMixin, LifeTuiMixin, DnaTuiMixin, ToolsTuiMixin, App)
     #life-status-scroll:focus, #life-goals-scroll:focus,
     #life-diary-scroll:focus, #dna-rooms:focus, #dna-transcript:focus,
     #dna-proposals:focus, #tool-list:focus, #tool-detail:focus,
-    #palette-options:focus {{
+    #palette-options:focus, #meetings-list:focus, #meetings-detail:focus,
+    #pilot-list:focus, #pilot-detail:focus, #design-list:focus,
+    #design-detail:focus, #fleet-list:focus, #fleet-detail:focus {{
         background-tint: {M_BG} 0%;
     }}
 
@@ -1029,8 +1201,21 @@ class GridTuiApp(HostApiTuiMixin, LifeTuiMixin, DnaTuiMixin, ToolsTuiMixin, App)
     Screen.light #dna-rooms, Screen.light #dna-transcript,
     Screen.light #dna-proposals, Screen.light #tool-list,
     Screen.light #tool-detail, Screen.light #viewer-log,
-    Screen.light #palette-options {{
+    Screen.light #palette-options, Screen.light #meetings-list,
+    Screen.light #meetings-detail, Screen.light #pilot-list,
+    Screen.light #pilot-detail, Screen.light #design-list,
+    Screen.light #design-detail, Screen.light #fleet-list,
+    Screen.light #fleet-detail {{
         background: #FFFFFF;
+    }}
+    Screen.light #wf-form-dialog {{
+        background: #FFFFFF;
+        border: solid #D0D7DE;
+    }}
+    Screen.light #wf-form-dialog Input, Screen.light #wf-form-dialog TextArea,
+    Screen.light #meeting-search {{
+        background: #F6F8FA;
+        color: #1F2328;
     }}
     Screen.light #dna-room-title {{
         color: #8250DF;
@@ -1078,6 +1263,9 @@ class GridTuiApp(HostApiTuiMixin, LifeTuiMixin, DnaTuiMixin, ToolsTuiMixin, App)
         Binding("ctrl+2", "tab_life", "Life", show=False),
         Binding("ctrl+3", "tab_dna", "DNA", show=False),
         Binding("ctrl+4", "tab_tools", "Tools", show=False),
+        Binding("ctrl+5", "tab_meetings", "Meetings", show=False),
+        Binding("ctrl+6", "tab_pilot", "Pilot", show=False),
+        Binding("ctrl+7", "tab_reviews", "Reviews", show=False),
         Binding("ctrl+q", "quit", "Quit", show=False),
         Binding("ctrl+l", "clear", "Clear", show=False),
     ]
@@ -1159,6 +1347,23 @@ class GridTuiApp(HostApiTuiMixin, LifeTuiMixin, DnaTuiMixin, ToolsTuiMixin, App)
         self.dna_polling = False
         self.dna_last_message_id = 0
         self.dna_list_polled_at = 0.0
+        # Workflow workspaces
+        self.meetings_rows: list[dict] = []
+        self.meeting_id = ""
+        self.meeting_detail: Optional[dict] = None
+        self.meetings_query = ""
+        self.pilot_rows: list[dict] = []
+        self.pilot_id = ""
+        self.pilot_detail: Optional[dict] = None
+        self.pilot_polling = False
+        self.design_rows: list[dict] = []
+        self.design_id = ""
+        self.design_detail: Optional[dict] = None
+        self.design_decision: Optional[dict] = None
+        self.fleet_rows: list[dict] = []
+        self.fleet_id = ""
+        self.fleet_detail: Optional[dict] = None
+        self.fleet_doctor: dict = {}
         # Do not shadow Textual's App.console property; that console renders
         # the app itself. Tool output goes through a separate Rich-compatible
         # shim that forwards into the activity pane.
@@ -1181,6 +1386,12 @@ class GridTuiApp(HostApiTuiMixin, LifeTuiMixin, DnaTuiMixin, ToolsTuiMixin, App)
                     yield DnaPane()
                 with TabPane("Tools", id="tab-tools"):
                     yield ToolsPane()
+                with TabPane("Meetings", id="tab-meetings"):
+                    yield MeetingsPane()
+                with TabPane("Pilot", id="tab-pilot"):
+                    yield PilotPane()
+                with TabPane("Reviews", id="tab-reviews"):
+                    yield ReviewsPane()
             yield RichLog(
                 id="activity", wrap=True, markup=True, highlight=True
             )
@@ -2052,6 +2263,19 @@ class GridTuiApp(HostApiTuiMixin, LifeTuiMixin, DnaTuiMixin, ToolsTuiMixin, App)
             self.refresh_dna_rooms()
         elif tab_id == "tools":
             self.query_one(ToolsPane).refresh_tools()
+        elif tab_id == "meetings":
+            self.refresh_meetings(self.meetings_query)
+        elif tab_id == "pilot":
+            self.refresh_pilot_sessions()
+        elif tab_id == "reviews":
+            try:
+                mode = self.query_one(ReviewsPane).active_mode()
+            except Exception:
+                mode = "design"
+            if mode == "fleet":
+                self.refresh_fleet_sessions()
+            else:
+                self.refresh_design_reviews()
         try:
             self.query_one("#composer", Input).focus()
         except Exception as exc:
@@ -2069,12 +2293,38 @@ class GridTuiApp(HostApiTuiMixin, LifeTuiMixin, DnaTuiMixin, ToolsTuiMixin, App)
     def action_tab_tools(self) -> None:
         self.switch_tab("tools")
 
+    def action_tab_meetings(self) -> None:
+        self.switch_tab("meetings")
+
+    def action_tab_pilot(self) -> None:
+        self.switch_tab("pilot")
+
+    def action_tab_reviews(self) -> None:
+        self.switch_tab("reviews")
+
     def palette_commands(self) -> list[tuple[str, str, str]]:
         return [
             ("tab-chat", "Go to Chat", "tab switch chat conversation"),
             ("tab-life", "Go to Life", "tab switch life autonomous"),
             ("tab-dna", "Go to DNA", "tab switch dna evolution rooms"),
             ("tab-tools", "Go to Tools", "tab switch tools registry"),
+            ("tab-meetings", "Go to Meetings", "tab switch meetings notes transcript"),
+            ("tab-pilot", "Go to Pilot", "tab switch pilot approvals stop"),
+            ("tab-reviews", "Go to Reviews", "tab switch reviews design fleet"),
+            ("meetings-new", "Meetings: new note", "meetings create transcript"),
+            ("meetings-refresh", "Meetings: refresh", "meetings reload search"),
+            ("meetings-life", "Meetings: apply to Life", "meetings action items commitments"),
+            ("meetings-ics", "Meetings: export .ics", "meetings calendar export"),
+            ("pilot-new", "Pilot: new plan", "pilot create dry-run actions"),
+            ("pilot-refresh", "Pilot: refresh", "pilot reload sessions"),
+            ("pilot-stop", "Pilot: emergency stop", "pilot stop halt"),
+            ("pilot-preview", "Pilot: preview", "pilot preview"),
+            ("pilot-run", "Pilot: run approved / simulate", "pilot run simulate"),
+            ("pilot-undo", "Pilot: undo last", "pilot undo"),
+            ("pilot-audit", "Pilot: audit log", "pilot audit history"),
+            ("reviews-refresh", "Reviews: refresh", "reviews design fleet reload"),
+            ("design-new", "Reviews: new design review", "reviews design create variants"),
+            ("fleet-new", "Reviews: new fleet session", "reviews fleet create worktree"),
             ("life-start", "Life: start", "life start autonomous awake"),
             ("life-pause", "Life: pause or resume", "life pause resume"),
             ("life-stop", "Life: stop", "life stop halt"),
@@ -2315,6 +2565,26 @@ class GridTuiApp(HostApiTuiMixin, LifeTuiMixin, DnaTuiMixin, ToolsTuiMixin, App)
             "tab-life": lambda: self.switch_tab("life"),
             "tab-dna": lambda: self.switch_tab("dna"),
             "tab-tools": lambda: self.switch_tab("tools"),
+            "tab-meetings": lambda: self.switch_tab("meetings"),
+            "tab-pilot": lambda: self.switch_tab("pilot"),
+            "tab-reviews": lambda: self.switch_tab("reviews"),
+            "meetings-new": self.prompt_new_meeting,
+            "meetings-refresh": lambda: self.refresh_meetings(self.meetings_query),
+            "meetings-life": lambda: self.prompt_apply_meeting_to_life(False),
+            "meetings-ics": self.export_selected_meeting_calendar,
+            "pilot-new": self.prompt_new_pilot_plan,
+            "pilot-refresh": self.refresh_pilot_sessions,
+            "pilot-stop": self.prompt_stop_pilot_session,
+            "pilot-preview": self.pilot_preview,
+            "pilot-run": self.prompt_pilot_run,
+            "pilot-undo": self.pilot_undo,
+            "pilot-audit": self.show_pilot_audit,
+            "reviews-refresh": lambda: (
+                self.refresh_design_reviews(),
+                self.refresh_fleet_sessions(),
+            ),
+            "design-new": self.prompt_new_design_review,
+            "fleet-new": self.prompt_new_fleet_session,
             "life-start": self.start_life,
             "life-pause": self.toggle_life_pause,
             "life-stop": self.stop_life,
@@ -2509,6 +2779,9 @@ class GridTuiApp(HostApiTuiMixin, LifeTuiMixin, DnaTuiMixin, ToolsTuiMixin, App)
                 self._poll_dna_room_list()
         if self.current_tab() == "life" or self._life_running():
             self.refresh_life_view()
+        elif self.current_tab() == "pilot":
+            self.poll_pilot_detail()
+            self.refresh_status()
         else:
             self.refresh_status()
 
@@ -2537,6 +2810,28 @@ class GridTuiApp(HostApiTuiMixin, LifeTuiMixin, DnaTuiMixin, ToolsTuiMixin, App)
         elif pane_id == "tools":
             placeholder.placeholder = "Tools: filter in the panel · Ctrl+P palette"
             self.query_one(ToolsPane).refresh_tools()
+        elif pane_id == "meetings":
+            placeholder.placeholder = (
+                "Meetings: /meetings new | search <q> | life | ics"
+            )
+            self.refresh_meetings(self.meetings_query)
+        elif pane_id == "pilot":
+            placeholder.placeholder = (
+                "Pilot: /pilot new | approve | deny | stop | run | audit"
+            )
+            self.refresh_pilot_sessions()
+        elif pane_id == "reviews":
+            placeholder.placeholder = (
+                "Reviews: /reviews design | fleet | approve | capture | apply"
+            )
+            try:
+                mode = self.query_one(ReviewsPane).active_mode()
+            except Exception:
+                mode = "design"
+            if mode == "fleet":
+                self.refresh_fleet_sessions()
+            else:
+                self.refresh_design_reviews()
         try:
             placeholder.focus()
         except Exception as exc:
@@ -2757,6 +3052,12 @@ class GridTuiApp(HostApiTuiMixin, LifeTuiMixin, DnaTuiMixin, ToolsTuiMixin, App)
                     self.switch_tab("dna")
             elif name == "/tools":
                 self.switch_tab("tools")
+        elif name == "/meetings":
+            self.handle_meetings_command(command)
+        elif name == "/pilot":
+            self.handle_pilot_command(command)
+        elif name == "/reviews":
+            self.handle_reviews_command(command)
         elif name in ("/palette", "/commands"):
             self.open_palette()
         elif name == "/threads":
@@ -3944,6 +4245,9 @@ class GridTuiApp(HostApiTuiMixin, LifeTuiMixin, DnaTuiMixin, ToolsTuiMixin, App)
             "  /life      Life tab; /life start|stop|pause|resume|tick\n"
             "  /dna       DNA tab; /dna new|refresh|propose|gap\n"
             "  /tools     Tools tab\n"
+            "  /meetings  Meetings tab; /meetings new|search <q>|life [goal]|ics\n"
+            "  /pilot     Pilot tab; /pilot new|approve|deny|cancel|request|stop|run|undo|audit\n"
+            "  /reviews   Reviews tab; /reviews design|fleet|approve|comment|capture|apply\n"
             "  /palette   command palette (Ctrl+P)\n"
             "  /new       start a new host thread (host mode)\n"
             "  /threads   list host threads (host mode)\n"
@@ -3967,7 +4271,7 @@ class GridTuiApp(HostApiTuiMixin, LifeTuiMixin, DnaTuiMixin, ToolsTuiMixin, App)
             f"[bold {M}]Keys[/]\n"
             "  Enter       send\n"
             "  Ctrl+P      command palette\n"
-            "  Ctrl+1..4   Chat / Life / DNA / Tools\n"
+            "  Ctrl+1..7   Chat / Life / DNA / Tools / Meetings / Pilot / Reviews\n"
             "  Ctrl+C      cancel a run, stop Life, or quit when idle\n"
             "  Ctrl+L      clear chat and activity\n"
             "  Ctrl+T      toggle light / dark theme\n"

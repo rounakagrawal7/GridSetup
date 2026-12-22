@@ -1,13 +1,14 @@
 # Client parity contract
 
-GRID has four first-class clients. They should not all become the same app.
+GRID has five user-facing surfaces: four first-class clients plus the lightweight Classic CLI host entry point. They should not all become the same app.
 
 | Client | Role | Target |
 |---|---|---|
 | Compose Desktop | Canonical desktop client | Full feature parity with the TUI |
 | Android | LAN companion | Chat, Life, DNA, Meeting Notes, Pilot approvals, Design/Fleet review cards, approvals and notifications |
-| TUI | Reference implementation and fast testbed | Feature-complete terminal client |
-| Web Command Deck | Local browser client served by `grid_api.py` | Chat, tools, approvals, voice/TTS + dictation/STT, Life, DNA, workspace canvas, Meeting Notes, Pilot approvals, Design/Fleet Reviews, attachments/media, memory browser and settings shipped |
+| TUI | Reference terminal client and fast testbed | Feature-complete terminal client: Chat, Life, DNA, Tools, Meetings, Pilot and Reviews |
+| Web Command Deck | Local browser client served by `grid_api.py` | Broadest visual surface: chat, tools, approvals, voice/TTS + dictation/STT, Life, DNA, workspace canvas, Meeting Notes, Pilot approvals, Design/Fleet Reviews, attachments/media, memory browser and settings |
+| Classic CLI | Lightweight host, scripting and fallback terminal | Prompt-first chat/tools/approvals, Life/memory/meeting commands and host flags (`--api`, `--resident`, `--autopilot`); no rich workspace tabs |
 
 ## Rules
 
@@ -19,39 +20,39 @@ GRID has four first-class clients. They should not all become the same app.
 
 ## Feature matrix
 
-| Capability | TUI | Desktop | Android |
-|---|---|---|---|
-| Streaming chat | Yes | Yes | Yes |
-| Durable runs / reconnect + steer | Yes | Yes | Yes |
-| Tool cards | Yes | Yes | Yes |
-| Sources / artifacts | Yes | Yes | Partial |
-| Approvals | Yes | Yes | Yes |
-| Threads / replay | Yes | Yes | Yes |
-| Model + provider switch | Yes | Yes | Yes |
-| Slash commands / subcommands | Yes | Yes | Yes |
-| Tables and key/value cards | Yes | Yes | Yes |
-| Life workspace | Yes | Yes | Yes |
-| DNA rooms and proposals | Yes | Yes | Yes |
-| Meeting Notes workspace | Slash `/meeting` | Yes | Yes |
-| Pilot approvals + stop cards | Tool/CLI/API | Yes | Yes |
-| Design Review cards | Loopback page/API | Yes | Yes (sandboxed WebView) |
-| Coding Fleet review cards | CLI/API | Yes | Yes |
-| DNA `@grid` / `@opencode` routing | Yes | Yes | Partial |
-| Tools tab | Yes | Yes | Out of scope |
-| Themes | Yes | Yes | Follow system |
-| Host start/stop | Yes | Yes | Out of scope |
-| Pairing | Yes | Yes | Yes |
-| Security / channel settings | Safe default + API | Tools preset | Security dialog |
-| Memory provenance / tombstones | Yes (API/TUI) | Planned | Planned |
-| Semantic memory recall | Yes (hybrid) | Planned | Planned |
-| Subagents | Tool + `/subagents` | Tool card + `/subagents` | Tool card + `/subagents` (no dedicated panel) |
-| Browser automation | Tool + `/browser` | Tool/artifact cards + `/browser` | Tool/artifact cards + `/browser` |
-| Voice / TTS | Tool + `/voice` + auto-speak + gender | Tool/artifact cards + `/voice` (host playback) | Tool/artifact cards + `/voice` (host playback) |
-| Voice mode + wake word | Out of scope | Embedded Web Command Deck (`Voice mode`, `Hey GRID` wake toggle, waveform) | Out of scope |
-| Host updates | CLI `--check-update`/`--update` | Embedded deck Settings ? GRID updates | Out of scope |
-| Gateway + scheduled delivery | Slash `/schedule`, `/gateway` | Embedded deck Settings (channels, test send, schedules) + slash commands | Out of scope |
-| Attachments | Partial | Yes | Yes |
-| Notifications | No | Native OS | WorkManager + foreground |
+| Capability | TUI | Desktop | Web | Android | Classic CLI |
+|---|---|---|---|---|---|
+| Streaming chat | Yes | Yes | Yes | Yes | Yes |
+| Durable runs / reconnect + steer | Yes | Yes | Yes | Yes | No |
+| Tool cards | Yes | Yes | Yes | Yes | Compact tool lines |
+| Sources / artifacts | Yes | Yes | Yes | Partial | Partial |
+| Approvals | Yes | Yes | Yes | Yes | Yes |
+| Threads / replay | Yes | Yes | Yes | Yes | Partial (`/history`, `/export`) |
+| Model + provider switch | Yes | Yes | Yes | Yes | Yes |
+| Slash commands / subcommands | Yes | Yes | Yes | Yes | Yes |
+| Tables and key/value cards | Yes | Yes | Yes | Yes | Plain tables |
+| Life workspace | Yes | Yes | Yes | Yes | Slash commands |
+| DNA rooms and proposals | Yes | Yes | Yes | Yes | No (tool/API only) |
+| Meeting Notes workspace | Yes | Yes | Yes | Yes | Slash `/meeting` |
+| Pilot approvals + stop cards | Yes | Yes | Yes | Yes | Tool/CLI |
+| Design Review cards | Compact text cards + HTML source | Yes | Yes | Yes (sandboxed WebView) | Loopback page/API |
+| Coding Fleet review cards | Yes | Yes | Yes | Yes | CLI/API |
+| DNA `@grid` / `@opencode` routing | Yes | Yes | Yes | Partial | No |
+| Tools tab | Yes | Yes | Tool dock + palette | Out of scope | Slash `/tools` |
+| Themes | Yes | Yes | Yes | Follow system | Fixed graphite / `NO_COLOR` |
+| Host start/stop | Yes | Yes | No (connects to host) | Out of scope | Yes (host itself) |
+| Pairing | Yes | Yes | Yes (login) | Yes | `/pair` |
+| Security / channel settings | Safe default + API | Tools preset | Full Settings | Security dialog | Slash/config |
+| Memory provenance / tombstones | Yes (API/TUI) | Embedded deck | Yes | Planned | `/memory` commands |
+| Semantic memory recall | Yes (hybrid) | Embedded deck | Yes | Planned | `/memory search` |
+| Subagents | Tool + `/subagents` | Tool card + `/subagents` | Tool + `/subagents` | Tool card + `/subagents` (no dedicated panel) | Tool/slash |
+| Browser automation | Tool + `/browser` | Tool/artifact cards + `/browser` | Tool/artifacts + `/browser` | Tool/artifacts + `/browser` | Tool/slash |
+| Voice / TTS | Tool + `/voice` + auto-speak + gender | Tool/artifact cards + `/voice` (host playback) | TTS + dictation/STT + host voice mode | Tool/artifact cards + `/voice` (host playback) | Tool/slash |
+| Voice mode + wake word | Out of scope | Embedded Web Command Deck (`Voice mode`, `Hey GRID` wake toggle, waveform) | Yes | Out of scope | Out of scope |
+| Host updates | Host CLI/API | Embedded deck Settings → GRID updates | Settings | Out of scope | `--check-update`/`--update` |
+| Gateway + scheduled delivery | Slash `/schedule`, `/gateway` | Embedded deck Settings (channels, test send, schedules) + slash commands | Settings | Out of scope | Slash/config |
+| Attachments | Partial | Yes | Yes | Yes | No |
+| Notifications | No | Native OS | Browser notifications (tab hidden) | WorkManager + foreground | No |
 
 ## Client contracts
 
@@ -153,7 +154,8 @@ Android explicitly does **not** get:
 18. Done: Prompt Phase 3 (cache hints, structured/LLM checkpoints, tokenizer calibration, committed snapshots, native arg coercion, parallel safe reads) + MCP deferred-catalog unification
 19. Done: client polish — installable PWA/offline shell + browser notifications, Side chat, inline diffs and next-prompt ghost suggestions on Web, with Desktop and Android parity (native side chat, diffs, ghost suggestions, tray/WorkManager notifications)
 20. Done: dedicated Meeting Notes, Pilot approvals/stop cards and Reviews (Design + Coding Fleet) workspaces on Web, Desktop and Android backed by authenticated host endpoints; TUI mixins, swallowed-error audit/logging, original `context-diet` skill and refreshed bundled upstream pins
-21. Next: final installer/packages publication (tag release, verify EXE/SHA-256, PyPI/uv/Docker, code signing) — parked last and needs explicit go-ahead
+21. Done: TUI terminal-complete workflow surfaces — compact Meetings, Pilot and Reviews tabs backed by the same host endpoints (HostClient over HTTP or in-process `GridAPIServer`), with create forms, search, Life/`.ics` actions, Pilot approve/deny/cancel/request/stop/run/undo/audit and Design/Fleet review actions, slash commands and palette entries
+22. Next: final installer/packages publication (tag release, verify EXE/SHA-256, PyPI/uv/Docker, code signing) — parked last and needs explicit go-ahead
 
 ## Definition of done
 

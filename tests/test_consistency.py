@@ -123,6 +123,7 @@ class ConsistencyTests(unittest.TestCase):
             "LifeTuiMixin",
             "DnaTuiMixin",
             "ToolsTuiMixin",
+            "WorkflowTuiMixin",
             "App",
         ):
             self.assertIn(base, bases)
@@ -137,6 +138,9 @@ class ConsistencyTests(unittest.TestCase):
             "start_life",
             "refresh_dna_rooms",
             "prompt_tool_run",
+            "refresh_meetings",
+            "refresh_pilot_sessions",
+            "refresh_design_reviews",
         ):
             self.assertNotIn(extracted, direct)
         mixins = {
@@ -144,6 +148,7 @@ class ConsistencyTests(unittest.TestCase):
             "grid_core/tui_life.py": ("LifeTuiMixin", "start_life"),
             "grid_core/tui_dna.py": ("DnaTuiMixin", "refresh_dna_rooms"),
             "grid_core/tui_tools.py": ("ToolsTuiMixin", "prompt_tool_run"),
+            "grid_core/tui_workflows.py": ("WorkflowTuiMixin", "refresh_meetings"),
         }
         for rel, (class_name, method_name) in mixins.items():
             path = ROOT / rel
