@@ -11,8 +11,8 @@
    ```
 3. Commit and push `master`, then create and push the version tag:
    ```powershell
-   git tag v3.2.0
-   git push origin master v3.2.0
+   git tag v3.2.1
+   git push origin master v3.2.1
    ```
 4. `.github/workflows/release.yml` runs on the `v*` tag. It builds the web Command Deck, builds the Compose Desktop distributable, builds `GRID-Setup-<version>.exe`, smoke-tests payload extraction and runtime imports, writes `checksums.txt`, uploads the workflow artifact, and publishes the GitHub Release with the installer and checksum.
 5. Manual `workflow_dispatch` runs build and upload the installer artifact without publishing a release.
@@ -24,7 +24,7 @@ Public releases are unsigned unless the optional signing secret is configured. W
 > Verify the installer's SHA-256 against `checksums.txt`, then choose **More info → Run anyway**.
 
 ```powershell
-Get-FileHash .\GRID-Setup-3.2.0.exe -Algorithm SHA256
+Get-FileHash .\GRID-Setup-3.2.1.exe -Algorithm SHA256
 Get-Content .\checksums.txt
 ```
 
