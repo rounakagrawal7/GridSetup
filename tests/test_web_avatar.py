@@ -187,6 +187,36 @@ class AvatarPreviewBrowserTests(unittest.TestCase):
                         or "",
                     )
 
+                    # Hiding the sidebar must keep the compact avatar strip
+                    # intact and fully inside the orb deck.
+                    page.locator("button[title='Hide sidebars']").click()
+                    page.wait_for_timeout(250)
+                    self.assertIn(
+                        "chrome-hidden",
+                        page.locator(".app-shell").get_attribute("class") or "",
+                    )
+                    deck_box = page.locator(".orb-deck").bounding_box()
+                    orb_box = page.locator(".orb-wrap").bounding_box()
+                    self.assertIsNotNone(deck_box)
+                    self.assertIsNotNone(orb_box)
+                    self.assertLess(deck_box["height"], 160)
+                    self.assertLess(orb_box["width"], 100)
+                    self.assertLess(orb_box["height"], 100)
+                    self.assertGreaterEqual(orb_box["x"], deck_box["x"] - 1)
+                    self.assertGreaterEqual(orb_box["y"], deck_box["y"] - 1)
+                    self.assertLessEqual(
+                        orb_box["x"] + orb_box["width"], deck_box["x"] + deck_box["width"] + 1
+                    )
+                    self.assertLessEqual(
+                        orb_box["y"] + orb_box["height"], deck_box["y"] + deck_box["height"] + 1
+                    )
+                    page.locator("button[title='Show sidebars']").click()
+                    page.wait_for_timeout(200)
+                    self.assertNotIn(
+                        "chrome-hidden",
+                        page.locator(".app-shell").get_attribute("class") or "",
+                    )
+
                     # Fullscreen preview control advances independently.
                     page.locator(".core-launch-btn").click()
                     page.wait_for_selector(".core-focus", timeout=5000)

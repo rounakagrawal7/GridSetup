@@ -47,50 +47,8 @@
   grid-column: 1 / -1;
 }
 
-.app-shell.chrome-hidden .orb-deck {
-  grid-template-columns: 286px minmax(0, 1fr) 222px;
-  min-height: 306px;
-  padding: 18px 22px 18px 12px;
-  gap: 20px;
-}
-
-.app-shell.chrome-hidden .orb-wrap {
-  width: 270px;
-  height: 270px;
-}
-
-.app-shell.chrome-hidden .orb-hud-tag.tag-a {
-  top: 4px;
-  left: 2px;
-}
-
-.app-shell.chrome-hidden .orb-hud-tag.tag-b {
-  top: 62px;
-  right: -8px;
-}
-
-.app-shell.chrome-hidden .orb-hud-tag.tag-c {
-  bottom: 44px;
-  left: -6px;
-}
-
-.app-shell.chrome-hidden .orb-readout {
-  bottom: -6px;
-}
-
-.app-shell.chrome-hidden .orb-expand-chip {
-  right: -2px;
-  bottom: 24px;
-}
-
-.app-shell.chrome-hidden .orb-copy h1 {
-  font-size: clamp(30px, 3.1vw, 46px);
-}
-
-.app-shell.chrome-hidden .orb-copy p {
-  font-size: 13.5px;
-  max-width: 520px;
-}
+/* Compact orb-deck styling lives in design.css; hiding sidebars only
+   reclaims shell space and never resizes or clips the avatar. */
 
 /* ── Orb wrapper as fullscreen launcher ──────────────────────────── */
 
@@ -1408,62 +1366,7 @@
   }
 }
 
-@media (max-width: 980px) {
-  .app-shell.chrome-hidden .orb-deck {
-    grid-template-columns: 230px minmax(0, 1fr);
-    min-height: 248px;
-  }
-  .app-shell.chrome-hidden .orb-wrap {
-    width: 214px;
-    height: 214px;
-  }
-  .app-shell.chrome-hidden .orb-side {
-    grid-column: 1 / -1;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-  }
-  .app-shell.chrome-hidden .orb-voice-line,
-  .app-shell.chrome-hidden .orb-side-stats {
-    grid-column: 1 / -1;
-  }
-}
-
 @media (max-width: 860px) {
-  .app-shell.chrome-hidden .orb-deck {
-    grid-template-columns: 116px minmax(0, 1fr);
-    min-height: 142px;
-    padding: 10px 10px 10px 6px;
-    gap: 10px;
-  }
-  .app-shell.chrome-hidden .orb-wrap {
-    width: 108px;
-    height: 108px;
-  }
-  .app-shell.chrome-hidden .orb-copy h1 {
-    font-size: 19px;
-  }
-  .app-shell.chrome-hidden .orb-copy p,
-  .app-shell.chrome-hidden .orb-hud-tag,
-  .app-shell.chrome-hidden .orb-expand-chip {
-    display: none;
-  }
-  .app-shell.chrome-hidden .orb-side {
-    grid-column: 1 / -1;
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    padding: 7px 8px;
-  }
-  .app-shell.chrome-hidden .orb-voice-line {
-    display: none;
-  }
-  .app-shell.chrome-hidden .orb-side-stats {
-    display: none;
-  }
-  .app-shell.chrome-hidden .orb-side-row {
-    flex: 1 1 auto;
-  }
   .app-shell.chrome-hidden .menu-trigger {
     display: none;
   }

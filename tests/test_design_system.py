@@ -13,6 +13,13 @@ class DesignSystemTests(unittest.TestCase):
         self.assertIn("display: none !important", design)
         self.assertIn("prefers-reduced-motion: reduce", design)
 
+        # Hiding the sidebars must not reactivate legacy oversized orb-deck
+        # geometry; the compact avatar strip should simply reclaim space.
+        focus = (ROOT / "web" / "src" / "focus.css").read_text(encoding="utf-8")
+        self.assertNotIn(".app-shell.chrome-hidden .orb-deck", focus)
+        self.assertNotIn(".app-shell.chrome-hidden .orb-wrap", focus)
+        self.assertNotIn(".app-shell.chrome-hidden .orb-copy", focus)
+
         main = (ROOT / "web" / "src" / "main.tsx").read_text(encoding="utf-8")
         self.assertIn('./design.css', main)
         orb = (ROOT / "web" / "src" / "orbCopy.ts").read_text(encoding="utf-8")
