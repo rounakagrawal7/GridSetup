@@ -10,6 +10,10 @@ The installer is a self-extracting WinForms bootstrapper compiled with the
 
 Both optional background autostart options are OFF by default in the installer
 UI. Use ``--skip-runtime`` / ``--skip-desktop`` for a fast smoke build in CI.
+
+An optional code-signing hook (``--sign-command`` or ``GRID_SIGN_COMMAND``)
+runs for the staged Desktop executables and the final installer. The command
+template must contain ``{file}``; builds without it remain unsigned.
 """
 
 from __future__ import annotations
@@ -366,6 +370,42 @@ def resolve_desktop_dir(
     return _find_desktop_exe_dir(base)
 
 
+def sign_executable(path: Path, sign_command: str) -> None:
+    """Run an optional code-signing command template for one executable.
+
+    The template must contain ``{file}``; the path is substituted before the
+    command runs. Any non-zero exit fails the build so a partially signed
+    installer/release is never published.
+    """
+    template = str(sign_command or "").strip()
+    if not template:
+        return
+    if "{file}" not in template:
+        raise RuntimeError(
+            "GRID_SIGN_COMMAND/--sign-command must contain the {file} placeholder"
+        )
+    if not path.is_file():
+        raise RuntimeError(f"cannot sign missing file: {path}")
+    command = template.replace("{file}", str(path))
+    log(f"Signing {path.name}")
+    result = subprocess.run(
+        command,
+        shell=True,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
+    )
+    output = (result.stdout + "\n" + result.stderr).strip()
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"signing failed for {path.name} (exit {result.returncode}):\n"
+            f"{output[-2500:]}"
+        )
+    if output:
+        log(output[-1500:])
+
+
 def stage_desktop(desktop_source: Path | None, stage: Path) -> bool:
     if desktop_source is None:
         return False
@@ -483,7 +523,11 @@ def build_installer(
     embed_url: str = "",
     verify: bool = True,
     keep_stage: bool = False,
+    sign_command: str = "",
 ) -> Path:
+    sign_command = str(
+        sign_command or os.environ.get("GRID_SIGN_COMMAND", "")
+    ).strip()
     stage_parent = Path(tempfile.mkdtemp(prefix="grid-installer-"))
     stage = stage_parent / "stage"
     zip_path = stage_parent / "payload.zip"
@@ -497,6 +541,18 @@ def build_installer(
                 log("No desktop distributable found; building host-only installer")
             else:
                 stage_desktop(desktop_source, stage)
+                if sign_command:
+                    desktop_exes = sorted(
+                        path
+                        for path in (stage / "desktop").rglob("*.exe")
+                        if path.is_file()
+                    )
+                    if not desktop_exes:
+                        raise RuntimeError(
+                            "signing hook configured but no Desktop .exe was staged"
+                        )
+                    for executable in desktop_exes:
+                        sign_executable(executable, sign_command)
         else:
             log("Skipping desktop distributable (--skip-desktop)")
         if skip_runtime:
@@ -515,6 +571,10 @@ def build_installer(
         create_payload_zip(stage, zip_path)
         log(f"Payload size: {zip_path.stat().st_size / (1024 * 1024):.1f} MB")
         result = compile_installer(zip_path, output)
+        if sign_command:
+            sign_executable(result, sign_command)
+        else:
+            log("Code signing hook not configured; building unsigned installer")
         log(f"Built installer: {result} ({result.stat().st_size / (1024 * 1024):.1f} MB)")
         return result
     finally:
@@ -538,6 +598,14 @@ def main(argv=None) -> int:
     parser.add_argument("--python-url", default="", help="override embeddable Python zip URL")
     parser.add_argument("--no-verify", action="store_true", help="skip bundled runtime import check")
     parser.add_argument("--keep-stage", action="store_true", help="keep temporary staging directory")
+    parser.add_argument(
+        "--sign-command",
+        default="",
+        help=(
+            "optional code-signing command template containing {file}; "
+            "defaults to GRID_SIGN_COMMAND environment variable"
+        ),
+    )
     args = parser.parse_args(argv)
     version = resolve_version(args.version)
     output = (
@@ -565,6 +633,7 @@ def main(argv=None) -> int:
             embed_url=args.python_url,
             verify=not args.no_verify,
             keep_stage=args.keep_stage,
+            sign_command=args.sign_command,
         )
     except Exception as exc:
         print(f"[grid-installer] ERROR: {exc}", file=sys.stderr)

@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -9,6 +10,16 @@ from pathlib import Path
 import tools.build_installer as builder
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def _write_sign_script(path: Path, marker: Path, exit_code: int = 0) -> None:
+    path.write_text(
+        "import sys\n"
+        f"with open({str(marker)!r}, 'a', encoding='utf-8') as handle:\n"
+        "    handle.write(sys.argv[1] + '\\n')\n"
+        f"raise SystemExit({exit_code})\n",
+        encoding="utf-8",
+    )
 
 
 class InstallerBuilderTests(unittest.TestCase):
@@ -127,6 +138,72 @@ class InstallerBuilderTests(unittest.TestCase):
             self.assertFalse((stage / "config.json").exists())
             self.assertFalse((stage / "run").exists())
             self.assertFalse((stage / "skills" / "goal-acceptance-check").exists())
+
+    def test_sign_executable_validates_placeholder_and_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "GRID-Setup-test.exe"
+            target.write_bytes(b"MZ")
+            with self.assertRaisesRegex(RuntimeError, r"\{file\}"):
+                builder.sign_executable(target, "echo no-placeholder")
+            with self.assertRaisesRegex(RuntimeError, "missing file"):
+                builder.sign_executable(root / "missing.exe", 'echo "{file}"')
+
+    def test_sign_executable_runs_template_and_fails_on_nonzero_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "GRID-Setup-test.exe"
+            target.write_bytes(b"MZ")
+            marker = root / "signed.txt"
+            script = root / "sign.py"
+            _write_sign_script(script, marker)
+            template = f'"{sys.executable}" "{script}" "{{file}}"'
+            builder.sign_executable(target, template)
+            self.assertEqual(
+                marker.read_text(encoding="utf-8").splitlines(),
+                [str(target)],
+            )
+
+            marker.write_text("", encoding="utf-8")
+            _write_sign_script(script, marker, exit_code=7)
+            with self.assertRaisesRegex(RuntimeError, "exit 7"):
+                builder.sign_executable(target, template)
+
+    @unittest.skipUnless(
+        os.name == "nt" and builder.find_csc() is not None,
+        "Windows + .NET Framework csc.exe required for installer bootstrapper",
+    )
+    def test_signing_hook_runs_for_desktop_and_final_installer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_desktop = root / "desktop"
+            fake_desktop.mkdir()
+            (fake_desktop / "GRID.exe").write_bytes(b"MZ")
+            marker = root / "signed.txt"
+            script = root / "sign.py"
+            _write_sign_script(script, marker)
+            exe = root / "GRID-Setup-signed.exe"
+            template = f'"{sys.executable}" "{script}" "{{file}}"'
+            previous = os.environ.get("GRID_SIGN_COMMAND")
+            os.environ["GRID_SIGN_COMMAND"] = template
+            try:
+                builder.build_installer(
+                    output=exe,
+                    version="3.0.0-test",
+                    skip_runtime=True,
+                    skip_desktop=False,
+                    desktop_dir=str(fake_desktop),
+                    verify=False,
+                )
+            finally:
+                if previous is None:
+                    os.environ.pop("GRID_SIGN_COMMAND", None)
+                else:
+                    os.environ["GRID_SIGN_COMMAND"] = previous
+            signed_paths = marker.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(signed_paths), 2)
+            self.assertEqual(Path(signed_paths[0]).name, "GRID.exe")
+            self.assertEqual(Path(signed_paths[1]), exe)
 
     @unittest.skipUnless(
         os.name == "nt" and builder.find_csc() is not None,

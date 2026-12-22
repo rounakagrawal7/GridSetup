@@ -51,6 +51,8 @@ jobs:
 
       - name: Build standalone installer
         shell: pwsh
+        env:
+          GRID_SIGN_COMMAND: ${{ secrets.GRID_SIGN_COMMAND }}
         run: |
           $version = "${{ github.event.inputs.version }}"
           if (-not $version -and "${{ github.ref_name }}" -match "^v(.+)$") {
@@ -61,9 +63,30 @@ jobs:
           }
           Write-Host "Building GRID installer $version"
           python tools/build_installer.py --version $version --build-desktop
+          if ($LASTEXITCODE -ne 0) {
+            throw "GRID installer build failed with exit code $LASTEXITCODE"
+          }
+
+      - name: Verify code signature
+        shell: pwsh
+        env:
+          GRID_SIGN_COMMAND: ${{ secrets.GRID_SIGN_COMMAND }}
+        run: |
+          if (-not $env:GRID_SIGN_COMMAND) {
+            Write-Host "Code signing secret not configured; producing unsigned installer."
+            exit 0
+          }
+          $exe = Get-ChildItem dist/GRID-Setup-*.exe | Select-Object -First 1
+          $sig = Get-AuthenticodeSignature $exe.FullName
+          if ($sig.Status -ne "Valid") {
+            throw "Installer signature is not valid: $($sig.Status)"
+          }
+          Write-Host "Installer signed by $($sig.SignerCertificate.Subject)"
 
       - name: Smoke-test installer extraction
         shell: pwsh
+        env:
+          GRID_SIGN_COMMAND: ${{ secrets.GRID_SIGN_COMMAND }}
         run: |
           $exe = Get-ChildItem dist/GRID-Setup-*.exe | Select-Object -First 1
           $extract = Join-Path $env:RUNNER_TEMP "grid-installer-smoke"
@@ -76,6 +99,13 @@ jobs:
           }
           $desktopExe = Get-ChildItem (Join-Path $extract "desktop") -Filter "*.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $desktopExe) { throw "Desktop distributable missing from payload" }
+          if ($env:GRID_SIGN_COMMAND) {
+            $desktopSig = Get-AuthenticodeSignature $desktopExe.FullName
+            if ($desktopSig.Status -ne "Valid") {
+              throw "Desktop executable signature is not valid: $($desktopSig.Status)"
+            }
+            Write-Host "Desktop executable signed by $($desktopSig.SignerCertificate.Subject)"
+          }
           & (Join-Path $extract "runtime/python/python.exe") -c "import grid_agent, rich, duckdb; print('standalone runtime import OK')"
 
       - name: Compute checksum
@@ -98,12 +128,42 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          GRID_SIGN_COMMAND: ${{ secrets.GRID_SIGN_COMMAND }}
         run: |
           $tag = "${{ github.ref_name }}"
           $exe = Get-ChildItem dist/GRID-Setup-*.exe | Select-Object -First 1
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
             gh release create $tag $exe.FullName dist/checksums.txt --title "GRID $tag" --generate-notes
+            if ($LASTEXITCODE -ne 0) { throw "Failed to create release $tag" }
           } else {
             gh release upload $tag $exe.FullName dist/checksums.txt --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Failed to upload release assets to $tag" }
           }
+          if ($env:GRID_SIGN_COMMAND) {
+            $note = @'
+          > **Windows install note:** This release is code-signed; `checksums.txt` contains the SHA-256 of the installer for independent verification.
+
+          ```powershell
+          Get-FileHash .\GRID-Setup-<version>.exe -Algorithm SHA256
+          Get-Content .\checksums.txt
+          ```
+          '@
+          } else {
+            $note = @'
+          > **Windows install note — unsigned open-source build:** Windows SmartScreen may show "Windows protected your PC" because this release is not code-signed. Verify the installer's SHA-256 against `checksums.txt`, then choose **More info → Run anyway**.
+
+          ```powershell
+          Get-FileHash .\GRID-Setup-<version>.exe -Algorithm SHA256
+          Get-Content .\checksums.txt
+          ```
+          '@
+          }
+          $body = gh release view $tag --json body --jq .body
+          if ($body -notmatch "Windows install note") {
+            $notesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
+            ("{0}`n`n{1}" -f $note.Trim(), $body) | Set-Content -Path $notesFile -Encoding utf8
+            gh release edit $tag --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw "Failed to add release install note to $tag" }
+          }
+          gh release view $tag --json url --jq .url | ForEach-Object { Write-Host "Release: $_" }
