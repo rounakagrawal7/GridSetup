@@ -26,6 +26,8 @@ class CliPresentationTests(unittest.TestCase):
         self.assertNotIn("Returning to menu", source)
         self.assertIn('help="skip the startup header"', source)
         self.assertIn("def _print_turn(", source)
+        self.assertIn("_PROMPT_SESSION = None", source)
+        self.assertIn('style_rules = {} if _no_color() else {"prompt": f"fg:{M} bold"}', source)
         self.assertIn('if cmd == "/history":', source)
         self.assertIn("groups are available with /tools", source)
         self.assertIn('group_line = " | ".join', source)
@@ -78,6 +80,10 @@ class CliPresentationTests(unittest.TestCase):
         self.assertIn("\x1b[", raw_output)
 
     def test_prompt_session_keeps_slash_autocomplete_with_no_color(self):
+        try:
+            import prompt_toolkit  # noqa: F401
+        except ImportError:
+            self.skipTest("prompt_toolkit is not installed")
         captured = {}
 
         class FakePromptSession:
