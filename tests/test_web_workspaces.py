@@ -100,6 +100,35 @@ class WebWorkspaceBrowserTests(unittest.TestCase):
         page.click("button[type=submit]")
         page.wait_for_selector(".app-shell", timeout=15000)
 
+    def test_pair_query_auto_login(self):
+        sync_playwright, executable = self._require_browser()
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        server = start_server(root, DnaStore(root / "dna"))
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(
+                    executable_path=executable,
+                    headless=True,
+                    args=["--use-gl=angle", "--enable-webgl", "--ignore-gpu-blocklist"],
+                )
+                try:
+                    page = browser.new_context(
+                        viewport={"width": 1440, "height": 920}
+                    ).new_page()
+                    code = server.pairing.status()["code"]
+                    page.goto(
+                        f"http://127.0.0.1:{server.port}/?pair={code}",
+                        wait_until="domcontentloaded",
+                    )
+                    page.wait_for_selector(".app-shell", timeout=15000)
+                    self.assertNotIn("pair=", page.url)
+                finally:
+                    browser.close()
+        finally:
+            server.stop()
+            tmp.cleanup()
+
     def test_life_workspace_controls_with_mocked_host(self):
         sync_playwright, executable = self._require_browser()
         tmp = tempfile.TemporaryDirectory()

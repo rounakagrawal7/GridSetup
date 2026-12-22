@@ -774,6 +774,8 @@ private fun App(
     var providerInfo by remember { mutableStateOf<ProviderInfo?>(null) }
     var showProviderDialog by remember { mutableStateOf(false) }
     var showPairDialog by remember { mutableStateOf(false) }
+    var showAndroidDialog by remember { mutableStateOf(false) }
+    var launcherError by remember { mutableStateOf("") }
     var showDna by remember { mutableStateOf(false) }
     var showLife by remember { mutableStateOf(false) }
     var showTools by remember { mutableStateOf(false) }
@@ -1759,6 +1761,39 @@ private fun App(
             onModelChange = { changeModel(it) },
             onProviderChange = { openProviderDialog() },
             onPairPhone = { showPairDialog = true },
+            onAndroidApp = { showAndroidDialog = true },
+            onLaunchTui = {
+                val root = projectRoot
+                if (root == null) {
+                    launcherError = "GRID folder not found."
+                } else {
+                    launchTuiWindow(root, baseUrl)?.let { launcherError = it }
+                }
+            },
+            onLaunchCli = {
+                val root = projectRoot
+                if (root == null) {
+                    launcherError = "GRID folder not found."
+                } else {
+                    launchCliWindow(root, baseUrl)?.let { launcherError = it }
+                }
+            },
+            onOpenWeb = {
+                scope.launch {
+                    try {
+                        val info = withContext(Dispatchers.IO) {
+                            fetchPairingInfo(baseUrl, token, false)
+                        }
+                        withContext(Dispatchers.IO) {
+                            openExternalUrl("${baseUrl.trimEnd('/')}/?pair=${info.code}")
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        launcherError = error.message ?: "Could not open the web app."
+                    }
+                }
+            },
             onCommandDeck = {
                 showDeck = true
                 showLife = false
@@ -2133,6 +2168,29 @@ private fun App(
             baseUrl = baseUrl,
             token = token,
             onDismiss = { showPairDialog = false },
+        )
+    }
+    if (showAndroidDialog) {
+        AndroidAppDialog(
+            projectRoot = projectRoot,
+            onPairPhone = {
+                showAndroidDialog = false
+                showPairDialog = true
+            },
+            onDismiss = { showAndroidDialog = false },
+        )
+    }
+    if (launcherError.isNotBlank()) {
+        AlertDialog(
+            onDismissRequest = { launcherError = "" },
+            title = { Text("Could not open client") },
+            text = { Text(launcherError, color = Muted, fontSize = 12.sp) },
+            confirmButton = {
+                TextButton(onClick = { launcherError = "" }) { Text("Close") }
+            },
+            containerColor = PanelRaised,
+            titleContentColor = OnSurface,
+            textContentColor = Muted,
         )
     }
     if (confirmClearHistory) {
@@ -2714,6 +2772,152 @@ private fun PairPhoneDialog(
         dismissButton = {
             TextButton(onClick = { load(true) }, enabled = !busy) {
                 Text("New code", color = GridGreen)
+            }
+        },
+        containerColor = PanelRaised,
+        titleContentColor = OnSurface,
+        textContentColor = Muted,
+    )
+}
+
+@Composable
+private fun AndroidAppDialog(
+    projectRoot: File?,
+    onPairPhone: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val apk = remember(projectRoot) { findBundledAndroidApk(projectRoot) }
+    var savedPath by remember { mutableStateOf("") }
+    var savedFolder by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+
+    fun saveApk() {
+        val source = apk ?: return
+        if (busy) return
+        busy = true
+        message = ""
+        scope.launch {
+            try {
+                val saved = withContext(Dispatchers.IO) {
+                    saveAndroidApkToDownloads(source)
+                }
+                savedPath = saved.absolutePath
+                savedFolder = saved.parentFile?.absolutePath ?: ""
+                message = "APK saved."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message = error.message ?: "Could not save the APK."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("GRID for Android") },
+        text = {
+            Column {
+                Text(
+                    "The Android companion app is bundled with this GRID installer. " +
+                        "Save the APK, install it on the phone, then pair it with GRID.",
+                    color = Muted,
+                    fontSize = 11.sp,
+                )
+                Spacer(Modifier.height(10.dp))
+                if (apk == null) {
+                    Text(
+                        "Android APK is not bundled in this build. Reinstall the latest " +
+                            "GRID installer to get the Android app.",
+                        color = Warning,
+                        fontSize = 11.sp,
+                    )
+                } else {
+                    Text(
+                        "Bundled APK: ${apk.name} (${apk.length() / (1024 * 1024)} MB)",
+                        color = GridGreenDim,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { saveApk() },
+                        enabled = !busy,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = GridGreen,
+                            contentColor = OnAccent,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            if (busy) "Saving..." else "Save APK to Downloads",
+                            fontSize = 12.sp,
+                        )
+                    }
+                    if (savedPath.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Saved: $savedPath",
+                            color = GridGreenDim,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                        TextButton(onClick = { openFolder(savedFolder) }) {
+                            Text(
+                                "Open Downloads folder",
+                                color = GridGreen,
+                                fontSize = 10.sp,
+                            )
+                        }
+                    }
+                    if (message.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(message, color = Muted, fontSize = 10.sp)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "1. Save the APK and send it to your Android phone.",
+                        color = Muted,
+                        fontSize = 10.sp,
+                    )
+                    Text(
+                        "2. Open it on the phone and allow Install unknown apps.",
+                        color = Muted,
+                        fontSize = 10.sp,
+                    )
+                    Text(
+                        "3. Tap Pair phone here to show the URL and 6-digit code.",
+                        color = Muted,
+                        fontSize = 10.sp,
+                    )
+                    Text(
+                        "4. Open GRID on the phone, enter the URL and code.",
+                        color = Muted,
+                        fontSize = 10.sp,
+                    )
+                    Text(
+                        "Wi-Fi pairing needs api.host set to 0.0.0.0 in config.json.",
+                        color = Muted,
+                        fontSize = 10.sp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Android 8.0+ required. The bundled APK is the local sideload build.",
+                        color = Muted,
+                        fontSize = 9.sp,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+        dismissButton = {
+            TextButton(onClick = onPairPhone) {
+                Text("Pair phone", color = GridGreen)
             }
         },
         containerColor = PanelRaised,
@@ -4332,6 +4536,10 @@ private fun Sidebar(
     onModelChange: (String) -> Unit,
     onProviderChange: () -> Unit,
     onPairPhone: () -> Unit,
+    onAndroidApp: () -> Unit,
+    onLaunchTui: () -> Unit,
+    onOpenWeb: () -> Unit,
+    onLaunchCli: () -> Unit,
     onCommandDeck: () -> Unit,
     onDnaRoom: () -> Unit,
     onLifeRoom: () -> Unit,
@@ -4567,6 +4775,36 @@ private fun Sidebar(
                     )
                 }
             }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            GridPillButton(
+                label = "GRID TUI",
+                onClick = onLaunchTui,
+                modifier = Modifier.weight(1f),
+                fillWidth = true,
+            )
+            GridPillButton(
+                label = "GRID Web",
+                onClick = onOpenWeb,
+                modifier = Modifier.weight(1f),
+                fillWidth = true,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            GridPillButton(
+                label = "GRID CLI",
+                onClick = onLaunchCli,
+                modifier = Modifier.weight(1f),
+                fillWidth = true,
+            )
+            GridPillButton(
+                label = "Android app",
+                onClick = onAndroidApp,
+                modifier = Modifier.weight(1f),
+                fillWidth = true,
+            )
         }
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -7791,6 +8029,216 @@ private fun findProjectRoot(): File? {
         }
     }
     return null
+}
+
+private fun consolePythonExecutable(root: File): String {
+    val override = System.getenv("GRID_PYTHON")?.trim().orEmpty()
+    if (override.isNotBlank() && File(override).isFile) return override
+    val candidates = listOf(
+        File(root, "runtime/python/python.exe"),
+        File(root, "runtime/python/bin/python3"),
+        File(root, "runtime/python/bin/python"),
+        File(root, ".venv/Scripts/python.exe"),
+        File(root, ".venv/bin/python"),
+    )
+    for (candidate in candidates) {
+        if (candidate.isFile) return candidate.absolutePath
+    }
+    return if (System.getProperty("os.name").lowercase().contains("win")) "python" else "python3"
+}
+
+private fun findBundledAndroidApk(root: File?): File? {
+    if (root == null) return null
+    val candidates = listOf(
+        File(root, "android/GRID-Android.apk"),
+        File(root, "clients/androidApp/build/outputs/apk/debug/androidApp-debug.apk"),
+        File(root, "clients/androidApp/build/outputs/apk/release/androidApp-release.apk"),
+    )
+    return candidates.firstOrNull { it.isFile && it.length() > 0 }
+}
+
+private fun saveAndroidApkToDownloads(source: File): File {
+    val home = File(System.getProperty("user.home") ?: ".")
+    val downloads = File(home, "Downloads").let { if (it.isDirectory) it else home }
+    val target = File(downloads, "GRID-Android.apk")
+    source.copyTo(target, overwrite = true)
+    return target
+}
+
+private fun openFolder(path: String) {
+    if (path.isBlank()) return
+    try {
+        val dir = File(path)
+        if (dir.isDirectory && Desktop.isDesktopSupported()) {
+            Desktop.getDesktop().open(dir)
+            return
+        }
+    } catch (_: Exception) {
+    }
+    try {
+        if (System.getProperty("os.name").lowercase().contains("win")) {
+            ProcessBuilder("explorer.exe", path).start()
+        }
+    } catch (_: Exception) {
+    }
+}
+
+private fun launchTuiWindow(root: File, baseUrl: String): String? {
+    val script = File(root, "grid_tui.py")
+    if (!script.isFile) return "grid_tui.py was not found in ${root.absolutePath}"
+    val tokenFile = File(root, "run/api_token")
+    return launchTerminalWindow(
+        root,
+        "GRID TUI",
+        listOf(
+            consolePythonExecutable(root),
+            script.absolutePath,
+            "--connect",
+            baseUrl,
+            "--token-file",
+            tokenFile.absolutePath,
+        ),
+    )
+}
+
+private fun launchCliWindow(root: File, baseUrl: String): String? {
+    val script = File(root, "grid_agent.py")
+    if (!script.isFile) return "grid_agent.py was not found in ${root.absolutePath}"
+    val tokenFile = File(root, "run/api_token")
+    return launchTerminalWindow(
+        root,
+        "GRID CLI",
+        listOf(
+            consolePythonExecutable(root),
+            script.absolutePath,
+            "--connect",
+            baseUrl,
+            "--token-file",
+            tokenFile.absolutePath,
+        ),
+    )
+}
+
+private fun launchTerminalWindow(root: File, title: String, command: List<String>): String? {
+    return try {
+        val os = System.getProperty("os.name").lowercase()
+        when {
+            os.contains("win") -> {
+                val launcher = writeWindowsTerminalLauncher(root, title, command)
+                val wt = findWindowsTerminal()
+                if (wt != null) {
+                    ProcessBuilder(
+                        wt.absolutePath,
+                        "-d",
+                        root.absolutePath,
+                        "--title",
+                        title,
+                        "cmd.exe",
+                        "/c",
+                        "call",
+                        launcher.absolutePath,
+                    ).start()
+                } else {
+                    ProcessBuilder(
+                        "cmd.exe",
+                        "/c",
+                        "start",
+                        "",
+                        "cmd.exe",
+                        "/c",
+                        "call",
+                        launcher.absolutePath,
+                    ).directory(root).start()
+                }
+                null
+            }
+            os.contains("mac") -> {
+                val launcher = writePosixTerminalLauncher(root, title, command, "command")
+                ProcessBuilder("chmod", "+x", launcher.absolutePath).start().waitFor()
+                ProcessBuilder("open", "-a", "Terminal", launcher.absolutePath).start()
+                null
+            }
+            else -> {
+                val launcher = writePosixTerminalLauncher(root, title, command, "sh")
+                ProcessBuilder("chmod", "+x", launcher.absolutePath).start().waitFor()
+                val emulators = listOf(
+                    listOf("x-terminal-emulator", "-e", launcher.absolutePath),
+                    listOf("gnome-terminal", "--", launcher.absolutePath),
+                    listOf("konsole", "-e", launcher.absolutePath),
+                    listOf("xterm", "-e", launcher.absolutePath),
+                )
+                var lastError = "No terminal emulator was found."
+                for (candidate in emulators) {
+                    try {
+                        ProcessBuilder(candidate).directory(root).start()
+                        return null
+                    } catch (error: Exception) {
+                        lastError = error.message ?: lastError
+                    }
+                }
+                lastError
+            }
+        }
+    } catch (error: Exception) {
+        error.message ?: "Could not open a terminal window."
+    }
+}
+
+private fun findWindowsTerminal(): File? {
+    val base = System.getenv("LOCALAPPDATA") ?: return null
+    val alias = File(base, "Microsoft/WindowsApps/wt.exe")
+    return alias.takeIf { it.isFile }
+}
+
+private fun quoteWindowsArg(value: String): String = "\"" + value.replace("\"", "\"\"") + "\""
+
+private fun writeWindowsTerminalLauncher(root: File, title: String, command: List<String>): File {
+    val directory = File(root, "run/launchers")
+    directory.mkdirs()
+    val slug = title.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+    val script = File(directory, "$slug.cmd")
+    val lines = mutableListOf(
+        "@echo off",
+        "title $title",
+        "cd /d ${quoteWindowsArg(root.absolutePath)}",
+        command.joinToString(" ") { quoteWindowsArg(it) },
+        "if errorlevel 1 pause",
+    )
+    script.writeText(lines.joinToString("\r\n") + "\r\n", Charsets.UTF_8)
+    return script
+}
+
+private fun writePosixTerminalLauncher(
+    root: File,
+    title: String,
+    command: List<String>,
+    suffix: String,
+): File {
+    val directory = File(root, "run/launchers")
+    directory.mkdirs()
+    val slug = title.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+    val script = File(directory, "$slug.$suffix")
+    fun single(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+    val content = "#!/bin/sh\ncd ${single(root.absolutePath)}\n" +
+        command.joinToString(" ") { single(it) } + "\n"
+    script.writeText(content, Charsets.UTF_8)
+    return script
+}
+
+private fun openExternalUrl(url: String) {
+    if (Desktop.isDesktopSupported()) {
+        val desktop = Desktop.getDesktop()
+        if (desktop.isSupported(Desktop.Action.BROWSE)) {
+            desktop.browse(URI(url))
+            return
+        }
+    }
+    val os = System.getProperty("os.name").lowercase()
+    when {
+        os.contains("win") -> ProcessBuilder("rundll32", "url.dll,FileProtocolHandler", url).start()
+        os.contains("mac") -> ProcessBuilder("open", url).start()
+        else -> ProcessBuilder("xdg-open", url).start()
+    }
 }
 
 private fun pythonExecutable(root: File): String {

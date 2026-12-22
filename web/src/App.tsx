@@ -497,6 +497,22 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (phase !== "login" || loginBusy) return;
+    const params = new URLSearchParams(window.location.search);
+    const code = (params.get("pair") || "").replace(/\D/g, "").slice(0, 6);
+    if (code.length !== 6) return;
+    const clean = new URL(window.location.href);
+    clean.searchParams.delete("pair");
+    window.history.replaceState(
+      {},
+      "",
+      clean.pathname + clean.search + clean.hash,
+    );
+    void handleLogin(code);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, loginBusy]);
+
+  useEffect(() => {
     if (phase !== "ready" || session.running || activeRunRef.current) return;
     let disposed = false;
     const refreshActive = async () => {

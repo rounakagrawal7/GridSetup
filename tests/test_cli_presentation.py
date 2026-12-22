@@ -118,6 +118,81 @@ class CliPresentationTests(unittest.TestCase):
         )
         self.assertIn("goal", [item.text for item in subs])
 
+    def test_host_connected_cli_routes_prompts_commands_and_approvals(self):
+        import io
+        from types import SimpleNamespace
+
+        events_seen = {}
+
+        class FakeHost:
+            def __init__(self, url, token):
+                events_seen["url"] = url
+                events_seen["token"] = token
+                self.commands = []
+                self.prompts = []
+                self.approvals = []
+
+            def health(self):
+                return {
+                    "ok": True,
+                    "backend": "ollama",
+                    "model": "fake-model",
+                    "version": "3.3.0",
+                }
+
+            def command(self, command):
+                self.commands.append(command)
+                return {"ok": True, "output": "model switched"}
+
+            def run(self, prompt, thread_id, on_event):
+                self.prompts.append((prompt, thread_id))
+                on_event({"type": "TOOL_CALL_START", "toolCallName": "python_info"})
+                on_event({"type": "TEXT_MESSAGE_CONTENT", "delta": "Hello "})
+                on_event({"type": "TEXT_MESSAGE_CONTENT", "delta": "host"})
+                on_event(
+                    {
+                        "type": "CUSTOM",
+                        "name": "grid.approval_required",
+                        "value": {
+                            "approvalId": "apr_1",
+                            "tool": "run_command",
+                            "input": "echo hi",
+                            "risk": "confirm",
+                        },
+                    }
+                )
+
+            def approve(self, approval_id, decision):
+                self.approvals.append((approval_id, decision))
+
+        buffer = io.StringIO()
+        console = Console(file=buffer, no_color=True, width=100)
+        fake_host = FakeHost("http://127.0.0.1:8771", "test-token")
+        args = SimpleNamespace(
+            connect="http://127.0.0.1:8771",
+            token="test-token",
+            token_file=None,
+            no_banner=True,
+        )
+        env = dict(os.environ)
+        env["NO_COLOR"] = "1"
+        with mock.patch("grid_tui_host.HostClient", return_value=fake_host), \
+                mock.patch.object(grid_agent, "console", console), \
+                mock.patch.object(grid_agent, "read_input", side_effect=["hello", "y", "/model test", "/exit"]), \
+                mock.patch.dict(os.environ, env, clear=True):
+            code = grid_agent._run_host_cli(args)
+        output = buffer.getvalue()
+        self.assertEqual(code, 0)
+        self.assertEqual(events_seen["url"], "http://127.0.0.1:8771")
+        self.assertEqual(len(fake_host.prompts), 1)
+        self.assertEqual(fake_host.prompts[0][0], "hello")
+        self.assertEqual(fake_host.commands, ["/model test"])
+        self.assertEqual(fake_host.approvals, [("apr_1", "approve")])
+        self.assertIn("Hello host", output)
+        self.assertIn("model switched", output)
+        self.assertIn("Approval needed", output)
+        self.assertIn("Disconnected from GRID host", output)
+
     def test_no_color_mode_is_plain_and_preserves_brackets(self):
         buffer = io.StringIO()
         console = self._render(buffer, no_color=True)

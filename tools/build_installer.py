@@ -62,6 +62,10 @@ TRACKED_DIRS = [
     "third_party",
     "docs",
 ]
+ANDROID_APK_CANDIDATES = [
+    "clients/androidApp/build/outputs/apk/debug/androidApp-debug.apk",
+    "clients/androidApp/build/outputs/apk/release/androidApp-release.apk",
+]
 
 
 def log(message: str) -> None:
@@ -415,6 +419,32 @@ def stage_desktop(desktop_source: Path | None, stage: Path) -> bool:
     return True
 
 
+def resolve_android_apk(override: str = "") -> Path | None:
+    """Resolve an explicitly supplied or prebuilt Android APK, if present."""
+    text = str(override or "").strip()
+    if text:
+        candidate = Path(text).expanduser().resolve()
+        if not candidate.is_file():
+            raise RuntimeError(f"--android-apk does not exist: {candidate}")
+        return candidate
+    for relative in ANDROID_APK_CANDIDATES:
+        candidate = ROOT / relative
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            return candidate
+    return None
+
+
+def stage_android_apk(apk_source: Path, stage: Path) -> Path:
+    destination = stage / "android" / "GRID-Android.apk"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(apk_source, destination)
+    log(
+        f"Bundled Android APK from {apk_source} "
+        f"({destination.stat().st_size / (1024 * 1024):.1f} MB)"
+    )
+    return destination
+
+
 def create_payload_zip(stage: Path, zip_path: Path) -> Path:
     zip_path.parent.mkdir(parents=True, exist_ok=True)
     if zip_path.exists():
@@ -524,6 +554,7 @@ def build_installer(
     verify: bool = True,
     keep_stage: bool = False,
     sign_command: str = "",
+    android_apk: str = "",
 ) -> Path:
     sign_command = str(
         sign_command or os.environ.get("GRID_SIGN_COMMAND", "")
@@ -555,6 +586,18 @@ def build_installer(
                         sign_executable(executable, sign_command)
         else:
             log("Skipping desktop distributable (--skip-desktop)")
+        apk_source = None
+        if android_apk:
+            apk_source = resolve_android_apk(android_apk)
+        elif not skip_desktop:
+            apk_source = resolve_android_apk()
+        if apk_source is not None:
+            stage_android_apk(apk_source, stage)
+        else:
+            log(
+                "No Android APK bundled; build with "
+                "'gradlew :androidApp:assembleDebug' and pass --android-apk"
+            )
         if skip_runtime:
             log("Skipping bundled Python runtime (--skip-runtime)")
         else:
@@ -599,6 +642,14 @@ def main(argv=None) -> int:
     parser.add_argument("--no-verify", action="store_true", help="skip bundled runtime import check")
     parser.add_argument("--keep-stage", action="store_true", help="keep temporary staging directory")
     parser.add_argument(
+        "--android-apk",
+        default="",
+        help=(
+            "Android APK to bundle at android/GRID-Android.apk; "
+            "defaults to a prebuilt debug/release APK when present"
+        ),
+    )
+    parser.add_argument(
         "--sign-command",
         default="",
         help=(
@@ -634,6 +685,7 @@ def main(argv=None) -> int:
             verify=not args.no_verify,
             keep_stage=args.keep_stage,
             sign_command=args.sign_command,
+            android_apk=args.android_apk,
         )
     except Exception as exc:
         print(f"[grid-installer] ERROR: {exc}", file=sys.stderr)

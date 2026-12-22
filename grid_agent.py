@@ -1472,6 +1472,162 @@ def prompt_surface_stats_text(
     return _format_prompt_stats(prompt["stats"])
 
 
+def _run_host_cli(args) -> int:
+    """Run the classic prompt-first CLI attached to a running GRID host."""
+    from grid_tui_host import (
+        DEFAULT_URL,
+        HostClient,
+        HostError,
+        normalize_url,
+        resolve_token,
+    )
+
+    raw_url = DEFAULT_URL if args.connect == "default" else args.connect
+    try:
+        url = normalize_url(raw_url)
+        token = resolve_token(args.token, args.token_file)
+        host = HostClient(url, token)
+        health = host.health() or {}
+    except Exception as exc:
+        console.print(
+            f"[{C_ERROR}]Cannot attach to GRID host:[/] {escape(str(exc))}"
+        )
+        return 1
+
+    backend = str(health.get("backend") or health.get("provider") or "host")
+    model = str(health.get("model") or "")
+    version = str(health.get("version") or "")
+    thread_id = f"thr-{uuid.uuid4().hex[:16]}"
+    host_always: set[str] = set()
+    if args.no_banner:
+        _print_session_status(backend, model, 0)
+    else:
+        _startup_banner(backend, model, 0)
+    console.print(
+        f"[{C_MUTED}]Attached to GRID host {escape(version or '')} at "
+        f"{escape(url)}[/]"
+    )
+    console.print(
+        f"[{C_DIM}]Thread {escape(thread_id)}  |  /host for status  |  "
+        "/exit to quit[/]\n"
+    )
+
+    while True:
+        try:
+            user_input = read_input(f"[bold {M}]\u203a[/]")
+        except (EOFError, KeyboardInterrupt):
+            break
+        if not user_input:
+            continue
+        raw_input = user_input.strip()
+        cmd = raw_input.lower().strip()
+        if cmd in ("/exit", "/quit", "/back"):
+            break
+        if cmd in ("/help", "/?"):
+            console.print(
+                "GRID host CLI\n"
+                "  /help          Show this help\n"
+                "  /host          Host URL, model and thread\n"
+                "  /new           Start a new host thread\n"
+                "  /model ...     Host local commands (for example /model, /memory)\n"
+                "  /exit          Quit this client",
+                markup=False,
+                highlight=False,
+            )
+            continue
+        if cmd == "/host":
+            console.print(
+                f"Host: {url}\nModel: {backend} / {model}\nThread: {thread_id}",
+                markup=False,
+                highlight=False,
+            )
+            continue
+        if cmd == "/new":
+            thread_id = f"thr-{uuid.uuid4().hex[:16]}"
+            console.print(f"Started a new host thread: {thread_id}")
+            continue
+        if cmd.startswith("/"):
+            try:
+                payload = host.command(raw_input)
+                output = str(
+                    payload.get("output") or payload.get("error") or ""
+                ).strip()
+                if output:
+                    console.print(output, markup=False, highlight=False)
+            except Exception as exc:
+                console.print(
+                    f"[{C_ERROR}]Host command failed:[/] {escape(str(exc))}"
+                )
+            continue
+
+        answer_parts: list[str] = []
+        step_logs: list[str] = []
+
+        def on_event(event: dict) -> None:
+            kind = str(event.get("type") or "")
+            if kind == "TEXT_MESSAGE_CONTENT":
+                delta = str(event.get("delta") or "")
+                if delta:
+                    answer_parts.append(delta)
+            elif kind == "TOOL_CALL_START":
+                name = str(event.get("toolCallName") or "tool")
+                step_logs.append(name)
+            elif (
+                kind == "CUSTOM"
+                and str(event.get("name") or "") == "grid.approval_required"
+            ):
+                value = event.get("value")
+                if not isinstance(value, dict):
+                    return
+                approval_id = str(value.get("approvalId") or "")
+                if not approval_id:
+                    return
+                tool = str(value.get("tool") or "tool")
+                tool_input = str(value.get("input") or "")
+                risk = str(value.get("risk") or "confirm")
+                if tool.strip().lower() in host_always:
+                    try:
+                        host.approve(approval_id, "approve")
+                    except Exception as exc:
+                        console.print(
+                            f"[{C_ERROR}]Approval failed:[/] {escape(str(exc))}"
+                        )
+                    return
+                console.print()
+                console.print(
+                    f"[{C_WARN}]Approval needed[/] [{C_MUTED}]({escape(risk)})[/] "
+                    f"[bold]{escape(tool)}[/]"
+                )
+                if tool_input:
+                    console.print(f"[{C_DIM}]{escape(tool_input[:500])}[/]")
+                answer = read_input(
+                    f"[{M}]Approve {escape(tool)}? \\[y]es / [n]o / [a]lways[/]"
+                ).strip().lower()
+                if answer.startswith("a"):
+                    host_always.add(tool.strip().lower())
+                    decision = "always"
+                elif answer.startswith("y"):
+                    decision = "approve"
+                else:
+                    decision = "deny"
+                try:
+                    host.approve(approval_id, decision)
+                except Exception as exc:
+                    console.print(
+                        f"[{C_ERROR}]Approval failed:[/] {escape(str(exc))}"
+                    )
+
+        try:
+            host.run(raw_input, thread_id, on_event)
+            answer = "".join(answer_parts).strip()
+            _print_turn(raw_input, answer, step_logs)
+        except Exception as exc:
+            console.print(f"[{C_ERROR}]Host error:[/] {escape(str(exc))}")
+
+    console.print(f"[{C_MUTED}]Disconnected from GRID host.[/]")
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="GRID v3 - local recon and automation agent")
     parser.add_argument("--check", action="store_true", help="check config, model and tools, then exit")
@@ -1514,6 +1670,18 @@ def main(argv=None):
         "--update",
         action="store_true",
         help="check, download and start the latest GRID installer",
+    )
+    parser.add_argument(
+        "--connect",
+        nargs="?",
+        const="default",
+        default=None,
+        metavar="URL",
+        help="attach the classic CLI to a running GRID host",
+    )
+    parser.add_argument("--token", default=None, help="host API token (with --connect)")
+    parser.add_argument(
+        "--token-file", default=None, help="host API token file (with --connect)"
     )
     args = parser.parse_args(argv)
     try:
@@ -1588,6 +1756,9 @@ def main(argv=None):
 
     if args.check:
         sys.exit(run_checks(args))
+
+    if args.connect is not None:
+        return _run_host_cli(args)
 
     ensure_deps(install_missing=args.install_missing)
     backend = choose_backend(non_interactive=args.no_input)

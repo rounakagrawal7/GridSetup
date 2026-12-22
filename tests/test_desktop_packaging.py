@@ -32,6 +32,41 @@ class DesktopPackagingTests(unittest.TestCase):
         self.assertIsNotNone(package_version)
         self.assertEqual(package_version.group(1), pyproject_version.group(1))
 
+    def test_desktop_has_client_launchers_and_android_apk_saver(self):
+        main = (DESKTOP_SOURCES / "Main.kt").read_text(encoding="utf-8")
+        for marker in (
+            "GRID TUI",
+            "GRID Web",
+            "GRID CLI",
+            "Android app",
+            "AndroidAppDialog",
+            "Save APK to Downloads",
+            "launchTuiWindow",
+            "launchCliWindow",
+            "openExternalUrl",
+            "findBundledAndroidApk",
+            "saveAndroidApkToDownloads",
+            "--connect",
+            "--token-file",
+        ):
+            self.assertIn(marker, main)
+
+    def test_web_supports_one_click_pair_query(self):
+        app = (ROOT / "web" / "src" / "App.tsx").read_text(encoding="utf-8")
+        self.assertIn('params.get("pair")', app)
+        self.assertIn("history.replaceState", app)
+
+    def test_release_bundles_android_apk(self):
+        installer = (ROOT / "tools" / "build_installer.py").read_text(encoding="utf-8")
+        workflow = (
+            ROOT / ".github" / "workflows" / "release.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("--android-apk", installer)
+        self.assertIn("GRID-Android.apk", installer)
+        self.assertIn(":androidApp:assembleDebug", workflow)
+        self.assertIn("--android-apk clients/androidApp", workflow)
+        self.assertIn("android/GRID-Android.apk", workflow)
+
 
 if __name__ == "__main__":
     unittest.main()

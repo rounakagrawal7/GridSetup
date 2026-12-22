@@ -11,10 +11,10 @@
    ```
 3. Commit and push `master`, then create and push the version tag:
    ```powershell
-   git tag v3.2.1
-   git push origin master v3.2.1
+   git tag v3.3.0
+   git push origin master v3.3.0
    ```
-4. `.github/workflows/release.yml` runs on the `v*` tag. It builds the web Command Deck, builds the Compose Desktop distributable, builds `GRID-Setup-<version>.exe`, smoke-tests payload extraction and runtime imports, writes `checksums.txt`, uploads the workflow artifact, and publishes the GitHub Release with the installer and checksum.
+4. `.github/workflows/release.yml` runs on the `v*` tag. It builds the Android debug APK (`:androidApp:assembleDebug`), builds the web Command Deck, builds the Compose Desktop distributable, builds `GRID-Setup-<version>.exe` with `--android-apk` (bundled at `android/GRID-Android.apk`), smoke-tests payload extraction and runtime imports, writes `checksums.txt`, uploads the workflow artifact, and publishes the GitHub Release with the installer and checksum.
 5. Manual `workflow_dispatch` runs build and upload the installer artifact without publishing a release.
 
 ## Unsigned release install note
@@ -24,7 +24,7 @@ Public releases are unsigned unless the optional signing secret is configured. W
 > Verify the installer's SHA-256 against `checksums.txt`, then choose **More info → Run anyway**.
 
 ```powershell
-Get-FileHash .\GRID-Setup-3.2.1.exe -Algorithm SHA256
+Get-FileHash .\GRID-Setup-3.3.0.exe -Algorithm SHA256
 Get-Content .\checksums.txt
 ```
 
@@ -59,8 +59,8 @@ Sign every release with the same verified publisher identity. SmartScreen reputa
 ## Local packaging artifacts
 
 ```powershell
-# Standalone Windows installer (web/dist must be built first)
-python tools\build_installer.py --build-desktop
+# Standalone Windows installer (web/dist + Android APK must be built first)
+python tools\build_installer.py --build-desktop --android-apk clients\androidApp\build\outputs\apk\debug\androidApp-debug.apk
 
 # Portable source bundle (tracked files only; no config/refs/run/logs)
 python tools\build_bundle.py

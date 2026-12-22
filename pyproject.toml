@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "grid-agent"
-version = "3.2.1"
+version = "3.3.0"
 description = "GRID local-first AI agent, Life, DNA and terminal workspace"
 readme = "README.md"
 requires-python = ">=3.10"

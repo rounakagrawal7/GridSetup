@@ -56,7 +56,7 @@ compose.desktop {
         jvmArgs += webViewJvmArgs
         nativeDistributions {
             packageName = "GRID"
-            packageVersion = "3.2.1"
+            packageVersion = "3.3.0"
             description = "GRID local-first AI agent"
             vendor = "GRID"
             // Compose's jlink runtime omits java.net.http by default, but the

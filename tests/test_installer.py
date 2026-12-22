@@ -205,6 +205,42 @@ class InstallerBuilderTests(unittest.TestCase):
             self.assertEqual(Path(signed_paths[0]).name, "GRID.exe")
             self.assertEqual(Path(signed_paths[1]), exe)
 
+    def test_android_apk_resolution_rejects_missing_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(RuntimeError, "--android-apk does not exist"):
+                builder.resolve_android_apk(str(Path(tmp) / "missing.apk"))
+
+    @unittest.skipUnless(
+        os.name == "nt" and builder.find_csc() is not None,
+        "Windows + .NET Framework csc.exe required for installer bootstrapper",
+    )
+    def test_installer_bundles_android_apk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            apk = root / "GRID-Android.apk"
+            payload = b"PK\x03\x04fake-android-apk-payload"
+            apk.write_bytes(payload)
+            exe = root / "GRID-Setup-android.exe"
+            builder.build_installer(
+                output=exe,
+                version="3.0.0-test",
+                skip_runtime=True,
+                skip_desktop=True,
+                verify=False,
+                android_apk=str(apk),
+            )
+            extract = root / "extracted"
+            result = subprocess.run(
+                [str(exe), "--extract-only", str(extract)],
+                capture_output=True,
+                timeout=60,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0)
+            bundled = extract / "android" / "GRID-Android.apk"
+            self.assertTrue(bundled.is_file())
+            self.assertEqual(bundled.read_bytes(), payload)
+
     @unittest.skipUnless(
         os.name == "nt" and builder.find_csc() is not None,
         "Windows + .NET Framework csc.exe required for installer bootstrapper",
