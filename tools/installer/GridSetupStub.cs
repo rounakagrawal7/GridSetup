@@ -853,11 +853,11 @@ static class GridSetup
         Directory.CreateDirectory(parent);
         string stageDir = Path.Combine(
             parent,
-            ".grid-stage-" + Guid.NewGuid().ToString("N")
+            ".grid-s-" + Guid.NewGuid().ToString("N").Substring(0, 10)
         );
         string backupDir = Path.Combine(
             parent,
-            ".grid-backup-" + Guid.NewGuid().ToString("N")
+            ".grid-b-" + Guid.NewGuid().ToString("N").Substring(0, 10)
         );
         Directory.CreateDirectory(stageDir);
         try

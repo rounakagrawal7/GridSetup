@@ -11,8 +11,8 @@
    ```
 3. Commit and push `master`, then create and push the version tag:
    ```powershell
-   git tag v3.3.1
-   git push origin master v3.3.1
+   git tag v3.3.2
+   git push origin master v3.3.2
    ```
 4. `.github/workflows/release.yml` runs on the `v*` tag. It builds the Android debug APK (`:androidApp:assembleDebug`), builds the web Command Deck, builds the Compose Desktop distributable, builds `GRID-Setup-<version>.exe` with `--android-apk` (bundled at `android/GRID-Android.apk`), smoke-tests payload extraction and runtime imports, writes `checksums.txt`, uploads the workflow artifact, and publishes the GitHub Release with the installer and checksum.
 5. Manual `workflow_dispatch` runs build and upload the installer artifact without publishing a release.
@@ -24,7 +24,7 @@ Public releases are unsigned unless the optional signing secret is configured. W
 > Verify the installer's SHA-256 against `checksums.txt`, then choose **More info → Run anyway**.
 
 ```powershell
-Get-FileHash .\GRID-Setup-3.3.1.exe -Algorithm SHA256
+Get-FileHash .\GRID-Setup-3.3.2.exe -Algorithm SHA256
 Get-Content .\checksums.txt
 ```
 
@@ -34,7 +34,7 @@ The built-in updater verifies the SHA-256 digest published by GitHub Releases be
 
 `POST /api/v1/update/install` saves memory, writes `run/update_request.json`, stops the host after the HTTP response, and launches detached `grid_core.update_helper`. The helper waits for the host and GRID Desktop processes to exit (new Desktop polls the request marker and exits; stubborn older processes are terminated without killing the helper), retries until Desktop files are writable, clears the request marker, then launches the downloaded installer. Failures clear the request and record `run/update_status.json` + `run/update_helper.log`.
 
-The installer extracts to a sibling `.grid-stage-*` directory, swaps managed directories and backs up other payload files under `.grid-backup-*`, retries locked-file operations, and rolls back to the previous file set on failure. It also stops any running GRID/Desktop/python process from the install directory before applying, so updates launched by older hosts still succeed.
+The installer extracts to a sibling `.grid-s-*` directory, swaps managed directories and backs up other payload files under `.grid-b-*`, retries locked-file operations, and rolls back to the previous file set on failure. It also stops any running GRID/Desktop/python process from the install directory before applying, so updates launched by older hosts still succeed.
 
 ## Optional code signing
 

@@ -122,7 +122,7 @@ class UpdaterTests(unittest.TestCase):
 
     def test_schedule_update_install_writes_request_and_cleans_up_on_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "root"
+            root = (Path(tmp) / "root").resolve()
             (root / "run").mkdir(parents=True)
             installer = Path(tmp) / "GRID-Setup-9.9.9.exe"
             installer.write_bytes(b"MZ")

@@ -343,7 +343,7 @@ def schedule_update_install(
     from grid_core import update_helper
     from grid_core.paths import runtime_home
 
-    target = _validate_installer_path(installer)
+    target = _validate_installer_path(installer).resolve()
     base = Path(root).resolve() if root else Path(runtime_home()).resolve()
     try:
         request = update_helper.write_update_request(

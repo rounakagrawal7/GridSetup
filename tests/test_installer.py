@@ -288,8 +288,7 @@ class InstallerBuilderTests(unittest.TestCase):
                 ).read_text(encoding="utf-8"),
                 "custom skill",
             )
-            self.assertEqual(list(root.glob(".grid-stage-*")), [])
-            self.assertEqual(list(root.glob(".grid-backup-*")), [])
+            self.assertEqual(list(root.glob(".grid-*")), [])
 
             (install / "VERSION").rmdir()
             retried = self._run_silent_install(exe_v2, install)
@@ -320,8 +319,7 @@ class InstallerBuilderTests(unittest.TestCase):
                 ).read_text(encoding="utf-8"),
                 "custom skill",
             )
-            self.assertEqual(list(root.glob(".grid-stage-*")), [])
-            self.assertEqual(list(root.glob(".grid-backup-*")), [])
+            self.assertEqual(list(root.glob(".grid-*")), [])
 
     def test_android_apk_resolution_rejects_missing_override(self):
         with tempfile.TemporaryDirectory() as tmp:
