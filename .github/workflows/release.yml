@@ -91,9 +91,16 @@ jobs:
           $exe = Get-ChildItem dist/GRID-Setup-*.exe | Select-Object -First 1
           $extract = Join-Path $env:RUNNER_TEMP "grid-installer-smoke"
           if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
-          Start-Process -FilePath $exe.FullName -ArgumentList @("--extract-only", "`"$extract`"") -Wait -PassThru | ForEach-Object {
-            if ($_.ExitCode -ne 0) { throw "Installer extraction exited $($_.ExitCode)" }
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = $exe.FullName
+          $psi.Arguments = "--extract-only `"$extract`""
+          $psi.UseShellExecute = $false
+          $proc = [System.Diagnostics.Process]::Start($psi)
+          if (-not $proc.WaitForExit(300000)) {
+            try { $proc.Kill() } catch {}
+            throw "Installer extraction timed out"
           }
+          if ($proc.ExitCode -ne 0) { throw "Installer extraction exited $($proc.ExitCode)" }
           foreach ($required in @("grid_agent.py", "web/dist/index.html", "runtime/python/python.exe", "uninstall.ps1", "VERSION")) {
             if (-not (Test-Path (Join-Path $extract $required))) { throw "Missing payload file: $required" }
           }
