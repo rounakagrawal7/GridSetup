@@ -45,7 +45,7 @@ def main() -> int:
     try:
         import pystray
     except ImportError:
-        print("pystray is not installed. Run: pip install pystray")
+        print("pystray is not installed. Restart GRID with --install-missing or use install_package pystray.")
         return 1
 
     def open_grid(icon=None, item=None):

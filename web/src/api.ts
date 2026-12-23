@@ -403,6 +403,12 @@ export function getThread(id: string): Promise<{ ok: boolean; thread: ThreadDeta
   return request(`/threads/${encodeURIComponent(id)}`);
 }
 
+export function deleteThread(
+  id: string,
+): Promise<{ ok: boolean; deleted: string; message: string }> {
+  return request(`/threads/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
 export function runCommand(command: string): Promise<{ ok: boolean; output: string; command?: string }> {
   return request("/command", {
     method: "POST",

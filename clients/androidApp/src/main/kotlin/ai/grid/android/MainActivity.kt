@@ -2783,6 +2783,35 @@ private fun ChatScreen(
                     }
                 }
             },
+            onDelete = { id ->
+                if (id == threadId && busy) {
+                    items.add(
+                        GridItem.System(
+                            "Stop the current response before deleting this chat."
+                        )
+                    )
+                } else {
+                    scope.launch {
+                        try {
+                            val message = withContext(Dispatchers.IO) {
+                                deleteThread(baseUrl, token, id)
+                            }
+                            threads = withContext(Dispatchers.IO) {
+                                fetchThreads(baseUrl, token)
+                            }
+                            if (id == threadId) {
+                                threadId = GridAgentClient.newThreadId()
+                                items.clear()
+                            }
+                            items.add(GridItem.System(message))
+                        } catch (error: Exception) {
+                            items.add(
+                                GridItem.Error(error.message ?: "Could not delete chat.")
+                            )
+                        }
+                    }
+                }
+            },
             onDismiss = { showHistory = false },
         )
     }
@@ -3747,9 +3776,11 @@ private fun HistoryDialog(
     onOpen: (String) -> Unit,
     onRefresh: () -> Unit,
     onClear: () -> Unit,
+    onDelete: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var confirmClear by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<ThreadSummary?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("History") },
@@ -3757,6 +3788,14 @@ private fun HistoryDialog(
             if (confirmClear) {
                 Text(
                     "Delete all saved threads? Memory, profile and persona are untouched.",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                )
+            } else if (pendingDelete != null) {
+                val target = pendingDelete
+                Text(
+                    "Delete this chat? \"${target?.title?.ifBlank { "(untitled)" } ?: "untitled"}\"\n\n" +
+                        "Memory, profile and persona are untouched.",
                     color = Color.White,
                     fontSize = 13.sp,
                 )
@@ -3781,29 +3820,43 @@ private fun HistoryDialog(
                     }
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
                         itemsIndexed(threads) { _, thread ->
-                            Column(
+                            Row(
                                 Modifier
                                     .fillMaxWidth()
                                     .background(
                                         if (thread.id == activeThreadId) Color(0xFF102A47) else Color.Transparent,
                                         RoundedCornerShape(6.dp),
                                     )
-                                    .clickable { onOpen(thread.id) }
                                     .padding(horizontal = 8.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                Column(
+                                    Modifier
+                                        .weight(1f)
+                                        .clickable { onOpen(thread.id) },
+                                ) {
+                                    Text(
+                                        thread.title.ifBlank { "(untitled)" },
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "${formatWhen(thread.updatedAt)} · ${thread.messageCount} messages" +
+                                            (if (thread.id == activeThreadId) " · active" else ""),
+                                        color = Muted,
+                                        fontSize = 9.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
                                 Text(
-                                    thread.title.ifBlank { "(untitled)" },
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    "${formatWhen(thread.updatedAt)} · ${thread.messageCount} messages" +
-                                        (if (thread.id == activeThreadId) " · active" else ""),
-                                    color = Muted,
-                                    fontSize = 9.sp,
-                                    fontFamily = FontFamily.Monospace,
+                                    "Delete",
+                                    color = Danger,
+                                    fontSize = 10.sp,
+                                    modifier = Modifier
+                                        .clickable { pendingDelete = thread }
+                                        .padding(start = 8.dp, top = 6.dp, bottom = 6.dp),
                                 )
                             }
                         }
@@ -3817,6 +3870,12 @@ private fun HistoryDialog(
                     confirmClear = false
                     onClear()
                 }) { Text("Delete", color = Danger) }
+            } else if (pendingDelete != null) {
+                TextButton(onClick = {
+                    val target = pendingDelete
+                    pendingDelete = null
+                    if (target != null) onDelete(target.id)
+                }) { Text("Delete", color = Danger) }
             } else {
                 TextButton(onClick = onDismiss) { Text("Close") }
             }
@@ -3824,6 +3883,8 @@ private fun HistoryDialog(
         dismissButton = {
             if (confirmClear) {
                 TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
+            } else if (pendingDelete != null) {
+                TextButton(onClick = { pendingDelete = null }) { Text("Cancel") }
             } else {
                 Row {
                     TextButton(onClick = { confirmClear = true }) { Text("Clear", color = Danger) }

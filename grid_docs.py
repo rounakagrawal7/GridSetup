@@ -84,7 +84,7 @@ def _fallback(path: Path) -> str:
         return _read_xlsx(path)
     raise ValueError(
         f"No local fallback for '{suffix or 'file'}'. "
-        "Install MarkItDown: pip install 'markitdown[pdf,docx,xlsx,pptx]'"
+        "MarkItDown could not be installed automatically."
     )
 
 
@@ -113,10 +113,31 @@ def document_read(input_str: str) -> str:
         result = MarkItDown().convert(str(path))
         text = result.text_content or ""
     except ImportError:
-        try:
-            text = _fallback(path)
-        except Exception as exc:
-            return str(exc)
+        from grid_core.deps import ensure_tool_package
+
+        installed, _message = ensure_tool_package(
+            "markitdown",
+            "markitdown[pdf,docx,xlsx,pptx]",
+            purpose="reading PDF/DOCX/XLSX/PPTX documents",
+            tool_name="document_read",
+        )
+        if installed:
+            try:
+                from markitdown import MarkItDown
+
+                result = MarkItDown().convert(str(path))
+                text = result.text_content or ""
+            except Exception as exc:
+                markitdown_error = str(exc)
+                try:
+                    text = _fallback(path)
+                except Exception:
+                    return f"Could not read {path.name}: {markitdown_error}"
+        else:
+            try:
+                text = _fallback(path)
+            except Exception as exc:
+                return str(exc)
     except Exception as exc:
         markitdown_error = str(exc)
         try:

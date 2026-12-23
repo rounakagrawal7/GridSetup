@@ -107,7 +107,7 @@ TUI_COMMANDS = {
     "/host": "Start, stop or inspect the local API server",
     "/apikey": "Configure optional API keys",
     "/new": "Start a new host thread",
-    "/threads": "List host threads",
+    "/threads": "List or delete host threads",
     "/thread": "Resume a host thread",
     "/cancel": "Cancel the current run",
     "/clear": "Clear chat, activity and session memory",
@@ -3061,7 +3061,17 @@ class GridTuiApp(
         elif name in ("/palette", "/commands"):
             self.open_palette()
         elif name == "/threads":
-            self.list_host_threads()
+            parts = command.split(maxsplit=2)
+            if len(parts) >= 2 and parts[1].lower() in ("delete", "rm", "remove"):
+                thread_id = parts[2].strip() if len(parts) >= 3 else ""
+                if thread_id:
+                    self.delete_host_thread(thread_id)
+                else:
+                    self.write_chat(
+                        f"[{M_WARN}]Usage: /threads delete <thread-id>[/]\n"
+                    )
+            else:
+                self.list_host_threads()
         elif name == "/thread":
             thread_id = command.partition(" ")[2].strip()
             if thread_id:
@@ -3803,6 +3813,41 @@ class GridTuiApp(
             )
         lines.append("[dim]Resume with /thread <id> or Ctrl+P → Host: resume thread.[/]")
         self.write_chat("\n".join(lines) + "\n")
+
+    def delete_host_thread(self, thread_id: str) -> None:
+        if self.host is None:
+            self.write_activity(
+                f"[{M_WARN}]Threads are stored by the host; use --connect.[/]"
+            )
+            return
+        clean_id = str(thread_id or "").strip()
+        if not clean_id:
+            self.write_chat(f"[{M_WARN}]Usage: /threads delete <thread-id>[/]\n")
+            return
+        self._host_delete_thread_worker(clean_id)
+
+    @work(thread=True, group="host-threads")
+    def _host_delete_thread_worker(self, thread_id: str) -> None:
+        try:
+            payload = self.host.delete_thread(thread_id)
+            message = str(payload.get("message") or f"Deleted chat {thread_id}.")
+            try:
+                self.call_from_thread(self._host_thread_deleted, thread_id, message)
+            except RuntimeError:
+                pass
+        except Exception as exc:
+            try:
+                self.call_from_thread(
+                    self.write_chat,
+                    f"[{M_ERROR}]Could not delete chat:[/] {exc}\n",
+                )
+            except RuntimeError:
+                pass
+
+    def _host_thread_deleted(self, thread_id: str, message: str) -> None:
+        if thread_id == self.host_thread_id:
+            self.host_thread_id = f"thr-{uuid.uuid4().hex[:16]}"
+        self.write_chat(f"[{M_DIM}]{escape(message)}[/]\n")
 
     def prompt_resume_thread(self) -> None:
         if self.host is None:

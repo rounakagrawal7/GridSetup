@@ -732,6 +732,14 @@ internal fun clearThreads(baseUrl: String, token: String): Int {
     return root.optInt("cleared")
 }
 
+internal fun deleteThread(baseUrl: String, token: String, threadId: String): String {
+    val encoded = URLEncoder.encode(threadId, "UTF-8")
+    val root = deleteJson(baseUrl, token, "/api/v1/threads/$encoded")
+    return root.optString("message").ifBlank {
+        "Deleted chat. Memory, profile and persona were not changed."
+    }
+}
+
 private fun stringList(root: JSONObject, key: String): List<String> {
     val array = root.optJSONArray(key) ?: return emptyList()
     return (0 until array.length()).mapNotNull { index ->
@@ -939,6 +947,28 @@ private fun getJson(baseUrl: String, token: String, path: String): JSONObject {
     connection.setRequestProperty("Authorization", "Bearer $token")
     connection.connectTimeout = 3000
     connection.readTimeout = 20000
+    try {
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        val root = JSONObject(text.ifBlank { "{}" })
+        if (code !in 200..299) {
+            throw IllegalStateException(
+                root.optString("error").ifBlank { "HTTP $code" },
+            )
+        }
+        return root
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun deleteJson(baseUrl: String, token: String, path: String): JSONObject {
+    val connection = URL("$baseUrl$path").openConnection() as HttpURLConnection
+    connection.requestMethod = "DELETE"
+    connection.setRequestProperty("Authorization", "Bearer $token")
+    connection.connectTimeout = 5000
+    connection.readTimeout = 15000
     try {
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream

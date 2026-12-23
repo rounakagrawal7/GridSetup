@@ -403,9 +403,33 @@ def _mg_available():
         return False
 
 
+def _mg_ensure():
+    if _mg_available():
+        return True, ""
+    from grid_core.deps import ensure_tool_package
+
+    for module_name, pip_name in (("gymnasium", "gymnasium"), ("minigrid", "minigrid")):
+        ok, message = ensure_tool_package(
+            module_name,
+            pip_name,
+            purpose="MiniGrid RL games",
+            tool_name="game",
+        )
+        if not ok:
+            return False, message
+    if _mg_available():
+        return True, ""
+    return False, "gymnasium/minigrid installed but could not be imported"
+
+
 def minigrid_status():
     if not _mg_available():
-        return "MiniGrid bridge NOT installed.\nRun: pip install gymnasium minigrid\nThen 'game minigrid envlist'."
+        ok, message = _mg_ensure()
+        if not ok:
+            return (
+                "MiniGrid bridge is not installed and could not be installed: "
+                f"{message}"
+            )
     return "MiniGrid bridge ready (gymnasium + minigrid found)."
 
 
@@ -558,5 +582,5 @@ def game_main(input_str=""):
             "  game minigrid status         MiniGrid RL bridge\n"
             "  game help                    this text\n"
             "\n"
-            "0 deps required for the world. For RL games run: pip install gymnasium minigrid")
+            "0 deps required for the world. MiniGrid RL games install gymnasium+minigrid automatically with approval.")
     return "Unknown segment '%s'. Try 'game help'." % top

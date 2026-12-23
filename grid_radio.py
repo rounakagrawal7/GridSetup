@@ -22,28 +22,32 @@ KIWI_FALLBACKS = [
 ]
 
 def _ensure_dep(pkg_name: str, import_name: str = ""):
-    """Import and return a module, auto-installing if missing"""
-    import importlib, subprocess, sys
+    """Import and return a module, installing it with GRID approval if missing."""
+    import importlib
+
     mod = import_name or pkg_name
     try:
         return importlib.import_module(mod)
     except ImportError:
-        sys.stderr.write(f"-> Installing {pkg_name}...\n")
-        try:
-            result = subprocess.run(
-                [sys.executable, "-m", "pip", "install", pkg_name],
-                capture_output=True, text=True, timeout=120,
-            )
-            if result.returncode == 0:
-                sys.stderr.write(f"-> {pkg_name} installed\n")
-                import importlib
+        from grid_core.deps import ensure_tool_package
+
+        ok, message = ensure_tool_package(
+            mod,
+            pkg_name,
+            purpose="SDR/radio features",
+            tool_name="radio",
+        )
+        if ok:
+            importlib.invalidate_caches()
+            try:
                 return importlib.import_module(mod)
-            sys.stderr.write(f"Failed to install {pkg_name}\n")
-            for line in result.stderr.strip().splitlines()[-3:]:
-                sys.stderr.write(f"  {line}\n")
-        except Exception as e:
-            sys.stderr.write(f"Error installing {pkg_name}: {e}\n")
-        raise ImportError(f"Required dependency '{pkg_name}' could not be installed. Run: pip install {pkg_name}")
+            except ImportError as exc:
+                raise ImportError(
+                    f"Required dependency '{pkg_name}' could not be imported: {exc}"
+                ) from exc
+        raise ImportError(
+            f"Required dependency '{pkg_name}' could not be installed: {message}"
+        )
 
 
 def _fetch(url: str, timeout: int = 10) -> str:

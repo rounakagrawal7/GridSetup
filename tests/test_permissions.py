@@ -105,6 +105,60 @@ class PermissionPolicyTests(unittest.TestCase):
         approved = PermissionPolicy({"auto_approve": ["email_send"]})
         self.assertTrue(approved.allow("email_send")[0])
 
+    def test_install_package_is_dangerous_and_approval_gated(self):
+        self.assertEqual(classify_tool("install_package"), "dangerous")
+        calls = []
+        policy = PermissionPolicy(
+            {"mode": "ask"},
+            approval_callback=lambda name, arg, risk: calls.append((name, arg, risk)) or "y",
+        )
+        allowed, _reason = policy.allow("install_package", "youtube-transcript-api")
+        self.assertTrue(allowed)
+        self.assertEqual(calls[0][0], "install_package")
+        self.assertIn("youtube-transcript-api", calls[0][1])
+        self.assertIn("user runtime", calls[0][2])
+
+        read_only = PermissionPolicy(
+            {"mode": "read_only"},
+            approval_callback=lambda *_args: calls.append(("should-not-ask",)) or "y",
+        )
+        blocked, reason = read_only.allow("install_package", "requests")
+        self.assertFalse(blocked)
+        self.assertIn("read-only", reason)
+        self.assertEqual(len(calls), 1)
+
+        denied = PermissionPolicy({"deny": ["install_package"]})
+        self.assertFalse(denied.allow("install_package", "requests")[0])
+        auto = PermissionPolicy({"auto_approve": ["install_package"]})
+        self.assertTrue(auto.allow("install_package", "requests")[0])
+
+    def test_install_package_rejects_invalid_spec_without_prompt(self):
+        calls = []
+        policy = PermissionPolicy(
+            {"mode": "ask"},
+            approval_callback=lambda *args: calls.append(args) or "y",
+        )
+        allowed, reason = policy.allow("install_package", "requests; rm -rf /")
+        self.assertFalse(allowed)
+        self.assertIn("invalid package", reason)
+        self.assertEqual(calls, [])
+
+    def test_auto_recovery_uses_package_install_approval(self):
+        calls = []
+        policy = PermissionPolicy(
+            {"mode": "ask"},
+            approval_callback=lambda name, arg, risk: calls.append((name, arg, risk)) or "yes",
+        )
+        allowed, _reason = policy.allow_package_install(
+            "youtube-transcript-api",
+            purpose="fetching YouTube transcripts",
+            tool_name="youtube_transcript",
+        )
+        self.assertTrue(allowed)
+        self.assertEqual(calls[0][0], "install_package")
+        self.assertIn("for youtube_transcript", calls[0][1])
+        self.assertIn("installs a Python package", calls[0][2])
+
 
 if __name__ == "__main__":
     unittest.main()

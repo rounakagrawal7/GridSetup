@@ -402,7 +402,7 @@ class GridOrchestrator:
              "Signal Cache (tile 'C') to win. Sub-commands: game world map, game world look, game world status, "
              "game world move <north|south|east|west>, game world take, game world inventory, game world attack, "
              "game world hunt, game world use <item>, game world rest, game world new. MINIGRID mode bridges "
-             "Gymnasium MiniGrid RL environments once 'pip install gymnasium minigrid' is done: "
+             "Gymnasium MiniGrid RL environments (GRID installs gymnasium+minigrid with approval on demand): "
              "game minigrid status, minigrid envlist, minigrid start, minigrid step, minigrid reset. "
              "Distill what you learn into L1/L2 memory for faster navigation and strategy next session.\n\n"
              "=== DNA EVOLUTION ROOMS (LEVEL 2) ===\n\n"

@@ -1,6 +1,6 @@
 # Prompt, tools and context
 
-GRID keeps all **94 tools** available without describing every tool on every
+GRID keeps all **95 tools** available without describing every tool on every
 model call. The default **compact** prompt is roughly 1.9k estimated tokens in
 text mode, or about 2.6k estimated tokens including the native schemas for the
 core tools (4 characters per token estimate). The previous layout was about

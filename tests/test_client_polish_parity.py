@@ -82,6 +82,33 @@ class ClientPolishParityTests(unittest.TestCase):
         ):
             self.assertIn(marker, alerts)
 
+    def test_clients_have_chat_delete_controls(self):
+        desktop = DESKTOP.read_text(encoding="utf-8")
+        android = (ANDROID_DIR / "MainActivity.kt").read_text(encoding="utf-8")
+        android_api = (ANDROID_DIR / "GridApi.kt").read_text(encoding="utf-8")
+        web_sidebar = (
+            ROOT / "web" / "src" / "components" / "Sidebar.tsx"
+        ).read_text(encoding="utf-8")
+        web_api = (ROOT / "web" / "src" / "api.ts").read_text(encoding="utf-8")
+        web_app = (ROOT / "web" / "src" / "App.tsx").read_text(encoding="utf-8")
+        for marker in (
+            "deleteThreadHistory",
+            "onThreadDelete",
+            "pendingDeleteThread",
+            "Delete this chat?",
+        ):
+            self.assertIn(marker, desktop)
+        for marker in ("deleteThread(", "deleteJson(", "/api/v1/threads/"):
+            self.assertIn(marker, android_api)
+        for marker in ("pendingDelete", "onDelete", "Delete this chat?"):
+            self.assertIn(marker, android)
+        for marker in ("onDeleteThread", "thread-delete-btn", "Delete this chat?"):
+            self.assertIn(marker, web_sidebar)
+        self.assertIn("export function deleteThread", web_api)
+        self.assertIn("method: \"DELETE\"", web_api)
+        self.assertIn("deleteThreadApi", web_app)
+        self.assertIn("onDeleteThread=", web_app)
+
 
 if __name__ == "__main__":
     unittest.main()

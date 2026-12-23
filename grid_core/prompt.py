@@ -1,6 +1,6 @@
 """Compact, cache-friendly prompt surfaces and tool discovery for GRID.
 
-The full 92-tool registry is still available to the agent, but only a small
+The full tool registry is still available to the agent, but only a small
 core set is described on every request.  Other tools live in a compact,
 grouped directory and are reached through ``tool_search`` / ``tool_describe``
 / ``tool_call`` (or native tool calling for the core set).
@@ -156,7 +156,15 @@ TOOL_GROUPS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
     (
         "system",
         "System, machines & ops",
-        ("system_info", "process_manager", "ops", "machines", "pio_build", "pilot"),
+        (
+            "system_info",
+            "process_manager",
+            "ops",
+            "machines",
+            "pio_build",
+            "pilot",
+            "install_package",
+        ),
     ),
     (
         "comms",
@@ -220,7 +228,7 @@ GROUP_KEYWORDS: Dict[str, str] = {
     "osint": "osint username people email domain camera cctv webcam dork sherlock open source intelligence",
     "media": "image ocr face vision video audio voice speech screenshot camera",
     "desktop": "mouse keyboard screen type click press desktop game ctf lab",
-    "system": "system hardware process machine ops audit storage run remote ssh docker",
+    "system": "system hardware process machine ops audit storage run remote ssh docker package pip install dependency runtime python provision",
     "comms": "email telegram comms message social moltbook send notify",
     "memory": "memory remember profile reference ref recall history",
     "skills": "skill catalog plugin mcp harness research last30days subagent delegate",

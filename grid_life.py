@@ -1108,7 +1108,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         from grid_db import GridDB
     except ImportError:
-        print("Error: duckdb is not installed. Run: pip install duckdb")
+        print("Error: duckdb is not installed. Restart GRID with --install-missing to install it automatically.")
         return 1
 
     db_path = os.environ.get("GRID_DB_PATH") or os.path.join(

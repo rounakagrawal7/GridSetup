@@ -22,7 +22,7 @@ class LoadBenchmarkTests(unittest.TestCase):
             self.assertGreaterEqual(report["metrics"][name]["avg_ms"], 0.0)
             self.assertEqual(report["metrics"][name]["iterations"], 2)
         self.assertGreaterEqual(report["tools"]["registry_count"], 94)
-        self.assertEqual(report["tools"]["registry_count"], 94)
+        self.assertEqual(report["tools"]["registry_count"], 95)
         self.assertGreater(report["prompt"]["visible_tool_count"], 50)
         self.assertNotIn("cold_import_ms", report["metrics"])
         for name, budget in BUDGETS.items():

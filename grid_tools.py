@@ -32,7 +32,14 @@ from rich.console import Console
 
 from grid_agent_social import moltbook_social
 from grid_core.config import PERSONA_FILE, load_config
-from grid_core.deps import pip_install as _pip_install_core
+from grid_core.deps import (
+    install_missing_package,
+    module_available,
+    normalize_package_spec,
+    package_for_module,
+    pip_install as pip_install_package,
+)
+from grid_core.paths import user_packages_dir
 from grid_core.input import prompt_input
 from grid_core.prompt import (
     annotate_entry,
@@ -155,16 +162,74 @@ def bind_runtime(namespace: dict) -> None:
             setattr(module, key, namespace[key])
 
 
+def _ensure_package(
+    import_name: str,
+    pip_name: str = "",
+    purpose: str = "",
+    tool_name: str = "",
+) -> tuple[bool, str]:
+    """Install one missing optional dependency with approval, then refresh."""
+    if module_available(import_name):
+        return True, f"{import_name} is already available"
+    ok, message = install_missing_package(
+        import_name,
+        pip_name or package_for_module(import_name),
+        console=console,
+        policy=Tools.current_policy(),
+        purpose=purpose,
+        tool_name=tool_name,
+    )
+    if ok:
+        try:
+            refresh_optional_imports()
+        except Exception as exc:
+            note_swallowed(exc)
+    return ok, message
+
+
 def _pip_install(pip_name: str) -> bool:
-    return _pip_install_core(pip_name, console=console)
+    """Approval-gated package install into GRID's persistent user runtime."""
+    try:
+        ok, message = install_missing_package(
+            "",
+            pip_name,
+            console=console,
+            policy=Tools.current_policy(),
+        )
+    except Exception as exc:
+        console.print(f"  [red][x] Could not install {pip_name}: {exc}[/red]")
+        return False
+    if ok:
+        try:
+            refresh_optional_imports()
+        except Exception as exc:
+            note_swallowed(exc)
+    else:
+        console.print(f"  [yellow][!] {message}[/yellow]")
+    return ok
+
+
+def _ensure_pyautogui(tool_name: str) -> tuple[bool, str]:
+    if HAS_PYAUTOGUI:
+        return True, ""
+    ok, message = _ensure_package(
+        "pyautogui",
+        "pyautogui",
+        purpose="desktop control",
+        tool_name=tool_name,
+    )
+    return bool(ok and HAS_PYAUTOGUI), message
 
 
 def refresh_optional_imports() -> None:
-    """Re-attempt optional imports after ``--install-missing`` installs them."""
+    """Re-attempt optional imports after packages are installed."""
     global HAS_REQUESTS, HAS_BEAUTIFULSOUP, HAS_DUCKDUCKGO
     global HAS_PYAUTOGUI, HAS_OLLAMA
     global _requests, _BeautifulSoup, _DDGS, _pag, _ollama
 
+    import importlib
+
+    importlib.invalidate_caches()
     try:
         import requests as _requests_module
 
@@ -577,12 +642,25 @@ class Tools:
             return result
         except ImportError as e:
             pkg = str(e).split("'")[1] if "'" in str(e) else ""
-            if pkg and pkg not in ("os", "sys", "json", "re", "time", "datetime", "subprocess", "shutil", "socket", "shlex", "pathlib"):
-                console.print(f"  [yellow][!] Missing module '{pkg}', attempting auto-install...[/yellow]")
-                if _pip_install(pkg):
-                    from importlib import import_module
-                    import_module(pkg)
-                    return Tools.execute(tool_name, tool_input)
+            if pkg and pkg.split(".")[0] not in (
+                "os", "sys", "json", "re", "time", "datetime", "subprocess",
+                "shutil", "socket", "shlex", "pathlib", "importlib", "typing",
+            ):
+                console.print(
+                    f"  [yellow][!] Missing module '{pkg}', requesting approval to install...[/yellow]"
+                )
+                ok, message = _ensure_package(
+                    pkg,
+                    package_for_module(pkg),
+                    purpose=f"running {tool_name}",
+                    tool_name=tool_name,
+                )
+                if ok:
+                    try:
+                        return Tools.execute(tool_name, tool_input)
+                    except ImportError as retry_exc:
+                        return f"Error: {retry_exc} after installing {pkg}"
+                return f"Error: {e} ({message})"
             return f"Error: {e}"
 
     # ── existing tools ───────────────────────────────────────
@@ -799,7 +877,14 @@ class Tools:
             if cached:
                 return cached
         if not HAS_REQUESTS:
-            return "Error: 'requests' package required. Install: pip install requests"
+            ok, message = _ensure_package(
+                "requests",
+                "requests",
+                purpose="fetching web pages",
+                tool_name="web_fetch",
+            )
+            if not ok or not HAS_REQUESTS:
+                return f"Error: 'requests' is required to fetch web pages: {message}"
         try:
             resp = safe_request(
                 _requests,
@@ -1428,10 +1513,18 @@ class Tools:
         try:
             from PIL import ImageGrab
         except ImportError:
-            if _pip_install("pillow"):
+            ok, message = _ensure_package(
+                "PIL",
+                "pillow",
+                purpose="capturing screenshots",
+                tool_name="screenshot",
+            )
+            if not ok:
+                return f"Error: 'pillow' is required for screenshots: {message}"
+            try:
                 from PIL import ImageGrab
-            else:
-                return "Error: 'pillow' required for screenshots."
+            except ImportError as exc:
+                return f"Error: 'pillow' could not be imported after install: {exc}"
         try:
             path = f"screenshot_{datetime.now():%Y%m%d_%H%M%S}.png"
             img = ImageGrab.grab()
@@ -1483,9 +1576,27 @@ class Tools:
             return "Error: Could not extract YouTube video ID from the provided URL."
         try:
             from youtube_transcript_api import YouTubeTranscriptApi
-            transcript_list = YouTubeTranscriptApi().fetch(video_id)
         except ImportError:
-            return "Error: 'youtube-transcript-api' not installed. Run: pip install youtube-transcript-api"
+            ok, message = _ensure_package(
+                "youtube_transcript_api",
+                "youtube-transcript-api",
+                purpose="fetching YouTube transcripts",
+                tool_name="youtube_transcript",
+            )
+            if not ok:
+                return (
+                    "Error: 'youtube-transcript-api' is required to fetch YouTube "
+                    f"transcripts and could not be installed automatically: {message}"
+                )
+            try:
+                from youtube_transcript_api import YouTubeTranscriptApi
+            except ImportError as exc:
+                return (
+                    "Error: 'youtube-transcript-api' was installed but could not "
+                    f"be imported: {exc}"
+                )
+        try:
+            transcript_list = YouTubeTranscriptApi().fetch(video_id)
         except Exception as e:
             return f"Error fetching transcript: {e}"
         lines = []
@@ -1759,7 +1870,14 @@ Comment Data:
         if not spec:
             return "Error: Expected format: METHOD URL [body]"
         if not HAS_REQUESTS:
-            return "Error: 'requests' package required."
+            ok, message = _ensure_package(
+                "requests",
+                "requests",
+                purpose="making HTTP requests",
+                tool_name="http_request",
+            )
+            if not ok or not HAS_REQUESTS:
+                return f"Error: 'requests' is required for HTTP requests: {message}"
         parts = shlex.split(spec)
         method = parts[0].upper()
         url = parts[1] if len(parts) > 1 else ""
@@ -1820,11 +1938,20 @@ Comment Data:
             import pandas as pd
             import numpy as np
         except ImportError:
-            if _pip_install("pandas"):
+            for module_name, pip_name in (("pandas", "pandas"), ("numpy", "numpy")):
+                ok, message = _ensure_package(
+                    module_name,
+                    pip_name,
+                    purpose="data analysis",
+                    tool_name="data_analyze",
+                )
+                if not ok:
+                    return f"Error: '{pip_name}' is required for data analysis: {message}"
+            try:
                 import pandas as pd
                 import numpy as np
-            else:
-                return "Error: 'pandas' package required for data analysis."
+            except ImportError as exc:
+                return f"Error: data analysis packages could not be imported after install: {exc}"
         try:
             data = None
             source_desc = spec[:80]
@@ -2040,7 +2167,9 @@ Comment Data:
     @staticmethod
     def _mouse_move(coords: str) -> str:
         if not HAS_PYAUTOGUI:
-            return "Error: 'pyautogui' required. Install: pip install pyautogui"
+            ok, message = _ensure_pyautogui("mouse_move")
+            if not ok:
+                return f"Error: 'pyautogui' is required for mouse control: {message}"
         try:
             parts = coords.replace(",", " ").split()
             if len(parts) < 2:
@@ -2054,7 +2183,9 @@ Comment Data:
     @staticmethod
     def _mouse_click(spec: str) -> str:
         if not HAS_PYAUTOGUI:
-            return "Error: 'pyautogui' required. Install: pip install pyautogui"
+            ok, message = _ensure_pyautogui("mouse_click")
+            if not ok:
+                return f"Error: 'pyautogui' is required for mouse control: {message}"
         try:
             parts = spec.strip().lower().split()
             button = "left"
@@ -2078,7 +2209,9 @@ Comment Data:
     @staticmethod
     def _mouse_scroll(amount: str) -> str:
         if not HAS_PYAUTOGUI:
-            return "Error: 'pyautogui' required. Install: pip install pyautogui"
+            ok, message = _ensure_pyautogui("mouse_scroll")
+            if not ok:
+                return f"Error: 'pyautogui' is required for mouse control: {message}"
         try:
             amount = int(amount.strip())
             _pag.scroll(amount)
@@ -2089,7 +2222,9 @@ Comment Data:
     @staticmethod
     def _mouse_pos(_unused: str = "") -> str:
         if not HAS_PYAUTOGUI:
-            return "Error: 'pyautogui' required. Install: pip install pyautogui"
+            ok, message = _ensure_pyautogui("mouse_pos")
+            if not ok:
+                return f"Error: 'pyautogui' is required for mouse control: {message}"
         try:
             x, y = _pag.position()
             return f"Mouse position: ({x}, {y})"
@@ -2099,7 +2234,9 @@ Comment Data:
     @staticmethod
     def _type_text(text: str) -> str:
         if not HAS_PYAUTOGUI:
-            return "Error: 'pyautogui' required. Install: pip install pyautogui"
+            ok, message = _ensure_pyautogui("type_text")
+            if not ok:
+                return f"Error: 'pyautogui' is required for keyboard/typing control: {message}"
         try:
             _pag.typewrite(text, interval=0.05)
             return f"Typed: {text[:50]}{'...' if len(text) > 50 else ''}"
@@ -2149,19 +2286,53 @@ Comment Data:
                     return f"Pressed: {parts[0]}"
                 _pag.hotkey(*parts)
                 return f"Hotkey: {'+'.join(parts)}"
-            return "Error: Need 'keyboard' or 'pyautogui' for key presses."
+            ok, message = _ensure_pyautogui("press_keys")
+            if ok and HAS_PYAUTOGUI:
+                if len(parts) == 1:
+                    _pag.press(parts[0])
+                    return f"Pressed: {parts[0]}"
+                _pag.hotkey(*parts)
+                return f"Hotkey: {'+'.join(parts)}"
+            return (
+                "Error: key presses need 'keyboard' or 'pyautogui': "
+                f"{message}"
+            )
         except Exception as e:
             return f"Error: {e}"
 
     @staticmethod
     def _screen_res(_unused: str = "") -> str:
         if not HAS_PYAUTOGUI:
-            return "Error: 'pyautogui' required. Install: pip install pyautogui"
+            ok, message = _ensure_pyautogui("screen_res")
+            if not ok:
+                return f"Error: 'pyautogui' is required for screen resolution: {message}"
         try:
             w, h = _pag.size()
             return f"Screen resolution: {w}x{h}"
         except Exception as e:
             return f"Error: {e}"
+
+    @staticmethod
+    def _install_package(spec: str) -> str:
+        """Install one optional PyPI package into GRID's persistent user runtime."""
+        try:
+            package = normalize_package_spec(spec)
+        except ValueError as exc:
+            return f"Error: {exc}"
+        if pip_install_package(package, console=console):
+            try:
+                refresh_optional_imports()
+            except Exception as exc:
+                note_swallowed(exc)
+            return (
+                f"Installed '{package}' into GRID's persistent user runtime "
+                f"({user_packages_dir()}). It is importable now and will "
+                "survive GRID updates."
+            )
+        return (
+            f"Error: could not install '{package}'. Check the package name and "
+            "network connection, then try again."
+        )
 
     # ── skill management tools ───────────────────────────────
 
@@ -2786,6 +2957,7 @@ def register_tools() -> None:
     Tools._reg("type_text",        Tools._type_text,        "Type text at current cursor position", "text to type")
     Tools._reg("press_keys",       Tools._press_keys,       "Press key or keyboard shortcut", "'enter' or 'ctrl c' or 'alt tab'")
     Tools._reg("screen_res",       Tools._screen_res,      "Get screen resolution", "(ignored)")
+    Tools._reg("install_package", Tools._install_package, "Install an optional Python package (PyPI requirement) into GRID's persistent user runtime. Approval required; installed packages are importable immediately and survive GRID updates.", "PyPI package name (e.g. youtube-transcript-api or markitdown[pdf,docx])")
     Tools._reg("comms",            Tools._comms,           "Communication tools reference. Type 'comms' or 'comms help' for a full list of all netcat, telegram, email, and pocketbase commands with examples.", "help or a specific command name")
     Tools._reg("nc_listen",        Tools._nc_listen,       "Advanced TCP/UDP listener with SSL, multi-connection, hex dump, response reply", "port [--udp] [--ssl] [--count N] [--timeout N] [--hex] [--response msg]")
     Tools._reg("nc_connect",       Tools._nc_connect,      "Advanced TCP/UDP client with SSL, hex dump, wait/read modes", "host port [--send msg] [--ssl] [--udp] [--timeout N] [--hex] [--wait]")
@@ -2842,7 +3014,7 @@ def register_tools() -> None:
     Tools._reg("micro",              micro_main,              "Microcontroller connectivity: connect to ESP32/Arduino/LoRa via serial (USB) or TCP/IP (WiFi). Scan serial ports, send commands, read sensor data, monitor serial output, control pins/relays/LEDs. All sub-commands: scan, connect, disconnect, send, read, monitor, info, lora. Use 'micro help' for full reference.", "'micro scan' or 'micro connect COM3' or 'micro send LED ON' or 'micro read 5' or 'micro lora send hello' or 'micro help'")
     Tools._reg("satellite",          satellite_main,          "Satellite tracking: ISS position/location/crew, satellite passes by lat/lon, satellite position in sky/altitude, TLE element sets for any NORAD ID, search satellite catalog, list by group (weather/gps/starlink/etc), analyze orbital data. All sub-commands: iss, position, passes, tle, search, list, analyze. Use 'satellite help' for full reference.", "'satellite iss' or 'satellite position 25544' or 'satellite passes 51.5 -0.1 25544' or 'satellite tle 25544' or 'satellite search hubble' or 'satellite list weather' or 'satellite help'")
     Tools._reg("ctf",                ctf_tool,                "Local Capture-The-Flag sandbox for GRID to play: spawn isolated vulnerable challenges on this machine (SQL injection, python env-var jail, base64 hidden file, ROT13 cipher, localhost banner grab). Fully offline — artifacts under ./ctf_range/. Commands: start, status, hint, submit <flag>, score, reset, list, help. Use for autonomous practice and to distill memory with exploit scenarios.", "'ctf start' or 'ctf start sql_injection' or 'ctf submit GRID_CTF{...}' or 'ctf score'")
-    Tools._reg("game",               game_tool,               "Playable game environments for GRID. Two modes: WORLD — an open-world exploration sandbox (GRADDR) where you move (north/south/east/west), look, take items, hunt monsters, and must reach the Signal Cache (tile 'C') to win; no dependencies, state persists under ./game_state/. Commands: world map, world look, world status, world move <dir>, world take, world inventory, world attack, world hunt, world rest, world use <item>, world new, world help. MINIGRID — bridge to Gymnasium MiniGrid RL benchmarks (needs pip install gymnasium minigrid): minigrid status, minigrid envlist, minigrid start <env>, minigrid step [action], minigrid reset. Use for autonomous play and to distill memory with strategy scenarios.", "'game world map' or 'game world move north' or 'game world attack' or 'game minigrid start MiniGrid-Empty-8x8-v0' or 'game minigrid step forward' or 'game help'")
+    Tools._reg("game",               game_tool,               "Playable game environments for GRID. Two modes: WORLD — an open-world exploration sandbox (GRADDR) where you move (north/south/east/west), look, take items, hunt monsters, and must reach the Signal Cache (tile 'C') to win; no dependencies, state persists under ./game_state/. Commands: world map, world look, world status, world move <dir>, world take, world inventory, world attack, world hunt, world rest, world use <item>, world new, world help. MINIGRID — bridge to Gymnasium MiniGrid RL benchmarks (GRID installs gymnasium+minigrid with approval on demand): minigrid status, minigrid envlist, minigrid start <env>, minigrid step [action], minigrid reset. Use for autonomous play and to distill memory with strategy scenarios.", "'game world map' or 'game world move north' or 'game world attack' or 'game minigrid start MiniGrid-Empty-8x8-v0' or 'game minigrid step forward' or 'game help'")
     Tools._reg_meta(
         "skills_list",
         Tools._skills_list,

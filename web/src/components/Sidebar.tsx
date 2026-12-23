@@ -20,6 +20,7 @@ import {
   Settings,
   Settings2,
   Square,
+  Trash2,
   X,
 } from "lucide-react";
 import type {
@@ -50,6 +51,7 @@ export function Sidebar({
   activeThreadId,
   onNewThread,
   onOpenThread,
+  onDeleteThread,
   onRefreshThreads,
   onModelChange,
   onOpenProvider,
@@ -69,6 +71,7 @@ export function Sidebar({
   activeThreadId: string;
   onNewThread: () => void;
   onOpenThread: (id: string) => void;
+  onDeleteThread: (id: string) => void;
   onRefreshThreads: () => void;
   onModelChange: (model: string) => void;
   onOpenProvider: () => void;
@@ -81,6 +84,7 @@ export function Sidebar({
   onClose: () => void;
 }) {
   const [switching, setSwitching] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const backend =
     providerInfo?.provider || modelInfo?.backend || health?.backend || "";
   const isLocal = ["ollama", "lm_studio", "magnitude"].includes(backend);
@@ -235,25 +239,64 @@ export function Sidebar({
           </div>
         ) : (
           threads.map((thread) => (
-            <button
-              type="button"
-              key={thread.id}
-              className={`thread-item ${thread.id === activeThreadId ? "active" : ""}`}
-              onClick={() => {
-                onOpenThread(thread.id);
-                onClose();
-              }}
-            >
-              <span className="thread-indicator" />
-              <span className="thread-body">
-                <span className="thread-title">
-                  {thread.title || "Untitled briefing"}
-                </span>
-                <span className="thread-meta">
-                  {thread.message_count} messages · {formatTime(thread.updated_at)}
-                </span>
-              </span>
-            </button>
+            <div className="thread-row" key={thread.id}>
+              {confirmDeleteId === thread.id ? (
+                <div className="thread-delete-confirm">
+                  <span className="thread-delete-question">Delete this chat?</span>
+                  <div className="thread-delete-actions">
+                    <button
+                      type="button"
+                      className="thread-confirm-delete"
+                      onClick={() => {
+                        setConfirmDeleteId(null);
+                        onDeleteThread(thread.id);
+                      }}
+                    >
+                      Delete
+                    </button>
+                    <button
+                      type="button"
+                      className="thread-confirm-cancel"
+                      onClick={() => setConfirmDeleteId(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className={`thread-item ${
+                      thread.id === activeThreadId ? "active" : ""
+                    }`}
+                    onClick={() => {
+                      onOpenThread(thread.id);
+                      onClose();
+                    }}
+                  >
+                    <span className="thread-indicator" />
+                    <span className="thread-body">
+                      <span className="thread-title">
+                        {thread.title || "Untitled briefing"}
+                      </span>
+                      <span className="thread-meta">
+                        {thread.message_count} messages · {formatTime(thread.updated_at)}
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="thread-delete-btn"
+                    aria-label={`Delete chat ${thread.title || "Untitled"}`}
+                    title="Delete chat"
+                    onClick={() => setConfirmDeleteId(thread.id)}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </>
+              )}
+            </div>
           ))
         )}
       </div>

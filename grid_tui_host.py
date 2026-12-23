@@ -196,6 +196,10 @@ class HostClient:
         thread = quote(str(thread_id), safe="")
         return self._request("GET", f"/api/v1/threads/{thread}")
 
+    def delete_thread(self, thread_id: str) -> dict:
+        thread = quote(str(thread_id), safe="")
+        return self._request("DELETE", f"/api/v1/threads/{thread}")
+
     def runs(self, active_only: bool = False, thread_id: str = "") -> dict:
         params: dict[str, str] = {}
         if active_only:

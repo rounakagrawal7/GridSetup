@@ -87,7 +87,7 @@ class CommandHandlersMixin:
         tools = getattr(self.runtime, "Tools", None)
         recaller = getattr(tools, "recaller", None) if tools is not None else None
         if recaller is None:
-            return "Memory layer not active (needs duckdb). Run: pip install duckdb"
+            return "Memory layer not active (needs duckdb). Restart GRID with --install-missing to install DuckDB automatically."
         sub = args.strip()
         low = sub.lower()
         if low in ("", "status", "show"):
@@ -213,7 +213,7 @@ class CommandHandlersMixin:
         tools = getattr(self.runtime, "Tools", None)
         life = getattr(tools, "life", None) if tools is not None else None
         if life is None:
-            return "GRID Life needs DuckDB. Run: pip install duckdb"
+            return "GRID Life needs DuckDB. Restart GRID with --install-missing to install DuckDB automatically."
         body = args.strip()
         if not body:
             return (

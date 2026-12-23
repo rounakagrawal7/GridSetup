@@ -137,7 +137,7 @@ class FakeRecaller:
 
 class PromptSurfaceTests(unittest.TestCase):
     def test_tool_metadata_and_core_set_preserved(self):
-        self.assertEqual(len(Tools.registry), 94)
+        self.assertEqual(len(Tools.registry), 95)
         self.assertEqual(len(Tools.meta_registry), 4)
         for name, info in Tools.registry.items():
             for key in (
@@ -163,7 +163,7 @@ class PromptSurfaceTests(unittest.TestCase):
         self.assertNotIn("browser", CORE_TOOLS)
         registered_core = [name for name in CORE_TOOLS if name in Tools.registry]
         self.assertEqual(len(registered_core), 12)
-        self.assertEqual(len(Tools.registry) - len(registered_core), 82)
+        self.assertEqual(len(Tools.registry) - len(registered_core), 83)
 
     def test_visible_tools_respect_enabled_and_policy_deny(self):
         registry = Tools.all_registry()

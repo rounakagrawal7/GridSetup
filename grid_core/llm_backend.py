@@ -85,7 +85,7 @@ class LLMBackend:
     def _init_client(self):
         if self.type in OPENAI_COMPATIBLE_BACKENDS:
             if not _agent().HAS_OPENAI:
-                _agent().console.print("[red][x] 'openai' package required. Install: pip install openai[/red]")
+                _agent().console.print("[red][x] 'openai' package required. Restart GRID with --install-missing to install it automatically.[/red]")
                 sys.exit(1)
             cfg = _agent().load_config()
             key_name = OPENAI_PROVIDER_KEY_FIELDS.get(self.type, "")
@@ -115,7 +115,7 @@ class LLMBackend:
             self._client = _agent().OpenAI(base_url=self.base_url, api_key=api_key)
         else:
             if not _agent().HAS_OLLAMA:
-                _agent().console.print("[red][x] 'ollama' package required. Install: pip install ollama[/red]")
+                _agent().console.print("[red][x] 'ollama' package required. Restart GRID with --install-missing to install it automatically.[/red]")
                 sys.exit(1)
             try:
                 self._client = _agent()._ollama.Client(host=self.base_url)

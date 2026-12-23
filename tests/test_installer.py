@@ -39,6 +39,7 @@ class InstallerBuilderTests(unittest.TestCase):
             lines = pth.read_text(encoding="utf-8").splitlines()
             self.assertIn("Lib\\site-packages", lines)
             self.assertIn("..\\..", lines)
+            self.assertIn("..\\..\\..\\user-packages", lines)
             self.assertIn("import site", lines)
             self.assertNotIn("#import site", lines)
 

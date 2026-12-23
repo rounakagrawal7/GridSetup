@@ -2036,6 +2036,105 @@ class APITestCase(unittest.TestCase):
         after = requests.get(f"{self.base}/threads", headers=self.headers).json()
         self.assertEqual(after["threads"], [])
 
+    def test_delete_thread_only_deletes_target_chat(self):
+        self.server.threads.put(
+            "thr_keep", [{"role": "user", "content": "keep me"}]
+        )
+        self.server.threads.put(
+            "thr_del", [{"role": "user", "content": "delete me"}]
+        )
+        missing = requests.delete(
+            f"{self.base}/threads/thr_missing",
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(missing.status_code, 404)
+        unauth = requests.delete(
+            f"{self.base}/threads/thr_del", timeout=5
+        )
+        self.assertEqual(unauth.status_code, 401)
+        response = requests.delete(
+            f"{self.base}/threads/thr_del",
+            headers=self.headers,
+            timeout=5,
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["deleted"], "thr_del")
+        self.assertIn("Memory", payload["message"])
+        rows = requests.get(
+            f"{self.base}/threads", headers=self.headers, timeout=5
+        ).json()["threads"]
+        self.assertEqual([row["id"] for row in rows], ["thr_keep"])
+        self.assertEqual(
+            requests.get(
+                f"{self.base}/threads/thr_del",
+                headers=self.headers,
+                timeout=5,
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            requests.delete(
+                f"{self.base}/threads/thr_del",
+                headers=self.headers,
+                timeout=5,
+            ).status_code,
+            404,
+        )
+        self.assertIsNotNone(self.server.threads.get("thr_keep"))
+
+    def test_tools_run_missing_dependency_requires_package_approval(self):
+        original_config = self.server.config
+        self.server.config = {
+            **original_config,
+            "permissions": {"mode": "ask"},
+        }
+        missing = [("youtube_transcript_api", "youtube-transcript-api")]
+        try:
+            with mock.patch(
+                "grid_core.deps.missing_tool_packages", return_value=missing
+            ):
+                blocked = requests.post(
+                    f"{self.base}/tools/run",
+                    json={
+                        "name": "youtube_transcript",
+                        "input": "https://youtu.be/dQw4w9WgXcQ",
+                    },
+                    headers=self.headers,
+                    timeout=5,
+                )
+            self.assertEqual(blocked.status_code, 409)
+            body = blocked.json()
+            self.assertTrue(body["approval_required"])
+            self.assertEqual(body["package"], "youtube-transcript-api")
+            self.assertIn("installs Python package", body["risk"])
+
+            def fake_execute(name, tool_input):
+                allowed, _reason = Tools.current_policy().allow_package_install(
+                    "youtube-transcript-api"
+                )
+                return "package-approved" if allowed else "package-denied"
+
+            with mock.patch(
+                "grid_core.deps.missing_tool_packages", return_value=missing
+            ), mock.patch.object(Tools, "execute", side_effect=fake_execute):
+                allowed = requests.post(
+                    f"{self.base}/tools/run",
+                    json={
+                        "name": "youtube_transcript",
+                        "input": "https://youtu.be/dQw4w9WgXcQ",
+                        "approve": True,
+                    },
+                    headers=self.headers,
+                    timeout=5,
+                )
+            self.assertEqual(allowed.status_code, 200)
+            self.assertEqual(allowed.json()["result"], "package-approved")
+        finally:
+            self.server.config = original_config
+
     def test_tool_result_is_not_duplicated_as_text(self):
         saved_registry = dict(Tools.registry)
         saved_enabled = set(Tools.enabled)

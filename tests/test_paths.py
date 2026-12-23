@@ -70,6 +70,33 @@ class RuntimeHomeTests(unittest.TestCase):
                 (home / "third_party" / "ffmpeg_skill" / "LICENSE").is_file()
             )
 
+    def test_user_packages_override_and_sys_path_injection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp).resolve()
+            with mock.patch.dict(
+                os.environ,
+                {"GRID_USER_PACKAGES": tmp, "GRID_HOME": str(target / "ignored")},
+            ):
+                self.assertEqual(paths.user_packages_dir(), target)
+                added = paths.ensure_user_packages_on_path()
+                self.assertEqual(added, target)
+                self.assertIn(str(target), paths.sys.path)
+                try:
+                    paths.ensure_user_packages_on_path()
+                    self.assertEqual(paths.sys.path.count(str(target)), 1)
+                finally:
+                    while str(target) in paths.sys.path:
+                        paths.sys.path.remove(str(target))
+
+    def test_user_packages_default_stays_outside_app_payload(self):
+        with mock.patch.dict(
+            os.environ,
+            {"GRID_USER_PACKAGES": "", "LOCALAPPDATA": r"C:\Users\Test\AppData\Local"},
+        ):
+            target = paths.user_packages_dir()
+        self.assertEqual(target.name, "user-packages")
+        self.assertNotIn("app", [part.lower() for part in target.parts])
+
 
 if __name__ == "__main__":
     unittest.main()

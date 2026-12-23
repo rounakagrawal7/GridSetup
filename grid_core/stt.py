@@ -82,8 +82,9 @@ def stt_status(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     hint = ""
     if not backend:
         hint = (
-            "Install faster-whisper (pip install faster-whisper) or the whisper "
-            "CLI, or use browser dictation in a supported browser."
+            "Install faster-whisper with GRID's install_package faster-whisper "
+            "(or --install-missing), or use the whisper CLI, or use browser "
+            "dictation in a supported browser."
         )
     return {
         "enabled": bool(policy["enabled"]),
@@ -122,8 +123,9 @@ def transcribe_audio(
     if not backend:
         raise SttError(
             "No local speech-to-text engine is installed. Install "
-            "faster-whisper (pip install faster-whisper) or the whisper CLI, "
-            "or use browser dictation."
+            "faster-whisper with GRID's install_package faster-whisper (or "
+            "--install-missing) or use the whisper CLI, or use browser "
+            "dictation."
         )
     lang = str(language or policy["language"] or "").strip() or None
     path = Path(audio_path)

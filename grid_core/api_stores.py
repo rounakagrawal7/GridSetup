@@ -100,6 +100,15 @@ class ThreadStore:
             }
             self._save()
 
+    def delete(self, thread_id: str) -> bool:
+        """Delete one saved thread only; memory and persona live elsewhere."""
+        with self._lock:
+            if thread_id not in self._threads:
+                return False
+            self._threads.pop(thread_id, None)
+            self._save()
+            return True
+
     def clear(self) -> int:
         """Delete saved threads only; memory and persona live elsewhere."""
         with self._lock:

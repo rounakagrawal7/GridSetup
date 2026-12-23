@@ -62,6 +62,33 @@ def runtime_home() -> Path:
     return base / "grid"
 
 
+def user_packages_dir() -> Path:
+    """Persistent optional-package directory, kept outside the installer payload."""
+    override = os.environ.get("GRID_USER_PACKAGES", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    if sys.platform.startswith("win"):
+        base = Path(
+            os.environ.get("LOCALAPPDATA")
+            or (Path.home() / "AppData" / "Local")
+        )
+        return base / "GRID" / "user-packages"
+    base = Path(
+        os.environ.get("XDG_DATA_HOME")
+        or (Path.home() / ".local" / "share")
+    )
+    return base / "grid" / "user-packages"
+
+
+def ensure_user_packages_on_path() -> Path:
+    """Add the persistent user package directory to ``sys.path`` if needed."""
+    target = user_packages_dir()
+    text = str(target)
+    if text not in sys.path:
+        sys.path.append(text)
+    return target
+
+
 def _write_default_config(path: Path) -> None:
     if path.exists():
         return

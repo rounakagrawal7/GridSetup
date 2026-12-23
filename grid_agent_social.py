@@ -150,7 +150,20 @@ class MoltbookClient:
         return headers
 
     def _request(self, method: str, path: str, data: Optional[dict] = None, params: Optional[dict] = None) -> str:
-        import requests
+        try:
+            import requests
+        except ImportError:
+            from grid_core.deps import ensure_tool_package
+
+            ok, message = ensure_tool_package(
+                "requests",
+                "requests",
+                purpose="Moltbook social API requests",
+                tool_name="social",
+            )
+            if not ok:
+                return f"Error: requests is required for social requests: {message}"
+            import requests
         url = f"{self.base}{path}"
         try:
             r = requests.request(method, url, headers=self._headers(), json=data, params=params, timeout=30)
@@ -161,8 +174,6 @@ class MoltbookClient:
                 return f"Error ({r.status_code}): {json.dumps(err)}"
             except (json.JSONDecodeError, ValueError):
                 return f"Error ({r.status_code}): {r.text[:500]}"
-        except ImportError:
-            return "Error: requests module not available. Run: pip install requests"
         except Exception as e:
             return f"Error: {e}"
 
@@ -1946,7 +1957,19 @@ def _social_analyze() -> str:
         import pandas as pd
         import numpy as np
     except ImportError:
-        return "Error: pandas is required for 'social analyze'. Run: pip install pandas numpy"
+        from grid_core.deps import ensure_tool_package
+
+        for module_name, pip_name in (("pandas", "pandas"), ("numpy", "numpy")):
+            ok, message = ensure_tool_package(
+                module_name,
+                pip_name,
+                purpose="Moltbook social analysis",
+                tool_name="social",
+            )
+            if not ok:
+                return f"Error: '{pip_name}' is required for 'social analyze': {message}"
+        import pandas as pd
+        import numpy as np
 
     # 1. Profile card
     lines.append("\n[bold][1] PROFILE CARD[/]")
@@ -2019,7 +2042,17 @@ def _analyze_panel():
     try:
         import pandas as pd
     except ImportError:
-        return Panel("pandas required: pip install pandas numpy", border_style="green")
+        from grid_core.deps import ensure_tool_package
+
+        ok, message = ensure_tool_package(
+            "pandas",
+            "pandas",
+            purpose="Moltbook social analysis",
+            tool_name="social",
+        )
+        if not ok:
+            return Panel(f"pandas is required for social analysis: {message}", border_style="green")
+        import pandas as pd
 
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
     inner = []

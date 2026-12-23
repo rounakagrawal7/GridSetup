@@ -766,6 +766,7 @@ private fun App(
     var commandBusy by remember { mutableStateOf(false) }
     var confirmShutdown by remember { mutableStateOf(false) }
     var confirmClearHistory by remember { mutableStateOf(false) }
+    var pendingDeleteThread by remember { mutableStateOf<ThreadSummary?>(null) }
     var status by remember { mutableStateOf("Ready") }
     var threadId by remember { mutableStateOf(GridAgentClient.newThreadId()) }
     var model by remember { mutableStateOf("") }
@@ -1674,6 +1675,41 @@ private fun App(
         }
     }
 
+    fun removeThread(id: String) {
+        if (id == threadId && busy) {
+            items.add(GridItem.Note("Stop the current response before deleting this chat."))
+            return
+        }
+        if (commandBusy) return
+        scope.launch {
+            commandBusy = true
+            status = "Deleting chat..."
+            try {
+                val message = withContext(Dispatchers.IO) {
+                    deleteThreadHistory(baseUrl, token, id)
+                }
+                threads = threads.filterNot { it.id == id }
+                if (id == threadId) {
+                    threadId = GridAgentClient.newThreadId()
+                    items.clear()
+                }
+                items.add(GridItem.Note(message))
+                status = "Ready"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                items.add(
+                    GridItem.Error(
+                        "Could not delete chat: ${connectionAwareMessage(error, baseUrl)}"
+                    )
+                )
+                status = "Error"
+            } finally {
+                commandBusy = false
+            }
+        }
+    }
+
     fun sendUiAction(surfaceId: String, action: String, payload: String) {
         scope.launch {
             try {
@@ -1877,6 +1913,7 @@ private fun App(
                 showPilot = false
             },
             onThreadOpen = { openThread(it) },
+            onThreadDelete = { id -> pendingDeleteThread = threads.firstOrNull { it.id == id } },
             onRefreshThreads = { refreshThreads() },
             onClearHistory = {
                 if (busy || commandBusy) {
@@ -2234,6 +2271,36 @@ private fun App(
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearHistory = false }) {
+                    Text("Cancel", color = Muted)
+                }
+            },
+            containerColor = PanelRaised,
+            titleContentColor = OnSurface,
+            textContentColor = Muted,
+        )
+    }
+    pendingDeleteThread?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteThread = null },
+            title = { Text("Delete this chat?") },
+            text = {
+                Text(
+                    "Delete \"${target.title.ifBlank { "Untitled" }}\"? " +
+                        "Memory, user profile, persona and goals are not touched."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteThread = null
+                        removeThread(target.id)
+                    }
+                ) {
+                    Text("Delete", color = Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteThread = null }) {
                     Text("Cancel", color = Muted)
                 }
             },
@@ -4567,6 +4634,7 @@ private fun Sidebar(
     onPilotRoom: () -> Unit,
     onReviewsRoom: () -> Unit,
     onThreadOpen: (String) -> Unit,
+    onThreadDelete: (String) -> Unit,
     onRefreshThreads: () -> Unit,
     onClearHistory: () -> Unit,
     onNewThread: () -> Unit,
@@ -4882,27 +4950,42 @@ private fun Sidebar(
         } else {
             threads.take(10).forEach { thread ->
                 val active = thread.id == activeThreadId
-                Surface(
-                    color = if (active) SelectedSurface else Color.Transparent,
-                    shape = RoundedCornerShape(9.dp),
-                    border = null,
-                    modifier = Modifier
+                Row(
+                    Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 1.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .clickable { onThreadOpen(thread.id) },
+                        .padding(vertical = 1.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
-                        Text(
-                            thread.title.ifBlank { "Untitled" },
-                            color = if (active) OnSurface else OnSurface.copy(alpha = 0.86f),
-                            fontSize = 12.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text("${thread.messageCount} messages", color = Muted, fontSize = 10.sp)
+                    Surface(
+                        color = if (active) SelectedSurface else Color.Transparent,
+                        shape = RoundedCornerShape(9.dp),
+                        border = null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable { onThreadOpen(thread.id) },
+                    ) {
+                        Column(Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                            Text(
+                                thread.title.ifBlank { "Untitled" },
+                                color = if (active) OnSurface else OnSurface.copy(alpha = 0.86f),
+                                fontSize = 12.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text("${thread.messageCount} messages", color = Muted, fontSize = 10.sp)
+                        }
                     }
+                    Text(
+                        "Delete",
+                        color = Muted,
+                        fontSize = 9.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { onThreadDelete(thread.id) }
+                            .padding(horizontal = 5.dp, vertical = 4.dp),
+                    )
                 }
             }
         }
@@ -7225,6 +7308,36 @@ private fun clearThreadHistory(
             message = root["message"]?.jsonPrimitive?.contentOrNull
                 ?: "Thread history cleared. Memory and persona were not changed.",
         )
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun deleteThreadHistory(
+    baseUrl: String,
+    token: String,
+    threadId: String,
+): String {
+    val encoded = java.net.URLEncoder.encode(threadId, "UTF-8")
+    val connection = URI.create("$baseUrl/api/v1/threads/$encoded")
+        .toURL().openConnection() as HttpURLConnection
+    connection.requestMethod = "DELETE"
+    connection.setRequestProperty("Authorization", "Bearer $token")
+    connection.connectTimeout = 5000
+    connection.readTimeout = 15000
+    return try {
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        val root = Json.parseToJsonElement(text.ifBlank { "{}" }).jsonObject
+        if (code !in 200..299) {
+            throw IllegalStateException(
+                root["error"]?.jsonPrimitive?.contentOrNull
+                    ?: "Could not delete chat (HTTP $code)"
+            )
+        }
+        root["message"]?.jsonPrimitive?.contentOrNull
+            ?: "Deleted chat. Memory, profile and persona were not changed."
     } finally {
         connection.disconnect()
     }

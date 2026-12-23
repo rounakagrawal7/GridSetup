@@ -27,23 +27,26 @@ _conn = {
 }
 
 def _ensure_dep(pkg_name: str, import_name: str = ""):
-    import importlib, subprocess, sys
+    import importlib
+
     mod = import_name or pkg_name
     try:
         return importlib.import_module(mod)
     except ImportError:
-        sys.stderr.write(f"-> Installing {pkg_name}...\n")
+        from grid_core.deps import ensure_tool_package
+
+        ok, _message = ensure_tool_package(
+            mod,
+            pkg_name,
+            purpose="microcontroller serial connections",
+            tool_name="micro",
+        )
+        if not ok:
+            return None
+        importlib.invalidate_caches()
         try:
-            result = subprocess.run(
-                [sys.executable, "-m", "pip", "install", pkg_name],
-                capture_output=True, text=True, timeout=120,
-            )
-            if result.returncode == 0:
-                sys.stderr.write(f"-> {pkg_name} installed\n")
-                return importlib.import_module(mod)
-            else:
-                return None
-        except Exception:
+            return importlib.import_module(mod)
+        except ImportError:
             return None
 
 
@@ -104,9 +107,9 @@ def _help() -> str:
 
 
 def _cmd_scan() -> str:
-    ser_mod = _ensure_dep("serial", "serial")
+    ser_mod = _ensure_dep("pyserial", "serial")
     if ser_mod is None:
-        return "  pyserial not available. Install: pip install pyserial"
+        return "  pyserial is required for serial access and could not be installed automatically."
 
     try:
         import serial.tools.list_ports as list_ports
@@ -169,9 +172,9 @@ def _cmd_connect(args: str) -> str:
         except ValueError:
             pass
 
-    ser_mod = _ensure_dep("serial", "serial")
+    ser_mod = _ensure_dep("pyserial", "serial")
     if ser_mod is None:
-        return "  pyserial not available. Install: pip install pyserial"
+        return "  pyserial is required for serial access and could not be installed automatically."
 
     try:
         ser = ser_mod.Serial(port, baud, timeout=1, write_timeout=2)

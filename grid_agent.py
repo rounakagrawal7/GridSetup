@@ -251,7 +251,11 @@ def ensure_deps(install_missing: bool = False):
 
     if not install_missing:
         names = ", ".join(pip_name for _, pip_name, _, _ in missing)
-        console.print(f"[dim]Optional packages missing: {names}. Tools stay disabled; run with --install-missing.[/dim]")
+        console.print(
+            f"[dim]Optional packages missing: {names}. GRID can install them on "
+            "demand with approval when a tool needs them; run with "
+            "--install-missing to preinstall all.[/dim]"
+        )
         return
 
     console.print()
@@ -764,10 +768,10 @@ def _choose_backend_from_config(cfg: dict) -> LLMBackend:
     model = (cfg.get("model") or "").strip()
 
     if backend_type == "ollama" and not HAS_OLLAMA:
-        console.print("[#ff453a][x] Ollama selected, but the 'ollama' package is missing: pip install ollama[/]")
+        console.print("[#ff453a][x] Ollama selected, but the 'ollama' package is missing. Restart with --install-missing to install it automatically.[/]")
         sys.exit(2)
     if backend_type in OPENAI_COMPATIBLE_BACKENDS and not HAS_OPENAI:
-        console.print("[#ff453a][x] OpenAI-compatible backend selected, but the 'openai' package is missing: pip install openai[/]")
+        console.print("[#ff453a][x] OpenAI-compatible backend selected, but the 'openai' package is missing. Restart with --install-missing to install it automatically.[/]")
         sys.exit(2)
     if not model:
         console.print("[#ff453a][x] No model in config.json. Run once without --no-input to select one.[/]")
@@ -838,7 +842,7 @@ def choose_backend(non_interactive: bool = False) -> LLMBackend:
         backends.append(("mistral", "Mistral", "Mistral cloud models"))
 
     if not backends:
-        console.print(f"[{M_DIM}]No LLM backends available.\nInstall 'ollama' (pip install ollama) or 'openai' (pip install openai).[/]")
+        console.print(f"[{M_DIM}]No LLM backends available.\nGRID can install 'ollama' or 'openai' automatically: restart with --install-missing.[/]")
         sys.exit(1)
 
     tbl = Table(box=box.SIMPLE, show_header=False, border_style=M_DIM)
@@ -1529,6 +1533,8 @@ def _run_host_cli(args) -> int:
                 "  /help          Show this help\n"
                 "  /host          Host URL, model and thread\n"
                 "  /new           Start a new host thread\n"
+                "  /threads       List saved host chats\n"
+                "  /delete [id]   Delete a saved chat (defaults to the current one)\n"
                 "  /model ...     Host local commands (for example /model, /memory)\n"
                 "  /exit          Quit this client",
                 markup=False,
@@ -1545,6 +1551,54 @@ def _run_host_cli(args) -> int:
         if cmd == "/new":
             thread_id = f"thr-{uuid.uuid4().hex[:16]}"
             console.print(f"Started a new host thread: {thread_id}")
+            continue
+        if cmd in ("/threads", "/threads list"):
+            try:
+                payload = host.threads()
+                rows = list(payload.get("threads") or [])
+            except Exception as exc:
+                console.print(
+                    f"[{C_ERROR}]Could not list threads:[/] {escape(str(exc))}"
+                )
+                continue
+            if not rows:
+                console.print("No saved threads.", markup=False, highlight=False)
+                continue
+            for row in rows[:40]:
+                row_id = str(row.get("id") or "")
+                marker = "*" if row_id == thread_id else " "
+                console.print(
+                    f"{marker} {row_id}  {str(row.get('title') or '(untitled)')[:80]}  "
+                    f"{row.get('message_count', 0)} msg",
+                    markup=False,
+                    highlight=False,
+                )
+            continue
+        if (
+            cmd == "/delete"
+            or cmd.startswith("/delete ")
+            or cmd.startswith("/threads delete ")
+        ):
+            if cmd.startswith("/threads delete "):
+                target = raw_input.strip()[len("/threads delete "):].strip()
+            else:
+                target = raw_input.strip()[len("/delete"):].strip()
+            target = target or thread_id
+            try:
+                payload = host.delete_thread(target)
+                message = str(payload.get("message") or f"Deleted chat {target}.")
+                previous = thread_id
+                if target == previous:
+                    thread_id = f"thr-{uuid.uuid4().hex[:16]}"
+                console.print(message, markup=False, highlight=False)
+                if target == previous:
+                    console.print(
+                        f"Started a new host thread: {thread_id}",
+                        markup=False,
+                        highlight=False,
+                    )
+            except Exception as exc:
+                console.print(f"[{C_ERROR}]Could not delete chat:[/] {escape(str(exc))}")
             continue
         if cmd.startswith("/"):
             try:
@@ -1633,7 +1687,7 @@ def main(argv=None):
     parser.add_argument("--check", action="store_true", help="check config, model and tools, then exit")
     parser.add_argument("--no-input", action="store_true", help="use config.json; do not prompt for backend or model")
     parser.add_argument("--no-banner", action="store_true", help="skip the startup header")
-    parser.add_argument("--install-missing", action="store_true", help="install missing optional packages")
+    parser.add_argument("--install-missing", action="store_true", help="install missing optional packages into GRID's persistent user runtime")
     parser.add_argument(
         "--autopilot",
         nargs="?",
@@ -2042,7 +2096,7 @@ def main(argv=None):
         except Exception as e:
             console.print(f"  [{M_DIM}][!] GRID Life unavailable: {e}[/]")
     else:
-        console.print(f"  [{M_DIM}][!] duckdb not installed — logging, caching & memory distillation disabled. Run: pip install duckdb[/]")
+        console.print(f"  [{M_DIM}][!] duckdb not installed — logging, caching & memory distillation disabled. Restart GRID with --install-missing to install DuckDB automatically.[/]")
 
     Tools.memory_ref = memory
 
@@ -2099,7 +2153,7 @@ def main(argv=None):
 
     if args.autopilot is not None:
         if Tools.life is None:
-            console.print(f"  [{M_DIM}]GRID Life needs DuckDB. Run: pip install duckdb[/]")
+            console.print(f"  [{M_DIM}]GRID Life needs DuckDB. Restart GRID with --install-missing to install DuckDB automatically.[/]")
             return
         focus = args.autopilot.strip() or None
         if Tools.life.needs_persona():
@@ -2535,10 +2589,10 @@ def main(argv=None):
 
             if cmd == "/life" or cmd.startswith("/life "):
                 if Tools.life is None:
-                    console.print(f"  [{M_DIM}]GRID Life needs DuckDB. Run: pip install duckdb[/]\n")
+                    console.print(f"  [{M_DIM}]GRID Life needs DuckDB. Restart GRID with --install-missing to install DuckDB automatically.[/]\n")
                     _persist_slash_output(
                         user_input.strip(),
-                        "GRID Life needs DuckDB. Run: pip install duckdb",
+                        "GRID Life needs DuckDB. Restart GRID with --install-missing to install DuckDB automatically.",
                     )
                     continue
                 raw = user_input.strip()
@@ -2888,7 +2942,7 @@ def main(argv=None):
                 parts = cmd.split(maxsplit=1)
                 sub = parts[1].strip() if len(parts) > 1 else "status"
                 if recaller is None:
-                    console.print(f"  [{M_DIM}]Memory layer not active (needs duckdb). pip install duckdb[/]\n")
+                    console.print(f"  [{M_DIM}]Memory layer not active (needs duckdb). Restart GRID with --install-missing to install DuckDB automatically.[/]\n")
                     continue
                 low = sub.lower()
                 if low == "list":

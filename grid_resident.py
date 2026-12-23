@@ -379,7 +379,7 @@ def run_resident(
 
     Tools = tools or _resolve_tools()
     if Tools.life is None:
-        console.print("GRID Life needs DuckDB. Run: pip install duckdb")
+        console.print("GRID Life needs DuckDB. Restart GRID with --install-missing to install DuckDB automatically.")
         return 1
 
     life_cfg = getattr(Tools.life, "cfg", {}) or {}

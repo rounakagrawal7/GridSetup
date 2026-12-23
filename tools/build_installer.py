@@ -195,7 +195,7 @@ def _download(url: str, destination: Path, timeout: float = 120.0) -> None:
 
 
 def patch_embeddable_pth(python_dir: Path) -> None:
-    """Enable site-packages and the app root for an embeddable CPython."""
+    """Enable site-packages, the app root and persistent user packages."""
     pth_files = sorted(python_dir.glob("python*._pth"))
     for pth in pth_files:
         lines = [
@@ -204,7 +204,12 @@ def patch_embeddable_pth(python_dir: Path) -> None:
             if line.strip()
         ]
         normalized = [line.lstrip("#").strip() for line in lines]
-        wanted = ["Lib\\site-packages", "..\\..", "import site"]
+        wanted = [
+            "Lib\\site-packages",
+            "..\\..",
+            "..\\..\\..\\user-packages",
+            "import site",
+        ]
         changed = False
         for entry in wanted:
             if entry.lower() not in {item.lower() for item in normalized}:

@@ -25,8 +25,8 @@ class ConsistencyTests(unittest.TestCase):
 
     def test_readme_counts(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("94 tools in a default checkout", readme)
-        self.assertIn("94 tools across 16 capability groups", readme)
+        self.assertIn("95 tools in a default checkout", readme)
+        self.assertIn("95 tools across 16 capability groups", readme)
         self.assertIn("16 capability groups", readme)
         for stale in (
             "91 tools", "90 tools", "89 tools", "88 tools", "87 tools",
@@ -37,11 +37,11 @@ class ConsistencyTests(unittest.TestCase):
     def test_tool_registry_matches_readme_count(self):
         from grid_tools import Tools
 
-        self.assertEqual(len(Tools.registry), 94)
+        self.assertEqual(len(Tools.registry), 95)
         self.assertTrue(
             {
                 "video", "last30days", "cli_harness", "machines", "catalog", "ops",
-                "meetings", "pilot",
+                "meetings", "pilot", "install_package",
             } <= set(Tools.registry)
         )
 
@@ -67,8 +67,8 @@ class ConsistencyTests(unittest.TestCase):
         text = "\n".join(parts)
         self.assertIn("GRID v3 Addendum", text)
         self.assertIn("GRID v3.2 Workflows (Dec 2026)", text)
-        self.assertIn("Complete Tool Reference — 94 Tools", text)
-        self.assertIn("All 94 tools documented", text)
+        self.assertIn("Complete Tool Reference — 95 Tools", text)
+        self.assertIn("All 95 tools documented", text)
         self.assertNotIn("All 82 tools documented", text)
         self.assertNotIn("All 81 tools documented", text)
         for token in (

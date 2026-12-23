@@ -1451,8 +1451,12 @@ class GridAPIServer(
             return 404, {"ok": False, "error": f"unknown tool: {name}"}
         if name not in enabled:
             return 400, {"ok": False, "error": f"tool is disabled: {name}"}
+        approved = bool(body.get("approve"))
         risk = effective_risk(name, tool_input, config=self.config)
-        policy = policy_from_config(self.config)
+        policy = policy_from_config(
+            self.config or {},
+            approval_callback=(lambda *_args: "yes") if approved else None,
+        )
         if name.lower() in policy.deny:
             return 403, {
                 "ok": False,
@@ -1470,7 +1474,7 @@ class GridAPIServer(
             except Exception:
                 host_fallback = False
         approval_risk = HOST_FALLBACK_RISK if host_fallback else risk
-        if risk != "read" and not bool(body.get("approve")):
+        if risk != "read" and not approved:
             return 409, {
                 "ok": False,
                 "approval_required": True,
@@ -1478,12 +1482,42 @@ class GridAPIServer(
                 "host_fallback": host_fallback,
                 "error": f"{name} needs approval ({approval_risk})",
             }
-        self._audit(f"tool-run {name} risk={risk} approved={bool(body.get('approve'))}")
+        from grid_core.deps import missing_tool_packages
+
+        missing_packages = missing_tool_packages(name, tool_input)
+        if missing_packages and not approved:
+            package = missing_packages[0][1]
+            package_risk = (
+                f"installs Python package '{package}' into GRID's user runtime "
+                "(network + code)"
+            )
+            return 409, {
+                "ok": False,
+                "approval_required": True,
+                "risk": package_risk,
+                "host_fallback": False,
+                "package": package,
+                "packages": [item[1] for item in missing_packages],
+                "error": f"{name} needs approval to install {package}",
+            }
+        self._audit(
+            f"tool-run {name} risk={risk} approved={approved} "
+            f"packages={[item[1] for item in missing_packages]}"
+        )
         try:
             if host_fallback:
                 grant_host_fallback(name, tool_input)
             try:
-                result = tools.execute(name, tool_input)
+                scope = (
+                    tools.policy_scope(policy)
+                    if hasattr(tools, "policy_scope")
+                    else None
+                )
+                if scope is not None:
+                    with scope:
+                        result = tools.execute(name, tool_input)
+                else:
+                    result = tools.execute(name, tool_input)
             finally:
                 if host_fallback:
                     clear_host_fallback()
@@ -1509,6 +1543,15 @@ class GridAPIServer(
             "ok": True,
             "cleared": cleared,
             "message": f"Cleared {cleared} saved thread(s). Memory, profile and persona were not changed.",
+        }
+
+    def _delete_thread(self, thread_id: str) -> Tuple[int, Dict[str, Any]]:
+        if not self.threads.delete(thread_id):
+            return 404, {"ok": False, "error": "thread not found"}
+        return 200, {
+            "ok": True,
+            "deleted": thread_id,
+            "message": "Deleted chat. Memory, profile and persona were not changed.",
         }
 
     def _rea_reports(self) -> List[Dict[str, Any]]:
@@ -3436,6 +3479,29 @@ class GridAPIServer(
                             body["after"] = (query.get("after") or ["0"])[0]
                         server._handle_resume(body, self)
                         return
+                server._json(self, 404, {"ok": False, "error": "not found"})
+
+            def do_DELETE(self):
+                path = urlparse(self.path).path.rstrip("/")
+                if not path.startswith("/api/v1/"):
+                    server._json(self, 404, {"ok": False, "error": "not found"})
+                    return
+                if not self._authorized(allow_dna=path.startswith("/api/v1/dna/")):
+                    server._json(self, 401, {"ok": False, "error": "unauthorized"})
+                    return
+                if not self._bearer_valid() and not self._origin_ok():
+                    server._json(self, 403, {"ok": False, "error": "origin not allowed"})
+                    return
+                if path.startswith("/api/v1/threads/"):
+                    thread_id = unquote(path[len("/api/v1/threads/"):])
+                    if not thread_id or "/" in thread_id:
+                        server._json(
+                            self, 404, {"ok": False, "error": "thread not found"}
+                        )
+                        return
+                    code, payload = server._delete_thread(thread_id)
+                    server._json(self, code, payload)
+                    return
                 server._json(self, 404, {"ok": False, "error": "not found"})
 
         return Handler

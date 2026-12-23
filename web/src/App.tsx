@@ -41,6 +41,7 @@ import {
 import {
   ApiError,
   cancelAgent,
+  deleteThread as deleteThreadApi,
   getCommands,
   getHealth,
   getModel,
@@ -833,6 +834,44 @@ export default function App() {
     }
   }
 
+  async function deleteThread(id: string) {
+    if (session.running && id === activeThreadId) {
+      dispatch({
+        type: "note",
+        text: "Stop the current response before deleting this chat.",
+        tone: "error",
+      });
+      return;
+    }
+    try {
+      await deleteThreadApi(id);
+      setThreads((current) => current.filter((thread) => thread.id !== id));
+      if (id === activeThreadId) {
+        abortRef.current?.abort();
+        dispatch({ type: "reset" });
+        const nextId = newThreadId();
+        setActiveThreadId(nextId);
+        storeActiveThread(nextId);
+        setSidebarOpen(false);
+      }
+      dispatch({
+        type: "note",
+        text: "Chat deleted. Memory, profile and persona were not changed.",
+        tone: "success",
+      });
+    } catch (exc) {
+      if (exc instanceof ApiError && exc.status === 401) {
+        setPhase("login");
+        return;
+      }
+      dispatch({
+        type: "note",
+        text: exc instanceof Error ? exc.message : "Could not delete chat.",
+        tone: "error",
+      });
+    }
+  }
+
   async function handleModelChange(model: string) {
     try {
       await setModel(model);
@@ -1572,6 +1611,7 @@ export default function App() {
           activeThreadId={activeThreadId}
           onNewThread={newThread}
           onOpenThread={(id) => void openThread(id)}
+          onDeleteThread={(id) => void deleteThread(id)}
           onRefreshThreads={() => void refreshThreads()}
           onModelChange={(model) => void handleModelChange(model)}
           onOpenProvider={() => setProviderOpen(true)}

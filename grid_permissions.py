@@ -94,7 +94,8 @@ HARDWARE: Set[str] = {
 }
 
 DANGEROUS: Set[str] = {
-    "cli_harness", "delete_file", "delete_skill", "machines", "mouse_click", "mouse_move",
+    "cli_harness", "delete_file", "delete_skill", "install_package",
+    "machines", "mouse_click", "mouse_move",
     "mouse_scroll", "nc_chat", "nc_listen", "nc_proxy", "ops", "pilot", "press_keys",
     "process_manager", "run_code", "run_command", "type_text",
     "nuclei_scan", "pio_build", "rea",
@@ -443,6 +444,15 @@ class PermissionPolicy:
         if name in self.deny:
             return False, "denied by permissions.deny"
 
+        if name == "install_package":
+            try:
+                from grid_core.deps import normalize_package_spec
+
+                package = normalize_package_spec(tool_input)
+            except ValueError as exc:
+                return False, str(exc)
+            return self.allow_package_install(package)
+
         # When the Docker sandbox is unavailable, running a shell command on
         # the host needs a narrow, one-off approval. It is never remembered by
         # "always" or auto_approve; the user can still enable the explicit
@@ -488,6 +498,39 @@ class PermissionPolicy:
             return False, f"{risk} requires approval and no approver is attached"
 
         answer = self.approval_callback(name, tool_input, risk)
+        if answer in (True, "y", "yes", "allow", "allowed"):
+            return True, "approved once"
+        if answer in ("a", "always"):
+            self.session_approvals.add(name)
+            return True, "approved for this session"
+        return False, "user denied"
+
+    def allow_package_install(
+        self,
+        package: str,
+        purpose: str = "",
+        tool_name: str = "",
+    ) -> Tuple[bool, str]:
+        """Approval gate for installing an optional Python package."""
+        name = "install_package"
+        if name in self.deny:
+            return False, "denied by permissions.deny"
+        if self.mode == "read_only":
+            return False, "package install blocked in read-only mode"
+        if name in self.auto_approve or name in self.session_approvals:
+            return True, "auto-approved"
+        if self.approval_callback is None:
+            return False, "package install requires approval and no approver is attached"
+        detail = str(package or "").strip()
+        if purpose and str(tool_name or "").strip():
+            detail = f"{detail} (for {tool_name})"
+        elif purpose:
+            detail = f"{detail} ({purpose})"
+        answer = self.approval_callback(
+            name,
+            detail,
+            "installs a Python package into GRID's user runtime (network + code)",
+        )
         if answer in (True, "y", "yes", "allow", "allowed"):
             return True, "approved once"
         if answer in ("a", "always"):
